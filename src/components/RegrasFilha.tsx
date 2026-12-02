@@ -46,6 +46,7 @@ interface RegrasFilhaProps {
   empresas: Empresa[];
   regrasMaster: RegraMaster[]; // Regras da empresa mãe
   administradoras?: Administradora[]; // Lista de administradoras de consórcio
+  onRegrasFilhaSalvas?: () => void | Promise<void>;
 }
 
 /** Mapa local de edições (regraMasterId -> campos editados) */
@@ -90,7 +91,7 @@ const gerarGradePadrao = (
   }
 };
 
-export const RegrasFilha: React.FC<RegrasFilhaProps> = ({ empresas, regrasMaster, administradoras = [] }) => {
+export const RegrasFilha: React.FC<RegrasFilhaProps> = ({ empresas, regrasMaster, administradoras = [], onRegrasFilhaSalvas }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
 
@@ -354,7 +355,10 @@ export const RegrasFilha: React.FC<RegrasFilhaProps> = ({ empresas, regrasMaster
 
       await Promise.all(promises);
       await carregarRegrasFilha();
-      setSuccessMsg('Tabela da empresa filha salva com sucesso!');
+      if (onRegrasFilhaSalvas) {
+        await onRegrasFilhaSalvas();
+      }
+      setSuccessMsg('Tabela da empresa filha salva com sucesso! Cotas com valores divergentes exibirão o botão de recálculo.');
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch {
       setErrorMsg('Erro ao salvar. Tente novamente.');

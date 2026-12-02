@@ -24,6 +24,7 @@ import {
   DialogActions,
   Stack,
   Alert,
+  Radio,
 } from '@mui/material';
 import Checkbox from '@mui/material/Checkbox';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -49,8 +50,14 @@ import RemoveCircleOutlinedIcon from '@mui/icons-material/RemoveCircleOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import BlockIcon from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
+import SyncIcon from '@mui/icons-material/Sync';
 import Snackbar from '@mui/material/Snackbar';
-import type { LancamentoVenda, Vendedor, RegraMaster, UserPermissions, StatusParcela, Administradora } from '../types';
+import type { LancamentoVenda, Vendedor, RegraMaster, RegraFilha, Empresa, UserPermissions, StatusParcela, Administradora } from '../types';
+import {
+  analisarRecalculoParcela,
+  simularEscoposRecalculo,
+  type EscopoRecalculo,
+} from '../utils/recalculoRegra';
 import { EditarVendaDialog } from './SimuladorVendas';
 import { NovaVendaDialog } from './NovaVenda';
 import { ImportarRelatorioComissaoModal } from './ImportarRelatorioComissaoModal';
@@ -133,6 +140,9 @@ interface ParcelaLinha {
   notaFiscalRecebimento?: string;      // NF relativa ao recebimento da comissão
   dataRelatorioRecebimento?: string;    // Data de recebimento da comissão (YYYY-MM-DD)
   dataCancelamento?: string;            // Data em que a parcela foi cancelada (YYYY-MM-DD)
+  precisaRecalcular?: boolean;          // true quando a tabela base vigente diverge da comissão atual
+  comissaoEsperadaRegra?: number;       // Valor esperado pela tabela base (Master ou Filha)
+  diferencaRegra?: number;              // comissaoEsperadaRegra - comissao
   // Espelhamento
   grupoVisual: string;                 // Mês em que a linha será renderizada (YYYY-MM)
   isEspelho: boolean;                  // True se for a linha de caixa (gerada no mês do pagamento)
@@ -620,6 +630,7 @@ const SubGrupoData = ({
   onCancelarParcela,
     onEstornarParcela,
   onDesfazerCancelar,
+  onRecalcularComissao,
   permissoes,
   isMaster,
   podeVerFinanceiro,
@@ -640,6 +651,7 @@ const SubGrupoData = ({
   onCancelarParcela?: (item: ParcelaLinha) => void;
     onEstornarParcela?: (item: ParcelaLinha) => void;
   onDesfazerCancelar?: (item: ParcelaLinha) => void;
+  onRecalcularComissao?: (item: ParcelaLinha) => void;
   permissoes?: UserPermissions;
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
@@ -1106,7 +1118,37 @@ const SubGrupoData = ({
                       </TableCell>
                       {podeVerFinanceiro && (
                         <TableCell sx={{ py: 0.8, fontWeight: 800, color: '#10b981', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
-                          {formatarMoeda(item.comissao)}
+                          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6 }}>
+                            <span>{formatarMoeda(item.comissao)}</span>
+                            {item.precisaRecalcular &&
+                              !item.isEspelho &&
+                              onRecalcularComissao &&
+                              (isMaster || permissoes?.editarVendas || permissoes?.editarParcelas) && (
+                                <Tooltip
+                                  title={`Tabela base atualizada: ${formatarMoeda(item.comissao)} → ${formatarMoeda(item.comissaoEsperadaRegra ?? item.comissao)} (${(item.diferencaRegra ?? 0) >= 0 ? '+' : ''}${formatarMoeda(item.diferencaRegra ?? 0)}). Clique para recalcular.`}
+                                  arrow
+                                >
+                                  <IconButton
+                                    size="small"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onRecalcularComissao(item);
+                                    }}
+                                    sx={{
+                                      p: 0.35,
+                                      color: '#f59e0b',
+                                      bgcolor: isDark ? 'rgba(245,158,11,0.16)' : 'rgba(245,158,11,0.12)',
+                                      border: '1px solid rgba(245,158,11,0.4)',
+                                      '&:hover': {
+                                        bgcolor: isDark ? 'rgba(245,158,11,0.28)' : 'rgba(245,158,11,0.22)',
+                                      },
+                                    }}
+                                  >
+                                    <SyncIcon sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              )}
+                          </Box>
                         </TableCell>
                       )}
                       <TableCell sx={{ py: 0.8, textAlign: 'center', whiteSpace: 'nowrap' }}>
@@ -1284,6 +1326,7 @@ const GrupoRecebimento = ({
   onCancelarParcela,
     onEstornarParcela,
   onDesfazerCancelar,
+  onRecalcularComissao,
   permissoes,
   isMaster,
   podeVerFinanceiro,
@@ -1300,6 +1343,7 @@ const GrupoRecebimento = ({
   onCancelarParcela?: (item: ParcelaLinha) => void;
     onEstornarParcela?: (item: ParcelaLinha) => void;
   onDesfazerCancelar?: (item: ParcelaLinha) => void;
+  onRecalcularComissao?: (item: ParcelaLinha) => void;
   permissoes?: UserPermissions;
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
@@ -1673,6 +1717,7 @@ const GrupoRecebimento = ({
                 onCancelarParcela={onCancelarParcela}
                   onEstornarParcela={onEstornarParcela}
                 onDesfazerCancelar={onDesfazerCancelar}
+                onRecalcularComissao={onRecalcularComissao}
                 permissoes={permissoes}
                 isMaster={isMaster}
                 podeVerFinanceiro={podeVerFinanceiro}
@@ -1695,11 +1740,15 @@ interface RelatorioRecebimentosProps {
   clientes?: import('../types').Cliente[];
   vendedores?: Vendedor[];
   regras?: RegraMaster[];
+  regrasMasterBase?: RegraMaster[];
+  regrasFilha?: RegraFilha[];
+  empresas?: Empresa[];
   dataInicio: string;
   dataFim: string;
   ciclos: Record<string, [number, number]>;
   onAtualizarVenda?: (venda: LancamentoVenda) => void;
   onAdicionarVenda?: (venda: LancamentoVenda) => void;
+  onRecalcularComissaoVenda?: (vendaId: string, mesChave: string, escopo: EscopoRecalculo) => Promise<boolean>;
   administradoras?: Administradora[];
   permissoes?: UserPermissions;
   isMaster?: boolean;
@@ -1711,11 +1760,15 @@ export const RelatorioRecebimentos = ({
   clientes = [],
   vendedores = [],
   regras = [],
+  regrasMasterBase,
+  regrasFilha = [],
+  empresas = [],
   dataInicio,
   dataFim,
   ciclos,
   onAtualizarVenda,
   onAdicionarVenda,
+  onRecalcularComissaoVenda,
   administradoras = [],
   permissoes,
   isMaster = false,
@@ -1738,6 +1791,65 @@ export const RelatorioRecebimentos = ({
   const [openEditDialog, setOpenEditDialog] = useState(false);
   const [vendaEmEdicao, setVendaEmEdicao] = useState<LancamentoVenda | null>(null);
   const [snackbarMsg, setSnackbarMsg] = useState('');
+  const [modalRecalculo, setModalRecalculo] = useState<{
+    open: boolean;
+    item: ParcelaLinha | null;
+    escopo: EscopoRecalculo;
+    salvando: boolean;
+  }>({ open: false, item: null, escopo: 'adiante', salvando: false });
+
+  const regrasBaseParaRecalculo = regrasMasterBase && regrasMasterBase.length > 0 ? regrasMasterBase : regras;
+
+  const handleAbrirModalRecalculo = (item: ParcelaLinha) => {
+    setModalRecalculo({
+      open: true,
+      item,
+      escopo: 'adiante',
+      salvando: false,
+    });
+  };
+
+  const handleConfirmarRecalculo = async () => {
+    if (!modalRecalculo.item || !onRecalcularComissaoVenda) return;
+    setModalRecalculo((prev) => ({ ...prev, salvando: true }));
+    try {
+      const ok = await onRecalcularComissaoVenda(
+        modalRecalculo.item.vendaId,
+        modalRecalculo.item.mesReferencia,
+        modalRecalculo.escopo
+      );
+      if (ok) {
+        const labelEscopo =
+          modalRecalculo.escopo === 'parcela'
+            ? `parcela ${modalRecalculo.item.parcelaIndex}/${modalRecalculo.item.qtdParcelas}`
+            : modalRecalculo.escopo === 'adiante'
+            ? `parcela ${modalRecalculo.item.parcelaIndex}/${modalRecalculo.item.qtdParcelas} em diante`
+            : 'toda a cota';
+        setSnackbarMsg(`✅ Comissão recalculada (${labelEscopo}) para ${modalRecalculo.item.cliente}`);
+        setModalRecalculo({ open: false, item: null, escopo: 'adiante', salvando: false });
+      } else {
+        setSnackbarMsg('⚠️ Não foi possível recalcular: regra base não encontrada.');
+        setModalRecalculo((prev) => ({ ...prev, salvando: false }));
+      }
+    } catch (err: any) {
+      console.error('Erro ao recalcular comissão:', err);
+      setSnackbarMsg(`❌ Erro ao salvar recálculo no banco: ${err?.message || 'tente novamente'}`);
+      setModalRecalculo((prev) => ({ ...prev, salvando: false }));
+    }
+  };
+
+  const resumoModalRecalculo = useMemo(() => {
+    if (!modalRecalculo.open || !modalRecalculo.item) return null;
+    const venda = vendas.find((v) => v.id === modalRecalculo.item!.vendaId);
+    if (!venda) return null;
+    return simularEscoposRecalculo(
+      venda,
+      modalRecalculo.item.mesReferencia,
+      regrasBaseParaRecalculo,
+      regrasFilha,
+      empresas
+    );
+  }, [modalRecalculo.open, modalRecalculo.item, vendas, regrasBaseParaRecalculo, regrasFilha, empresas]);
 
   // ── Modal: Registrar Pagamento do Cliente ──
   const [modalPaga, setModalPaga] = useState<{
@@ -2090,6 +2202,14 @@ export const RelatorioRecebimentos = ({
         const mesPagamento = dtPag ? dtPag.substring(0, 7) : undefined;
         const pagaForaCompetencia = !!mesPagamento && (mesPagamento !== mesVencimento);
 
+        const infoRecalculo = analisarRecalculoParcela(
+          venda,
+          mesChave,
+          regrasBaseParaRecalculo,
+          regrasFilha,
+          empresas
+        );
+
         const linhaBase: Omit<ParcelaLinha, 'id' | 'grupoVisual' | 'isEspelho' | 'pagaForaCompetencia'> = {
           vendaId: venda.id,
           cliente: venda.cliente,
@@ -2119,6 +2239,9 @@ export const RelatorioRecebimentos = ({
             ? (celula.dataRelatorioRecebimento || celula.dataRecebimento)
             : undefined,
           dataCancelamento: celula.dataCancelamento,
+          precisaRecalcular: infoRecalculo.precisaRecalcular,
+          comissaoEsperadaRegra: infoRecalculo.comissaoEsperada,
+          diferencaRegra: infoRecalculo.diferenca,
         };
 
         // 1. Linha Original (Competência)
@@ -2175,7 +2298,7 @@ export const RelatorioRecebimentos = ({
     });
 
     return lista;
-  }, [vendas, dataInicio, dataFim, ciclos, busca, buscaRelatorio, filtroStatus, filtroTipo, filtroDataPagamentoInicio, filtroDataPagamentoFim]);
+  }, [vendas, regrasBaseParaRecalculo, regrasFilha, empresas, dataInicio, dataFim, ciclos, busca, buscaRelatorio, filtroStatus, filtroTipo, filtroDataPagamentoInicio, filtroDataPagamentoFim]);
 
   // 1.1 Vendas (1ª parcela) avaliadas pela Data da Venda (dataVenda) para o cálculo de "Vendas do Mês" e "Crédito de Vendas"
   const vendasPorDataVenda = useMemo(() => {
@@ -2852,6 +2975,7 @@ export const RelatorioRecebimentos = ({
                 onCancelarParcela={handleAbrirModalCancelar}
                   onEstornarParcela={handleAbrirModalEstornar}
                 onDesfazerCancelar={handleDesfazerCancelar}
+                onRecalcularComissao={handleAbrirModalRecalculo}
                 permissoes={permissoes}
                 isMaster={isMaster}
                 podeVerFinanceiro={podeVerFinanceiro}
@@ -3325,6 +3449,246 @@ export const RelatorioRecebimentos = ({
             sx={{ textTransform: 'none', borderRadius: 2, fontWeight: 700 }}
           >
             Confirmar Cancelamento
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* ── Modal: Recalcular Comissão pela Tabela Base ── */}
+      <Dialog
+        open={modalRecalculo.open}
+        onClose={() => !modalRecalculo.salvando && setModalRecalculo({ open: false, item: null, escopo: 'adiante', salvando: false })}
+        maxWidth="sm"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: 3,
+              bgcolor: isDark ? '#0f172a' : '#ffffff',
+              border: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
+            },
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            fontWeight: 800,
+            fontFamily: 'Outfit, sans-serif',
+            fontSize: '1.05rem',
+            pb: 1.5,
+            borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.2,
+          }}
+        >
+          <Box
+            sx={{
+              width: 34,
+              height: 34,
+              borderRadius: 2,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              bgcolor: 'rgba(245,158,11,0.14)',
+              color: '#f59e0b',
+            }}
+          >
+            <SyncIcon fontSize="small" />
+          </Box>
+          <Box>
+            <Typography sx={{ fontWeight: 800, fontSize: '1rem', fontFamily: 'Outfit, sans-serif', lineHeight: 1.2 }}>
+              Recalcular Comissão pela Tabela Base
+            </Typography>
+            {modalRecalculo.item && (
+              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 500 }}>
+                {modalRecalculo.item.cliente}
+                {modalRecalculo.item.pac ? ` · PAC ${modalRecalculo.item.pac}` : ''} · {modalRecalculo.item.tabela}
+              </Typography>
+            )}
+          </Box>
+        </DialogTitle>
+
+        <DialogContent sx={{ pt: 2.5, pb: 2 }}>
+          {modalRecalculo.item && resumoModalRecalculo && (
+            <Stack spacing={2}>
+              {/* Resumo visual da parcela clicada */}
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: 2,
+                  bgcolor: isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.06)',
+                  border: '1px solid rgba(245,158,11,0.28)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 1,
+                }}
+              >
+                <Box>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, display: 'block' }}>
+                    PARCELA SELECIONADA ({modalRecalculo.item.parcelaIndex}/{modalRecalculo.item.qtdParcelas})
+                  </Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 700, mt: 0.2 }}>
+                    <Box component="span" sx={{ color: 'text.secondary', textDecoration: 'line-through', mr: 1 }}>
+                      {formatarMoeda(modalRecalculo.item.comissao)}
+                    </Box>
+                    <Box component="span" sx={{ color: '#10b981', fontWeight: 800 }}>
+                      → {formatarMoeda(modalRecalculo.item.comissaoEsperadaRegra ?? modalRecalculo.item.comissao)}
+                    </Box>
+                  </Typography>
+                </Box>
+                <Chip
+                  size="small"
+                  label={`${(modalRecalculo.item.diferencaRegra ?? 0) >= 0 ? '+' : ''}${formatarMoeda(modalRecalculo.item.diferencaRegra ?? 0)}`}
+                  sx={{
+                    fontWeight: 800,
+                    bgcolor:
+                      (modalRecalculo.item.diferencaRegra ?? 0) >= 0
+                        ? 'rgba(16,185,129,0.16)'
+                        : 'rgba(244,63,94,0.16)',
+                    color: (modalRecalculo.item.diferencaRegra ?? 0) >= 0 ? '#10b981' : '#f43f5e',
+                  }}
+                />
+              </Box>
+
+              <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', letterSpacing: 0.4 }}>
+                ESCOLHA O ESCOPO DO RECÁLCULO:
+              </Typography>
+
+              {/* 3 Opções selecionáveis */}
+              {(
+                [
+                  {
+                    key: 'parcela' as EscopoRecalculo,
+                    titulo: `Apenas esta parcela (${resumoModalRecalculo.parcela.faixaParcelas})`,
+                    desc: 'Atualiza somente a comissão desta parcela e mantém as demais intactas.',
+                    resumo: resumoModalRecalculo.parcela,
+                  },
+                  {
+                    key: 'adiante' as EscopoRecalculo,
+                    titulo: `Desta parcela em diante (${resumoModalRecalculo.adiante.faixaParcelas})`,
+                    desc: 'Atualiza esta parcela e todas as parcelas futuras, preservando as anteriores.',
+                    resumo: resumoModalRecalculo.adiante,
+                  },
+                  {
+                    key: 'cota' as EscopoRecalculo,
+                    titulo: `Toda a cota (${resumoModalRecalculo.cota.faixaParcelas})`,
+                    desc: 'Recalcula todas as parcelas ativas e alinha os percentuais do contrato à tabela base.',
+                    resumo: resumoModalRecalculo.cota,
+                  },
+                ]
+              ).map(({ key, titulo, desc, resumo }) => {
+                const selecionado = modalRecalculo.escopo === key;
+                return (
+                  <Box
+                    key={key}
+                    onClick={() => !modalRecalculo.salvando && setModalRecalculo((prev) => ({ ...prev, escopo: key }))}
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 2.5,
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease',
+                      border: selecionado
+                        ? '2px solid #f59e0b'
+                        : `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
+                      bgcolor: selecionado
+                        ? isDark
+                          ? 'rgba(245,158,11,0.10)'
+                          : 'rgba(245,158,11,0.05)'
+                        : isDark
+                        ? 'rgba(30,41,59,0.45)'
+                        : '#f8fafc',
+                      '&:hover': {
+                        borderColor: '#f59e0b',
+                      },
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+                      <Radio
+                        checked={selecionado}
+                        size="small"
+                        sx={{ p: 0.3, mt: 0.1, color: '#f59e0b', '&.Mui-checked': { color: '#f59e0b' } }}
+                      />
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                          <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.84rem' }}>
+                            {titulo}
+                          </Typography>
+                          <Chip
+                            size="small"
+                            label={`${resumo.qtdParcelasComMudanca} ${resumo.qtdParcelasComMudanca === 1 ? 'parcela' : 'parcelas'}`}
+                            sx={{
+                              height: 20,
+                              fontSize: '0.68rem',
+                              fontWeight: 700,
+                              bgcolor: isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.08)',
+                            }}
+                          />
+                        </Box>
+                        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.3 }}>
+                          {desc}
+                        </Typography>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, mt: 0.8, flexWrap: 'wrap' }}>
+                          <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>
+                            Total no escopo: {formatarMoeda(resumo.totalAtual)} →{' '}
+                            <Box component="span" sx={{ color: '#10b981', fontWeight: 800 }}>
+                              {formatarMoeda(resumo.totalNovo)}
+                            </Box>
+                          </Typography>
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              fontWeight: 800,
+                              color: resumo.diferencaTotal >= 0 ? '#10b981' : '#f43f5e',
+                            }}
+                          >
+                            ({resumo.diferencaTotal >= 0 ? '+' : ''}
+                            {formatarMoeda(resumo.diferencaTotal)})
+                          </Typography>
+                        </Box>
+                      </Box>
+                    </Box>
+                  </Box>
+                );
+              })}
+
+              {resumoModalRecalculo[modalRecalculo.escopo].qtdJaRecebidas > 0 && (
+                <Alert severity="warning" sx={{ borderRadius: 2, fontSize: '0.78rem', py: 0.4 }}>
+                  Atenção: este escopo inclui{' '}
+                  <strong>{resumoModalRecalculo[modalRecalculo.escopo].qtdJaRecebidas}</strong> parcela(s) com comissão já marcada como <strong>Recebida</strong>.
+                </Alert>
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+
+        <DialogActions sx={{ px: 2.5, py: 1.5, borderTop: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`, gap: 1 }}>
+          <Button
+            onClick={() => setModalRecalculo({ open: false, item: null, escopo: 'adiante', salvando: false })}
+            disabled={modalRecalculo.salvando}
+            variant="outlined"
+            size="small"
+            sx={{ textTransform: 'none', borderRadius: 2, fontWeight: 600 }}
+          >
+            Cancelar
+          </Button>
+          <Button
+            onClick={handleConfirmarRecalculo}
+            disabled={modalRecalculo.salvando || !resumoModalRecalculo}
+            variant="contained"
+            size="small"
+            startIcon={<SyncIcon />}
+            sx={{
+              textTransform: 'none',
+              borderRadius: 2,
+              fontWeight: 700,
+              bgcolor: '#f59e0b',
+              color: '#0f172a',
+              '&:hover': { bgcolor: '#d97706' },
+            }}
+          >
+            {modalRecalculo.salvando ? 'Recalculando...' : 'Aplicar Recálculo'}
           </Button>
         </DialogActions>
       </Dialog>

@@ -64,6 +64,7 @@ export interface MesProjecao {
   valorVenda: number; // Valor do crédito
   valorParcela: number; // Valor da parcela
   comissaoGerada: number;
+  comissaoManual?: boolean; // Quando true, preserva comissaoGerada em recálculos automáticos de totais
   status: StatusParcela;
   statusComissao?: StatusComissao; // Status do pagamento da comissão ao parceiro (independente do status da parcela)
   dataVencimento: string; // Formato YYYY-MM-DD

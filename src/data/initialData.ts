@@ -94,32 +94,36 @@ export const calcularTotaisLinha = (
 
     let comissao = 0;
     if (valor > 0) {
-      // Índice relativo entre as parcelas com valor > 0 (P0 = 1ª parcela, P1 = 2ª parcela, etc.)
-      const indiceParcela = mesesComVenda.indexOf(mesChave);
-
-      if (temGradePersonalizada) {
-        // Usa a grade de percentuais por parcela individual [P1, P2, ..., Pn]
-        // O índice é baseado na ordem das parcelas ativas, não na posição absoluta do mês no calendário
-        const percParcela = (indiceParcela >= 0 && percentuaisParcelas![indiceParcela] !== undefined)
-          ? percentuaisParcelas![indiceParcela]
-          : 0;
-        comissao = valor * (percParcela / 100);
-      } else if (isAdesao) {
-        if (indiceParcela === 0) {
-          // 1ª Parcela (Adesão): recebe o percentual de adesão aplicando proporcionalidade da parcela se houver
-          let proporcao = 1;
-          if (valorParcelaOriginal && valorParcelaOriginal > 0 && celula.valorParcela !== undefined) {
-             proporcao = celula.valorParcela / valorParcelaOriginal;
-          }
-          comissao = (valor * (pAdesao / 100)) * proporcao;
-        } else {
-          // Parcelas restantes (2..N): percentual mensal fracionado
-          comissao = valor * ((pMensal / parcelasRestantes) / 100);
-        }
+      if (celula.comissaoManual && celula.comissaoGerada !== undefined) {
+        comissao = Number(celula.comissaoGerada) || 0;
       } else {
-        // Linear: percentual total dividido igualmente por todas as parcelas
-        const percentualMensalLinear = percentualComissao / qtdParcelas;
-        comissao = valor * (percentualMensalLinear / 100);
+        // Índice relativo entre as parcelas com valor > 0 (P0 = 1ª parcela, P1 = 2ª parcela, etc.)
+        const indiceParcela = mesesComVenda.indexOf(mesChave);
+
+        if (temGradePersonalizada) {
+          // Usa a grade de percentuais por parcela individual [P1, P2, ..., Pn]
+          // O índice é baseado na ordem das parcelas ativas, não na posição absoluta do mês no calendário
+          const percParcela = (indiceParcela >= 0 && percentuaisParcelas![indiceParcela] !== undefined)
+            ? percentuaisParcelas![indiceParcela]
+            : 0;
+          comissao = valor * (percParcela / 100);
+        } else if (isAdesao) {
+          if (indiceParcela === 0) {
+            // 1ª Parcela (Adesão): recebe o percentual de adesão aplicando proporcionalidade da parcela se houver
+            let proporcao = 1;
+            if (valorParcelaOriginal && valorParcelaOriginal > 0 && celula.valorParcela !== undefined) {
+               proporcao = celula.valorParcela / valorParcelaOriginal;
+            }
+            comissao = (valor * (pAdesao / 100)) * proporcao;
+          } else {
+            // Parcelas restantes (2..N): percentual mensal fracionado
+            comissao = valor * ((pMensal / parcelasRestantes) / 100);
+          }
+        } else {
+          // Linear: percentual total dividido igualmente por todas as parcelas
+          const percentualMensalLinear = percentualComissao / qtdParcelas;
+          comissao = valor * (percentualMensalLinear / 100);
+        }
       }
     }
 

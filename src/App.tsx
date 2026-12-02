@@ -36,6 +36,7 @@ import { RegrasFilha } from './components/RegrasFilha';
 import { AdministradorasCadastro } from './components/AdministradorasCadastro';
 import { NovaVendaDialog } from './components/NovaVenda';
 import { formatarData } from './utils/formatters';
+import { aplicarRecalculoVenda, type EscopoRecalculo } from './utils/recalculoRegra';
 
 import { type RegraMaster, type RegraFilha, type LancamentoVenda, type Vendedor, type Usuario, type StatusComissao, type Empresa, type Administradora, type Cliente } from './types';
 import { INITIAL_VENDEDORES, calcularTotaisLinha } from './data/initialData';
@@ -729,47 +730,65 @@ function App() {
       prev.map((r) => (r.id === regraEditada.id ? regraEditada : r))
     );
     salvarRegraSupabase(regraEditada).catch((err) => console.error('Erro Supabase Regras:', err));
-    
-    // Atualizar percentual de comissões em vendas que usavam essa regra antiga
-    setVendas((prevVendas) =>
-      prevVendas.map((venda) => {
-        if (
-          !venda.isVendaEspelho &&
-          venda.segmento === regraEditada.segmento &&
-          venda.tabela === regraEditada.tabela &&
-          venda.qtdParcelas === regraEditada.qtdParcelas
-        ) {
-          // Reutiliza calcularTotaisLinha com a regra completa (Linear, Adesão ou Grade Customizada)
-          const { totalVendas, totalComissoes, projecaoAtualizada } = calcularTotaisLinha(
-            venda.projecaoMensal,
-            regraEditada.percentualComissao,
-            regraEditada.qtdParcelas,
-            regraEditada.tipoTabela || 'Linear',
-            regraEditada.percentualAdesao,
-            regraEditada.percentualMensal,
-            regraEditada.percentuaisParcelas,
-            venda.valorParcela
-          );
+    // As cotas existentes NÃO são sobrescritas automaticamente:
+    // parcelas com comissão divergente exibirão o botão de recálculo (parcela / adiante / cota).
+  };
 
-          const vendaAtualizada = {
-            ...venda,
-            tipoTabela: regraEditada.tipoTabela || 'Linear',
-            percentualComissao: regraEditada.percentualComissao,
-            percentualAdesao: regraEditada.percentualAdesao,
-            percentualMensal: regraEditada.percentualMensal,
-            percentuaisParcelas: regraEditada.percentuaisParcelas,
-            projecaoMensal: projecaoAtualizada,
-            totalVendas,
-            totalComissoes
-          };
+  const handleRecarregarRegrasFilha = async () => {
+    try {
+      const atualizadas = await obterRegrasFilhaSupabase();
+      setRegrasFilha(atualizadas);
+    } catch (err) {
+      console.error('Erro ao recarregar regras filhas:', err);
+    }
+  };
 
-          salvarVendaSupabase(vendaAtualizada).catch((err) => console.error('Erro Supabase Vendas (Edição Regra):', err));
+  const handleRecalcularComissaoVenda = async (
+    vendaId: string,
+    mesChave: string,
+    escopo: EscopoRecalculo
+  ): Promise<boolean> => {
+    const vendaAlvo = vendas.find((v) => v.id === vendaId);
+    if (!vendaAlvo) return false;
 
-          return vendaAtualizada;
+    const vendaRecalculada = aplicarRecalculoVenda(
+      vendaAlvo,
+      mesChave,
+      escopo,
+      regras,
+      regrasFilha,
+      empresas
+    );
+    if (!vendaRecalculada) return false;
+
+    // Também recalcula eventuais vendas espelho vinculadas no mesmo escopo
+    const espelhosParaSalvar: LancamentoVenda[] = [];
+    const espelhosMap = new Map<string, LancamentoVenda>();
+
+    if (!vendaAlvo.isVendaEspelho) {
+      vendas.forEach((v) => {
+        if (v.vendaOrigemId === vendaAlvo.id && v.isVendaEspelho) {
+          const espRecalc = aplicarRecalculoVenda(v, mesChave, escopo, regras, regrasFilha, empresas);
+          if (espRecalc) {
+            espelhosParaSalvar.push(espRecalc);
+            espelhosMap.set(espRecalc.id, espRecalc);
+          }
         }
-        return venda;
+      });
+    }
+
+    await salvarVendaSupabase(vendaRecalculada);
+    await Promise.all(espelhosParaSalvar.map((esp) => salvarVendaSupabase(esp)));
+
+    setVendas((prev) =>
+      prev.map((v) => {
+        if (v.id === vendaRecalculada.id) return vendaRecalculada;
+        const espAtualizado = espelhosMap.get(v.id);
+        return espAtualizado || v;
       })
     );
+
+    return true;
   };
 
   const handleRecalcularTudo = async () => {
@@ -950,7 +969,17 @@ function App() {
       nextVendas = nextVendas.map((v) => {
         if (v.vendaOrigemId !== vendaAtualizada.id || !v.isVendaEspelho) return v;
         
-        const projecaoEspelho = { ...vendaAtualizada.projecaoMensal };
+        const projecaoEspelho: Record<string, any> = {};
+        Object.keys(vendaAtualizada.projecaoMensal).forEach((mes) => {
+          const celVenda = vendaAtualizada.projecaoMensal[mes];
+          const celEspAnterior = v.projecaoMensal?.[mes];
+          projecaoEspelho[mes] = {
+            ...celVenda,
+            // Preserva comissão manual do espelho (caso tenha sido recalculado parcialmente)
+            comissaoGerada: celEspAnterior?.comissaoManual ? celEspAnterior.comissaoGerada : celVenda.comissaoGerada,
+            comissaoManual: celEspAnterior?.comissaoManual ? true : false,
+          };
+        });
         const { totalVendas: tvEsp, totalComissoes: tcEsp, projecaoAtualizada: projEsp } =
           calcularTotaisLinha(
             projecaoEspelho,
@@ -2121,11 +2150,15 @@ function App() {
                 vendas={vendasFiltradas}
                 vendedores={vendedoresFiltrados}
                 regras={regrasParaExibicao}
+                regrasMasterBase={regras}
+                regrasFilha={regrasFilha}
+                empresas={empresas}
                 dataInicio={dataInicio}
                 dataFim={dataFim}
                 ciclos={ciclos}
                 onAtualizarVenda={handleAtualizarVenda}
                 onAdicionarVenda={handleAdicionarVenda}
+                onRecalcularComissaoVenda={handleRecalcularComissaoVenda}
                 administradoras={administradoras}
                 permissoes={usuarioLogado?.permissoes ?? { visualizar: true, editarVendas: isAdminOuMaster, cadastrarVendedores: isAdminOuMaster, cadastrarRegras: false }} isMaster={isAdminOuMaster}
                 podeVerFinanceiro={podeVerFinanceiro}
@@ -2264,8 +2297,8 @@ function App() {
                       empresas={empresas}
                       regrasMaster={regras}
                       administradoras={administradoras}
-          
-        />
+                      onRegrasFilhaSalvas={handleRecarregarRegrasFilha}
+                    />
                   )}
 
                   {/* Módulo de Cadastro de Administradoras (Super Master) */}
