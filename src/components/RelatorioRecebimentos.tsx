@@ -674,11 +674,36 @@ const exportarRecebimentosParaPDF = (
     doc.text('Gerado por APEX - Previsão de Recebimentos', 14, rodapeY);
   }
 
-  // Salvar PDF
-  let filename = `apex_recebimentos_${mesAnoFormatado.replace('/', '_')}`;
+  // Salvar PDF: <Empresa>_recebimentos_<MesAA> (ex: Shazam_recebimentos_Nov26.pdf)
+  const empresaSlug = empresaCabecalho
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+  const [mesNome = '', anoCompleto = ''] = mesAnoFormatado.split('/');
+  const mesAbrev = mesNome
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .slice(0, 3);
+  const mesAbrevFormatado = mesAbrev
+    ? mesAbrev.charAt(0).toUpperCase() + mesAbrev.slice(1).toLowerCase()
+    : '';
+  const anoCurto = anoCompleto.slice(-2);
+  const periodoCurto = `${mesAbrevFormatado}${anoCurto}` || mesAnoFormatado.replace('/', '_');
+
+  let filename = `${empresaSlug}_recebimentos_${periodoCurto}`;
   if (filtrosStr && filtrosStr !== 'Nenhum') {
-    const filterSlug = filtrosStr.replace(/[^a-z0-9]/gi, '_').replace(/_+/g, '_').toLowerCase();
-    filename += `_${filterSlug.substring(0, 50)}`;
+    const filterSlug = filtrosStr
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/gi, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .toLowerCase();
+    if (filterSlug) {
+      filename += `_${filterSlug.substring(0, 50)}`;
+    }
   }
   doc.save(`${filename}.pdf`);
 };
