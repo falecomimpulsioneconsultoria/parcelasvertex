@@ -411,120 +411,174 @@ const exportarRecebimentosParaPDF = (
   ];
   const empresaCabecalho = empresasNomes.length > 0 ? empresasNomes.join(' / ') : 'Vertex';
 
-  // Calcula imposto por item (aplicado apenas a empresas filhas com percentualImposto > 0)
-  const itensCalculados = itens.map((item) => {
+  // Calcula imposto sobre o VALOR TOTAL de comissão por empresa filha (com percentualImposto > 0)
+  const totalBrutoPorAliquota = new Map<number, number>();
+  itens.forEach((item) => {
     const empObj = item.empresaId ? mapaEmpresas.get(item.empresaId) : undefined;
     const pctImposto =
       empObj && empObj.empresaMaeId && Number(empObj.percentualImposto || 0) > 0
         ? Number(empObj.percentualImposto)
         : 0;
-    const valorImposto =
-      pctImposto > 0 ? Number((item.comissao * (pctImposto / 100)).toFixed(2)) : 0;
-    const comissaoLiquida = Number((item.comissao - valorImposto).toFixed(2));
-    return {
-      item,
-      pctImposto,
-      valorImposto,
-      comissaoLiquida,
-    };
+    if (pctImposto > 0) {
+      totalBrutoPorAliquota.set(
+        pctImposto,
+        (totalBrutoPorAliquota.get(pctImposto) || 0) + item.comissao
+      );
+    }
   });
 
-  const totalImposto = Number(
-    itensCalculados.reduce((acc, x) => acc + x.valorImposto, 0).toFixed(2)
-  );
+  let totalImposto = 0;
+  totalBrutoPorAliquota.forEach((baseTotal, pct) => {
+    totalImposto += Number((baseTotal * (pct / 100)).toFixed(2));
+  });
+  totalImposto = Number(totalImposto.toFixed(2));
+
   const temImposto = totalImposto > 0;
   const totalComissaoLiquida = Number((totais.totalComissoes - totalImposto).toFixed(2));
-  const aliquotasAtivas = [
-    ...new Set(itensCalculados.filter((x) => x.pctImposto > 0).map((x) => x.pctImposto)),
-  ];
+  const aliquotasAtivas = [...totalBrutoPorAliquota.keys()];
   const labelAliquota =
     aliquotasAtivas.length === 1 ? ` (${aliquotasAtivas[0]}%)` : '';
 
-  // Título e Header
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.setTextColor(99, 102, 241); // Indigo
-  doc.text(`APEX - ${empresaCabecalho} - Relatório de Previsão de Recebimentos`, 14, 15);
+  // Cabeçalho do Relatório
+  doc.setFillColor(99, 102, 241);
+  doc.rect(14, 10, 3, 12, 'F'); // Barra lateral de destaque (accent bar)
 
-  doc.setFontSize(12);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(16);
+  doc.setTextColor(30, 41, 59); // Slate 800
+  doc.text(`APEX · ${empresaCabecalho}`, 20, 15.5);
+
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(71, 85, 105);
-  doc.text(`Período de Referência: ${mesAnoFormatado}`, 14, 21);
+  doc.setFontSize(10);
+  doc.setTextColor(99, 102, 241); // Indigo
+  doc.text(`Relatório de Previsão de Recebimentos  |  Período: ${mesAnoFormatado}`, 20, 21);
+
+  // Data de emissão alinhada à direita
+  const dataEmissao = new Date().toLocaleDateString('pt-BR');
+  doc.setFontSize(8);
+  doc.setTextColor(148, 163, 184);
+  const textoEmissao = `Emitido em ${dataEmissao}`;
+  doc.text(textoEmissao, 283 - doc.getTextWidth(textoEmissao), 15.5);
 
   let offset = 0;
   if (filtrosStr && filtrosStr !== 'Nenhum') {
-    doc.setFontSize(9);
-    doc.text(`Filtros Aplicados: ${filtrosStr}`, 14, 27);
-    offset = 6;
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Filtros aplicados: ${filtrosStr}`, 14, 26.5);
+    offset = 4.5;
   }
 
-  // Resumo Financeiro
-  doc.setFont('helvetica', 'bold');
-  doc.setFillColor(248, 250, 252);
+  // Cards KPI de Resumo Financeiro (alinhados em 269mm: x=14 até x=283)
+  const kpiY = 26 + offset;
+  const kpiH = 16;
+
+  const desenharKpiCard = (
+    x: number,
+    w: number,
+    label: string,
+    valor: string,
+    estilo?: {
+      bg?: [number, number, number];
+      border?: [number, number, number];
+      labelColor?: [number, number, number];
+      valueColor?: [number, number, number];
+      valueSize?: number;
+    }
+  ) => {
+    const bg = estilo?.bg ?? [248, 250, 252];
+    const border = estilo?.border ?? [226, 232, 240];
+    const labelColor = estilo?.labelColor ?? [100, 116, 139];
+    const valueColor = estilo?.valueColor ?? [15, 23, 42];
+    const valueSize = estilo?.valueSize ?? 10.5;
+
+    doc.setFillColor(bg[0], bg[1], bg[2]);
+    doc.setDrawColor(border[0], border[1], border[2]);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x, kpiY, w, kpiH, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(labelColor[0], labelColor[1], labelColor[2]);
+    doc.text(label, x + 3.5, kpiY + 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(valueSize);
+    doc.setTextColor(valueColor[0], valueColor[1], valueColor[2]);
+    doc.text(valor, x + 3.5, kpiY + 12.5);
+  };
+
   if (temImposto) {
-    doc.rect(14, 25 + offset, 269, 22, 'F');
-    doc.setFontSize(9.5);
-    doc.setTextColor(30, 41, 59);
-    doc.text(`Total de Parcelas: ${itens.length}`, 20, 33 + offset);
-    doc.text(`Valor Total do Crédito: ${formatarMoeda(totais.totalCredito)}`, 92, 33 + offset);
-    doc.text(`Comissão Bruta: ${formatarMoeda(totais.totalComissoes)}`, 192, 33 + offset);
+    const gap = 3;
+    const w1 = 30; // Parcelas
+    const w2 = 57; // Crédito Total
+    const w3 = 57; // Comissão Bruta
+    const w4 = 55; // Imposto
+    const w5 = 58; // Líquido a Receber (soma = 30+57+57+55+58 + 12 = 269mm)
 
-    doc.setTextColor(220, 38, 38); // Vermelho para desconto de imposto
-    doc.text(`Imposto${labelAliquota}: - ${formatarMoeda(totalImposto)}`, 20, 41 + offset);
-
-    doc.setTextColor(5, 150, 105); // Verde destaque para valor líquido a receber
-    doc.setFontSize(10.5);
-    doc.text(
-      `Comissão Líquida a Receber: ${formatarMoeda(totalComissaoLiquida)}`,
-      140,
-      41 + offset
-    );
+    let cx = 14;
+    desenharKpiCard(cx, w1, 'PARCELAS', String(itens.length));
+    cx += w1 + gap;
+    desenharKpiCard(cx, w2, 'CRÉDITO TOTAL', formatarMoeda(totais.totalCredito));
+    cx += w2 + gap;
+    desenharKpiCard(cx, w3, 'COMISSÃO BRUTA', formatarMoeda(totais.totalComissoes));
+    cx += w3 + gap;
+    desenharKpiCard(cx, w4, `IMPOSTO${labelAliquota}`, `- ${formatarMoeda(totalImposto)}`, {
+      bg: [254, 242, 242],
+      border: [252, 165, 165],
+      labelColor: [185, 28, 28],
+      valueColor: [220, 38, 38],
+    });
+    cx += w4 + gap;
+    desenharKpiCard(cx, w5, 'LÍQUIDO A RECEBER', formatarMoeda(totalComissaoLiquida), {
+      bg: [236, 253, 245],
+      border: [110, 231, 183],
+      labelColor: [4, 120, 87],
+      valueColor: [5, 150, 105],
+      valueSize: 11.5,
+    });
   } else {
-    doc.rect(14, 25 + offset, 269, 15, 'F');
-    doc.setFontSize(10);
-    doc.setTextColor(30, 41, 59);
-    doc.text(`Total de Parcelas: ${itens.length}`, 20, 34 + offset);
-    doc.text(`Valor Total do Crédito: ${formatarMoeda(totais.totalCredito)}`, 100, 34 + offset);
-    doc.text(`Comissões a Receber: ${formatarMoeda(totais.totalComissoes)}`, 190, 34 + offset);
+    const gap = 4;
+    const w1 = 60;
+    const w2 = 100;
+    const w3 = 101; // soma = 60+100+101 + 8 = 269mm
+
+    desenharKpiCard(14, w1, 'TOTAL DE PARCELAS', String(itens.length));
+    desenharKpiCard(14 + w1 + gap, w2, 'VALOR TOTAL DO CRÉDITO', formatarMoeda(totais.totalCredito));
+    desenharKpiCard(
+      14 + w1 + gap + w2 + gap,
+      w3,
+      'COMISSÕES A RECEBER',
+      formatarMoeda(totais.totalComissoes),
+      {
+        bg: [236, 253, 245],
+        border: [110, 231, 183],
+        labelColor: [4, 120, 87],
+        valueColor: [5, 150, 105],
+        valueSize: 11.5,
+      }
+    );
   }
 
-  // Tabela
-  const headers = temImposto
-    ? [
-        'Cliente / PAC',
-        'Administradora',
-        'Vendedor',
-        'Data\nVenda',
-        'Vencimento',
-        'Valor da\nCota',
-        'Parcela',
-        'Tabela',
-        'Status\nParcela',
-        'Recebimento',
-        'Parcela\nNº',
-        'Comissão\nBruta',
-        'Imposto',
-        'Comissão\nLíquida',
-      ]
-    : [
-        'Cliente / PAC',
-        'Administradora',
-        'Vendedor',
-        'Data\nVenda',
-        'Vencimento',
-        'Valor da\nCota',
-        'Parcela',
-        'Tabela',
-        'Status\nParcela',
-        'Recebimento',
-        'Parcela\nNº',
-        'Comissão',
-      ];
+  // Tabela (sempre com as 12 colunas limpas, sem imposto por linha)
+  const headers = [
+    'Cliente / PAC',
+    'Administradora',
+    'Vendedor',
+    'Data\nVenda',
+    'Vencimento',
+    'Valor da\nCota',
+    'Parcela',
+    'Tabela',
+    'Status\nParcela',
+    'Recebimento',
+    'Parcela\nNº',
+    'Comissão',
+  ];
 
-  const rows = itensCalculados.map(({ item, pctImposto, valorImposto, comissaoLiquida }) => {
+  const rows = itens.map((item) => {
     const mesVendaItem = item.dataVenda ? item.dataVenda.substring(0, 7) : item.grupoVisual;
     const isVendaNoMes = item.parcelaIndex === 1 && mesVendaItem === item.grupoVisual;
-    const baseRow = [
+    return [
       `${item.cliente}${item.pac ? `\nPAC: ${item.pac}` : ''}\n(${isVendaNoMes ? 'Venda' : 'Recorrência'})`,
       item.administradoraNome || '—',
       item.vendedorNome || '—',
@@ -538,66 +592,40 @@ const exportarRecebimentosParaPDF = (
       `${item.parcelaIndex}/${item.qtdParcelas}`,
       formatarMoeda(item.comissao),
     ];
-    if (temImposto) {
-      baseRow.push(
-        pctImposto > 0 ? `- ${formatarMoeda(valorImposto)}\n(${pctImposto}%)` : '—',
-        formatarMoeda(comissaoLiquida)
-      );
-    }
-    return baseRow;
   });
 
-  const columnStyles: Record<number, any> = temImposto
-    ? {
-        0: { cellWidth: 32, halign: 'left' },   // Cliente / PAC
-        1: { cellWidth: 21, halign: 'center' }, // Administradora
-        2: { cellWidth: 18, halign: 'left' },   // Vendedor
-        3: { cellWidth: 16, halign: 'center' }, // Data Venda
-        4: { cellWidth: 17, halign: 'center' }, // Vencimento
-        5: { cellWidth: 22, halign: 'right' },  // Valor da Cota
-        6: { cellWidth: 20, halign: 'right' },  // Parcela
-        7: { cellWidth: 23, halign: 'left' },   // Tabela
-        8: { cellWidth: 14, halign: 'center' }, // Status Parcela
-        9: { cellWidth: 18, halign: 'center' }, // Recebimento
-        10: { cellWidth: 14, halign: 'center' },// Parcela Nº
-        11: { cellWidth: 18, halign: 'right' }, // Comissão Bruta
-        12: { cellWidth: 18, halign: 'right' }, // Imposto
-        13: { cellWidth: 18, halign: 'right' }, // Comissão Líquida
-      }
-    : {
-        0: { cellWidth: 35, halign: 'left' }, // Cliente / PAC
-        1: { cellWidth: 25, halign: 'center' }, // Administradora
-        2: { cellWidth: 20, halign: 'left' }, // Vendedor
-        3: { cellWidth: 17, halign: 'center' }, // Data Venda
-        4: { cellWidth: 20, halign: 'center' }, // Vencimento
-        5: { cellWidth: 25, halign: 'right' }, // Valor da Cota
-        6: { cellWidth: 25, halign: 'right' }, // Parcela
-        7: { cellWidth: 26, halign: 'left' }, // Tabela
-        8: { cellWidth: 16, halign: 'center' }, // Status Parcela
-        9: { cellWidth: 22, halign: 'center' }, // Recebimento
-        10: { cellWidth: 18, halign: 'center' }, // Parcela Nº
-        11: { cellWidth: 20, halign: 'right' }, // Comissão
-      };
-
   autoTable(doc, {
-    startY: (temImposto ? 52 : 45) + offset,
+    startY: kpiY + kpiH + 5,
     head: [headers],
     body: rows,
     theme: 'grid',
     headStyles: {
       fillColor: [99, 102, 241],
       textColor: [255, 255, 255],
-      fontSize: temImposto ? 7.5 : 8,
+      fontSize: 8,
       fontStyle: 'bold',
       halign: 'center',
       valign: 'middle'
     },
     bodyStyles: {
-      fontSize: temImposto ? 7 : 7.5,
+      fontSize: 7.5,
       textColor: [51, 65, 85],
       valign: 'middle'
     },
-    columnStyles,
+    columnStyles: {
+      0: { cellWidth: 35, halign: 'left' }, // Cliente / PAC
+      1: { cellWidth: 25, halign: 'center' }, // Administradora
+      2: { cellWidth: 20, halign: 'left' }, // Vendedor
+      3: { cellWidth: 17, halign: 'center' }, // Data Venda
+      4: { cellWidth: 20, halign: 'center' }, // Vencimento
+      5: { cellWidth: 25, halign: 'right' }, // Valor da Cota
+      6: { cellWidth: 25, halign: 'right' }, // Parcela
+      7: { cellWidth: 26, halign: 'left' }, // Tabela
+      8: { cellWidth: 16, halign: 'center' }, // Status Parcela
+      9: { cellWidth: 22, halign: 'center' }, // Recebimento
+      10: { cellWidth: 18, halign: 'center' }, // Parcela Nº
+      11: { cellWidth: 20, halign: 'right' } // Comissão
+    },
     margin: { left: 14, right: 14 },
     didParseCell: (data) => {
       if (data.section === 'body') {
@@ -625,16 +653,6 @@ const exportarRecebimentosParaPDF = (
         else if (data.column.index === 10 && parcelaNum.startsWith('1/')) {
           data.cell.styles.fillColor = [224, 242, 254]; // cyan-100 mais forte
           data.cell.styles.textColor = [2, 132, 199]; // cyan-600
-          data.cell.styles.fontStyle = 'bold';
-        }
-        // Coluna Imposto (quando houver imposto)
-        else if (temImposto && data.column.index === 12 && text !== '—') {
-          data.cell.styles.textColor = [220, 38, 38];
-          data.cell.styles.fontStyle = 'bold';
-        }
-        // Coluna Comissão Líquida (quando houver imposto)
-        else if (temImposto && data.column.index === 13) {
-          data.cell.styles.textColor = [5, 150, 105];
           data.cell.styles.fontStyle = 'bold';
         }
       }
