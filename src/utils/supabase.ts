@@ -970,12 +970,22 @@ export const obterEmpresasSupabase = async (): Promise<Empresa[]> => {
     }
 
     if (data) {
-      const remotas: Empresa[] = data.map((e: any) => ({
-        id: e.id,
-        nome: e.nome,
-        ativo: e.ativo,
-        empresaMaeId: e.empresa_mae_id || undefined,
-      }));
+      const locais = obterEmpresasLocais();
+      const locaisMap = new Map(locais.map((l) => [l.id, l]));
+      const remotas: Empresa[] = data.map((e: any) => {
+        const local = locaisMap.get(e.id);
+        const impostoRemoto = e.percentual_imposto;
+        return {
+          id: e.id,
+          nome: e.nome,
+          ativo: e.ativo,
+          empresaMaeId: e.empresa_mae_id || undefined,
+          percentualImposto:
+            impostoRemoto !== undefined && impostoRemoto !== null
+              ? Number(impostoRemoto)
+              : local?.percentualImposto ?? 0,
+        };
+      });
       localStorage.setItem('apex_empresas', JSON.stringify(remotas));
       return remotas;
     }
@@ -989,6 +999,7 @@ export const obterEmpresasSupabase = async (): Promise<Empresa[]> => {
 export const salvarEmpresaSupabase = async (empresa: Empresa): Promise<void> => {
   salvarEmpresaLocal(empresa);
   try {
+    const impostoVal = empresa.empresaMaeId ? Number(empresa.percentualImposto || 0) : 0;
     const { error } = await supabase
       .from('empresas')
       .upsert({
@@ -996,10 +1007,26 @@ export const salvarEmpresaSupabase = async (empresa: Empresa): Promise<void> => 
         nome: empresa.nome,
         ativo: empresa.ativo,
         empresa_mae_id: empresa.empresaMaeId || null,
+        percentual_imposto: impostoVal,
       });
 
     if (error) {
-      console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', error.message);
+      if (error.code === '42703' || error.message?.includes('percentual_imposto')) {
+        console.warn('Coluna percentual_imposto ainda não existe no Supabase. Salvando sem a coluna (valor mantido no localStorage).');
+        const { error: retryError } = await supabase
+          .from('empresas')
+          .upsert({
+            id: empresa.id,
+            nome: empresa.nome,
+            ativo: empresa.ativo,
+            empresa_mae_id: empresa.empresaMaeId || null,
+          });
+        if (retryError) {
+          console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', retryError.message);
+        }
+      } else {
+        console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', error.message);
+      }
     }
   } catch (err) {
     console.warn('Erro Supabase empresas (salvo localmente):', err);

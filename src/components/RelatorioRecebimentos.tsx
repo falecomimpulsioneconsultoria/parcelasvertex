@@ -385,7 +385,8 @@ const exportarRecebimentosParaPDF = (
   mesAnoFormatado: string,
   itens: ParcelaLinha[],
   totais: { totalComissoes: number, totalCredito: number },
-  filtrosStr: string = 'Nenhum'
+  filtrosStr: string = 'Nenhum',
+  empresasLista: Empresa[] = []
 ) => {
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -393,8 +394,51 @@ const exportarRecebimentosParaPDF = (
     format: 'a4',
   });
 
-  const empresas = [...new Set(itens.map(item => item.empresaId === 'emp_shazam' ? 'Shazam' : item.empresaId === 'emp_winvest' ? 'Winvest' : 'Vertex'))];
-  const empresaCabecalho = empresas.length > 0 ? empresas.join(' / ') : 'Vertex';
+  const mapaEmpresas = new Map<string, Empresa>(empresasLista.map((e) => [e.id, e]));
+
+  const empresasNomes = [
+    ...new Set(
+      itens.map((item) => {
+        if (item.empresaId) {
+          const empObj = mapaEmpresas.get(item.empresaId);
+          if (empObj?.nome) return empObj.nome;
+          if (item.empresaId === 'emp_shazam') return 'Shazam';
+          if (item.empresaId === 'emp_winvest') return 'Winvest';
+        }
+        return 'Vertex';
+      })
+    ),
+  ];
+  const empresaCabecalho = empresasNomes.length > 0 ? empresasNomes.join(' / ') : 'Vertex';
+
+  // Calcula imposto por item (aplicado apenas a empresas filhas com percentualImposto > 0)
+  const itensCalculados = itens.map((item) => {
+    const empObj = item.empresaId ? mapaEmpresas.get(item.empresaId) : undefined;
+    const pctImposto =
+      empObj && empObj.empresaMaeId && Number(empObj.percentualImposto || 0) > 0
+        ? Number(empObj.percentualImposto)
+        : 0;
+    const valorImposto =
+      pctImposto > 0 ? Number((item.comissao * (pctImposto / 100)).toFixed(2)) : 0;
+    const comissaoLiquida = Number((item.comissao - valorImposto).toFixed(2));
+    return {
+      item,
+      pctImposto,
+      valorImposto,
+      comissaoLiquida,
+    };
+  });
+
+  const totalImposto = Number(
+    itensCalculados.reduce((acc, x) => acc + x.valorImposto, 0).toFixed(2)
+  );
+  const temImposto = totalImposto > 0;
+  const totalComissaoLiquida = Number((totais.totalComissoes - totalImposto).toFixed(2));
+  const aliquotasAtivas = [
+    ...new Set(itensCalculados.filter((x) => x.pctImposto > 0).map((x) => x.pctImposto)),
+  ];
+  const labelAliquota =
+    aliquotasAtivas.length === 1 ? ` (${aliquotasAtivas[0]}%)` : '';
 
   // Título e Header
   doc.setFont('helvetica', 'bold');
@@ -417,33 +461,70 @@ const exportarRecebimentosParaPDF = (
   // Resumo Financeiro
   doc.setFont('helvetica', 'bold');
   doc.setFillColor(248, 250, 252);
-  doc.rect(14, 25 + offset, 269, 15, 'F');
-  doc.setFontSize(10);
-  doc.setTextColor(30, 41, 59);
-  doc.text(`Total de Parcelas: ${itens.length}`, 20, 34 + offset);
-  doc.text(`Valor Total do Crédito: ${formatarMoeda(totais.totalCredito)}`, 100, 34 + offset);
-  doc.text(`Comissões a Receber: ${formatarMoeda(totais.totalComissoes)}`, 190, 34 + offset);
+  if (temImposto) {
+    doc.rect(14, 25 + offset, 269, 22, 'F');
+    doc.setFontSize(9.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`Total de Parcelas: ${itens.length}`, 20, 33 + offset);
+    doc.text(`Valor Total do Crédito: ${formatarMoeda(totais.totalCredito)}`, 92, 33 + offset);
+    doc.text(`Comissão Bruta: ${formatarMoeda(totais.totalComissoes)}`, 192, 33 + offset);
+
+    doc.setTextColor(220, 38, 38); // Vermelho para desconto de imposto
+    doc.text(`Imposto${labelAliquota}: - ${formatarMoeda(totalImposto)}`, 20, 41 + offset);
+
+    doc.setTextColor(5, 150, 105); // Verde destaque para valor líquido a receber
+    doc.setFontSize(10.5);
+    doc.text(
+      `Comissão Líquida a Receber: ${formatarMoeda(totalComissaoLiquida)}`,
+      140,
+      41 + offset
+    );
+  } else {
+    doc.rect(14, 25 + offset, 269, 15, 'F');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`Total de Parcelas: ${itens.length}`, 20, 34 + offset);
+    doc.text(`Valor Total do Crédito: ${formatarMoeda(totais.totalCredito)}`, 100, 34 + offset);
+    doc.text(`Comissões a Receber: ${formatarMoeda(totais.totalComissoes)}`, 190, 34 + offset);
+  }
 
   // Tabela
-  const headers = [
-    'Cliente / PAC',
-    'Administradora',
-    'Vendedor',
-    'Data\nVenda',
-    'Vencimento',
-    'Valor da\nCota',
-    'Parcela',
-    'Tabela',
-    'Status\nParcela',
-    'Recebimento',
-    'Parcela\nNº',
-    'Comissão'
-  ];
+  const headers = temImposto
+    ? [
+        'Cliente / PAC',
+        'Administradora',
+        'Vendedor',
+        'Data\nVenda',
+        'Vencimento',
+        'Valor da\nCota',
+        'Parcela',
+        'Tabela',
+        'Status\nParcela',
+        'Recebimento',
+        'Parcela\nNº',
+        'Comissão\nBruta',
+        'Imposto',
+        'Comissão\nLíquida',
+      ]
+    : [
+        'Cliente / PAC',
+        'Administradora',
+        'Vendedor',
+        'Data\nVenda',
+        'Vencimento',
+        'Valor da\nCota',
+        'Parcela',
+        'Tabela',
+        'Status\nParcela',
+        'Recebimento',
+        'Parcela\nNº',
+        'Comissão',
+      ];
 
-  const rows = itens.map(item => {
+  const rows = itensCalculados.map(({ item, pctImposto, valorImposto, comissaoLiquida }) => {
     const mesVendaItem = item.dataVenda ? item.dataVenda.substring(0, 7) : item.grupoVisual;
     const isVendaNoMes = item.parcelaIndex === 1 && mesVendaItem === item.grupoVisual;
-    return [
+    const baseRow = [
       `${item.cliente}${item.pac ? `\nPAC: ${item.pac}` : ''}\n(${isVendaNoMes ? 'Venda' : 'Recorrência'})`,
       item.administradoraNome || '—',
       item.vendedorNome || '—',
@@ -455,42 +536,68 @@ const exportarRecebimentosParaPDF = (
       item.statusParcela,
       item.situacaoRecebimento,
       `${item.parcelaIndex}/${item.qtdParcelas}`,
-      formatarMoeda(item.comissao)
+      formatarMoeda(item.comissao),
     ];
+    if (temImposto) {
+      baseRow.push(
+        pctImposto > 0 ? `- ${formatarMoeda(valorImposto)}\n(${pctImposto}%)` : '—',
+        formatarMoeda(comissaoLiquida)
+      );
+    }
+    return baseRow;
   });
 
+  const columnStyles: Record<number, any> = temImposto
+    ? {
+        0: { cellWidth: 32, halign: 'left' },   // Cliente / PAC
+        1: { cellWidth: 21, halign: 'center' }, // Administradora
+        2: { cellWidth: 18, halign: 'left' },   // Vendedor
+        3: { cellWidth: 16, halign: 'center' }, // Data Venda
+        4: { cellWidth: 17, halign: 'center' }, // Vencimento
+        5: { cellWidth: 22, halign: 'right' },  // Valor da Cota
+        6: { cellWidth: 20, halign: 'right' },  // Parcela
+        7: { cellWidth: 23, halign: 'left' },   // Tabela
+        8: { cellWidth: 14, halign: 'center' }, // Status Parcela
+        9: { cellWidth: 18, halign: 'center' }, // Recebimento
+        10: { cellWidth: 14, halign: 'center' },// Parcela Nº
+        11: { cellWidth: 18, halign: 'right' }, // Comissão Bruta
+        12: { cellWidth: 18, halign: 'right' }, // Imposto
+        13: { cellWidth: 18, halign: 'right' }, // Comissão Líquida
+      }
+    : {
+        0: { cellWidth: 35, halign: 'left' }, // Cliente / PAC
+        1: { cellWidth: 25, halign: 'center' }, // Administradora
+        2: { cellWidth: 20, halign: 'left' }, // Vendedor
+        3: { cellWidth: 17, halign: 'center' }, // Data Venda
+        4: { cellWidth: 20, halign: 'center' }, // Vencimento
+        5: { cellWidth: 25, halign: 'right' }, // Valor da Cota
+        6: { cellWidth: 25, halign: 'right' }, // Parcela
+        7: { cellWidth: 26, halign: 'left' }, // Tabela
+        8: { cellWidth: 16, halign: 'center' }, // Status Parcela
+        9: { cellWidth: 22, halign: 'center' }, // Recebimento
+        10: { cellWidth: 18, halign: 'center' }, // Parcela Nº
+        11: { cellWidth: 20, halign: 'right' }, // Comissão
+      };
+
   autoTable(doc, {
-    startY: 45 + offset,
+    startY: (temImposto ? 52 : 45) + offset,
     head: [headers],
     body: rows,
     theme: 'grid',
     headStyles: {
       fillColor: [99, 102, 241],
       textColor: [255, 255, 255],
-      fontSize: 8,
+      fontSize: temImposto ? 7.5 : 8,
       fontStyle: 'bold',
       halign: 'center',
       valign: 'middle'
     },
     bodyStyles: {
-      fontSize: 7.5,
+      fontSize: temImposto ? 7 : 7.5,
       textColor: [51, 65, 85],
       valign: 'middle'
     },
-    columnStyles: {
-      0: { cellWidth: 35, halign: 'left' }, // Cliente / PAC
-      1: { cellWidth: 25, halign: 'center' }, // Administradora
-      2: { cellWidth: 20, halign: 'left' }, // Vendedor
-      3: { cellWidth: 17, halign: 'center' }, // Data Venda
-      4: { cellWidth: 20, halign: 'center' }, // Vencimento
-      5: { cellWidth: 25, halign: 'right' }, // Valor da Cota
-      6: { cellWidth: 25, halign: 'right' }, // Parcela
-      7: { cellWidth: 26, halign: 'left' }, // Tabela
-      8: { cellWidth: 16, halign: 'center' }, // Status Parcela
-      9: { cellWidth: 22, halign: 'center' }, // Recebimento
-      10: { cellWidth: 18, halign: 'center' }, // Parcela Nº
-      11: { cellWidth: 20, halign: 'right' } // Comissão
-    },
+    columnStyles,
     margin: { left: 14, right: 14 },
     didParseCell: (data) => {
       if (data.section === 'body') {
@@ -518,6 +625,16 @@ const exportarRecebimentosParaPDF = (
         else if (data.column.index === 10 && parcelaNum.startsWith('1/')) {
           data.cell.styles.fillColor = [224, 242, 254]; // cyan-100 mais forte
           data.cell.styles.textColor = [2, 132, 199]; // cyan-600
+          data.cell.styles.fontStyle = 'bold';
+        }
+        // Coluna Imposto (quando houver imposto)
+        else if (temImposto && data.column.index === 12 && text !== '—') {
+          data.cell.styles.textColor = [220, 38, 38];
+          data.cell.styles.fontStyle = 'bold';
+        }
+        // Coluna Comissão Líquida (quando houver imposto)
+        else if (temImposto && data.column.index === 13) {
+          data.cell.styles.textColor = [5, 150, 105];
           data.cell.styles.fontStyle = 'bold';
         }
       }
@@ -1331,6 +1448,7 @@ const GrupoRecebimento = ({
   isMaster,
   podeVerFinanceiro,
   filtrosAtivos,
+  empresas = [],
 }: {
   grupo: GrupoPeriodo;
   isAtual: boolean;
@@ -1348,6 +1466,7 @@ const GrupoRecebimento = ({
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
   filtrosAtivos?: string;
+  empresas?: Empresa[];
 }) => {
   const theme = useTheme();
   const [open, setOpen] = useState(false);
@@ -1408,7 +1527,8 @@ const GrupoRecebimento = ({
       formatarMesAno(grupo.mesPeriodo + '-01'),
       itensParaExportar,
       { totalComissoes, totalCredito },
-      filtrosAtivos || 'Nenhum'
+      filtrosAtivos || 'Nenhum',
+      empresas
     );
   };
 
@@ -2980,6 +3100,7 @@ export const RelatorioRecebimentos = ({
                 isMaster={isMaster}
                 podeVerFinanceiro={podeVerFinanceiro}
                 filtrosAtivos={filtrosAplicadosStr}
+                empresas={empresas}
               />
             ));
           })()}

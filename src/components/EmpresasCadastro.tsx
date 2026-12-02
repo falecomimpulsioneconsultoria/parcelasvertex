@@ -3,7 +3,7 @@ import {
   Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, Paper, Button, IconButton, Dialog, DialogTitle, DialogContent,
   DialogActions, TextField, Chip, useTheme, Alert, Switch, FormControlLabel,
-  Tooltip, CircularProgress, FormControl, InputLabel, Select, MenuItem
+  Tooltip, CircularProgress, FormControl, InputLabel, Select, MenuItem, InputAdornment
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -30,6 +30,7 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
   const [nome, setNome] = useState("");
   const [ativo, setAtivo] = useState(true);
   const [empresaMaeId, setEmpresaMaeId] = useState<string>("");
+  const [percentualImposto, setPercentualImposto] = useState<string>("");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const carregarEmpresas = async () => {
@@ -54,6 +55,7 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
     setNome("");
     setAtivo(true);
     setEmpresaMaeId("");
+    setPercentualImposto("");
     setErrors({});
     setEditId(null);
   };
@@ -68,6 +70,9 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
     setNome(e.nome);
     setAtivo(e.ativo);
     setEmpresaMaeId(e.empresaMaeId || "");
+    setPercentualImposto(
+      e.percentualImposto != null && e.percentualImposto > 0 ? String(e.percentualImposto) : ""
+    );
     setErrors({});
     setOpenDialog(true);
   };
@@ -92,6 +97,12 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
     if (empresaMaeId && editId && empresaMaeId === editId) {
       e.empresaMaeId = "Uma empresa não pode ser mãe de si mesma.";
     }
+    if (empresaMaeId && percentualImposto.trim() !== "") {
+      const imp = parseFloat(percentualImposto.replace(",", "."));
+      if (isNaN(imp) || imp < 0 || imp > 100) {
+        e.percentualImposto = "Informe um percentual de imposto entre 0% e 100%.";
+      }
+    }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -101,11 +112,16 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
     setLoading(true);
     try {
       const id = editId || `emp_${nome.trim().toLowerCase().replace(/\s+/g, "_")}_${Date.now()}`;
+      const impostoNumerico =
+        empresaMaeId && percentualImposto.trim() !== ""
+          ? Number(parseFloat(percentualImposto.replace(",", ".")).toFixed(2))
+          : 0;
       await salvarEmpresaSupabase({
         id,
         nome: nome.trim(),
         ativo,
         empresaMaeId: empresaMaeId || undefined,
+        percentualImposto: impostoNumerico,
       });
       await carregarEmpresas();
       handleClose();
@@ -162,14 +178,14 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
           <Table size="small">
             <TableHead>
               <TableRow>
-                {["Empresa", "Tipo", "ID", "Empresa Mãe", "Status", "Ações"].map(h => <TableCell key={h} sx={hCell}>{h}</TableCell>)}
+                {["Empresa", "Tipo", "ID", "Empresa Mãe", "Imposto (%)", "Status", "Ações"].map(h => <TableCell key={h} sx={hCell}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {loading && empresas.length === 0 ? (
-                <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}><CircularProgress size={28} /></TableCell></TableRow>
+                <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}><CircularProgress size={28} /></TableCell></TableRow>
               ) : empresas.length === 0 ? (
-                <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: "text.secondary" }}>Nenhuma empresa cadastrada.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: "text.secondary" }}>Nenhuma empresa cadastrada.</TableCell></TableRow>
               ) : empresas.map(emp => {
                 const nomeMae = getNomeMae(emp.empresaMaeId);
                 const isFilha = !!emp.empresaMaeId;
@@ -207,6 +223,25 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
                         ? <Chip label={nomeMae} size="small" variant="outlined" sx={{ fontSize: "0.7rem", borderRadius: 1.5 }} />
                         : <Typography variant="caption" sx={{ color: "text.disabled" }}>—</Typography>
                       }
+                    </TableCell>
+                    <TableCell>
+                      {isFilha && (emp.percentualImposto ?? 0) > 0 ? (
+                        <Chip
+                          label={`${emp.percentualImposto}%`}
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            fontSize: "0.7rem",
+                            borderRadius: 1.5,
+                            bgcolor: "rgba(239,68,68,0.12)",
+                            color: "#ef4444",
+                          }}
+                        />
+                      ) : (
+                        <Typography variant="caption" sx={{ color: "text.disabled" }}>
+                          {isFilha ? "0%" : "—"}
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Chip label={emp.ativo ? "Ativa" : "Inativa"} size="small" color={emp.ativo ? "success" : "default"} sx={{ fontWeight: 700, fontSize: "0.7rem", borderRadius: 1.5 }} />
@@ -273,10 +308,33 @@ export const EmpresasCadastro: React.FC<EmpresasCadastroProps> = ({ onEmpresasCh
             </FormControl>
 
             {empresaMaeId && (
-              <Alert severity="info" icon={<AccountTreeIcon />} sx={{ borderRadius: 2 }}>
-                Esta empresa será <strong>filha</strong> de <strong>{empresas.find(e => e.id === empresaMaeId)?.nome}</strong>.
-                As comissões desta empresa seguirão os percentuais cadastrados na tabela da filha, e a diferença será repassada à empresa mãe automaticamente.
-              </Alert>
+              <>
+                <TextField
+                  label="Imposto sobre Comissão (%)"
+                  type="number"
+                  value={percentualImposto}
+                  onChange={e => setPercentualImposto(e.target.value)}
+                  error={!!errors.percentualImposto}
+                  helperText={
+                    errors.percentualImposto ||
+                    "Opcional. Se maior que 0%, será exibido e descontado da comissão no PDF de Previsão de Recebimentos."
+                  }
+                  placeholder="0"
+                  fullWidth
+                  size="small"
+                  slotProps={{
+                    inputLabel: { shrink: true },
+                    htmlInput: { min: 0, max: 100, step: 0.01 },
+                    input: {
+                      endAdornment: <InputAdornment position="end">%</InputAdornment>,
+                    },
+                  }}
+                />
+                <Alert severity="info" icon={<AccountTreeIcon />} sx={{ borderRadius: 2 }}>
+                  Esta empresa será <strong>filha</strong> de <strong>{empresas.find(e => e.id === empresaMaeId)?.nome}</strong>.
+                  As comissões desta empresa seguirão os percentuais cadastrados na tabela da filha, e a diferença será repassada à empresa mãe automaticamente.
+                </Alert>
+              </>
             )}
 
             <FormControlLabel

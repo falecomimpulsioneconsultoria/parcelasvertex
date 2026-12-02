@@ -5,6 +5,7 @@ export interface Empresa {
   nome: string;
   ativo: boolean;
   empresaMaeId?: string; // Se preenchido, esta é uma empresa filha
+  percentualImposto?: number; // % de imposto cobrado em empresas filhas (descontado no PDF de recebimentos)
 }
 
 export interface Administradora {
