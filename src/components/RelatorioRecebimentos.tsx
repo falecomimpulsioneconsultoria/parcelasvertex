@@ -674,7 +674,7 @@ const exportarRecebimentosParaPDF = (
     doc.text('Gerado por APEX - Previsão de Recebimentos', 14, rodapeY);
   }
 
-  // Salvar PDF: <Empresa>_recebimentos_<MesAA> (ex: Shazam_recebimentos_Nov26.pdf)
+  // Salvar PDF: <Empresa>_recebimentos_<MesAA>_<DD-MM> (ex: Shazam_recebimentos_Nov26_02-12.pdf)
   const empresaSlug = empresaCabecalho
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -692,7 +692,11 @@ const exportarRecebimentosParaPDF = (
   const anoCurto = anoCompleto.slice(-2);
   const periodoCurto = `${mesAbrevFormatado}${anoCurto}` || mesAnoFormatado.replace('/', '_');
 
-  let filename = `${empresaSlug}_recebimentos_${periodoCurto}`;
+  const agora = new Date();
+  const diaHoje = String(agora.getDate()).padStart(2, '0');
+  const mesHoje = String(agora.getMonth() + 1).padStart(2, '0');
+
+  let filename = `${empresaSlug}_recebimentos_${periodoCurto}_${diaHoje}-${mesHoje}`;
   if (filtrosStr && filtrosStr !== 'Nenhum') {
     const filterSlug = filtrosStr
       .normalize('NFD')
