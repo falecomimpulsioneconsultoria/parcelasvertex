@@ -6,12 +6,12 @@ export interface AppVersionInfo {
 }
 
 export const APP_VERSION: AppVersionInfo = {
-  version: '1.2.1',
-  releaseDate: '26/11/2026',
-  buildNumber: '20261126.2',
+  version: '1.3.0',
+  releaseDate: '02/12/2026',
+  buildNumber: '20261202.1',
   notes: [
-    'Módulo de Carregamento de PDF expandido para ocupar 100% da área útil da tela, com barra lateral de PDFs recolhível.',
-    'Conciliação inteligente de relatórios PDF com suporte a empresas filhas (Shazam) e cálculo automático de diferencial da empresa mãe.',
-    'Novo sistema de versionador visual com histórico de atualizações e badges de status.'
+    'Recálculo seletivo de comissões pela tabela base (Principal e Filhas): escolha recalcular apenas a parcela, dela em diante ou toda a cota.',
+    'Busca interna por Cliente, PAC, Grupo/Cota e Vendedor dentro do PDF e busca global em todos os PDFs importados.',
+    'Cadastro de % de imposto para empresas filhas com desconto sobre o valor total, novo cabeçalho executivo e nome personalizado no PDF de Recebimentos.'
   ]
 };
