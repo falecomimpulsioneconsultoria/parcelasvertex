@@ -23,9 +23,11 @@ import {
   Switch,
   Autocomplete,
   Collapse,
+  InputAdornment,
   useTheme,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
@@ -85,6 +87,15 @@ const normalizarCodigoContrato = (codigo?: string): string => {
   const apenasDigitos = codigo.replace(/\D/g, '').replace(/^0+/, '');
   if (apenasDigitos.length > 0) return apenasDigitos;
   return codigo.trim().toLowerCase();
+};
+
+const normalizarTextoBusca = (texto?: string): string => {
+  if (!texto) return '';
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 };
 
 const calcularDiferencaDias = (isoA?: string, isoB?: string): number => {
@@ -231,6 +242,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     'TODOS' | 'OK' | 'DIVERGENTE' | 'NAO_ENCONTRADO' | 'JA_RECEBIDO'
   >('TODOS');
   const [filtroEmpresa, setFiltroEmpresa] = useState<string>('TODAS');
+  const [buscaDentroPdf, setBuscaDentroPdf] = useState<string>('');
+  const [buscaGlobalPdfs, setBuscaGlobalPdfs] = useState<string>('');
 
   // Modo colar texto manual
   const [mostrarColarTexto, setMostrarColarTexto] = useState(false);
@@ -434,6 +447,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     );
     setFiltroAbas('TODOS');
     setFiltroEmpresa('TODAS');
+    setBuscaDentroPdf(buscaGlobalPdfs.trim());
     setMostrarColarTexto(false);
     setItensSelecionados(calcularSelecaoInicial(rel.dadosPdf, vinculos));
   };
@@ -858,6 +872,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     setAjustesPendentes(ajustesIniciais);
     setFiltroAbas('TODOS');
     setFiltroEmpresa('TODAS');
+    setBuscaDentroPdf('');
     setMensagemSucessoLocal('');
 
     const idsParaSelecionar = calcularSelecaoInicial(dados, vinculosIniciais);
@@ -1241,7 +1256,134 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     };
   }, [itensConciliados, itensSelecionados, empresas, relatorioAtivoObj]);
 
+  // Mapas rápidos de vendas para cruzar PAC/ID com Cliente/Vendedor na busca global em todos os PDFs
+  const { vendasPorId, vendasPorPacNorm } = useMemo(() => {
+    const porId = new Map<string, LancamentoVenda>();
+    const porPac = new Map<string, LancamentoVenda>();
+    vendas.forEach((v) => {
+      if (v.isVendaEspelho) return;
+      porId.set(v.id, v);
+      const pacNorm = normalizarCodigoContrato(v.pac);
+      if (pacNorm && !porPac.has(pacNorm)) {
+        porPac.set(pacNorm, v);
+      }
+    });
+    return { vendasPorId: porId, vendasPorPacNorm: porPac };
+  }, [vendas]);
+
+  const relatoriosFiltradosGlobal = useMemo(() => {
+    const termoNorm = normalizarTextoBusca(buscaGlobalPdfs);
+    const termoDigitos = buscaGlobalPdfs.replace(/\D/g, '').replace(/^0+/, '');
+
+    if (!termoNorm) {
+      return relatoriosSalvos.map((rel) => ({
+        rel,
+        ocorrencias: [] as {
+          id: string;
+          contrato: string;
+          cliente: string;
+          parcela: number;
+          valorComissao: number;
+        }[],
+        matchMeta: false,
+      }));
+    }
+
+    const resultados: {
+      rel: RelatorioComissaoSalvo;
+      ocorrencias: {
+        id: string;
+        contrato: string;
+        cliente: string;
+        parcela: number;
+        valorComissao: number;
+      }[];
+      matchMeta: boolean;
+    }[] = [];
+
+    relatoriosSalvos.forEach((rel) => {
+      const metaTexto = normalizarTextoBusca(
+        [
+          rel.numeroDocumento,
+          rel.nomeArquivo,
+          rel.nomePN,
+          rel.notaFiscalInput,
+          rel.dataGeracaoBr,
+          rel.dataRecebimentoInput,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      );
+      const matchMeta = metaTexto.includes(termoNorm);
+
+      const itensPdf: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
+      const ocorrencias: {
+        id: string;
+        contrato: string;
+        cliente: string;
+        parcela: number;
+        valorComissao: number;
+      }[] = [];
+
+      itensPdf.forEach((it) => {
+        const vinculoId = rel.vinculosManuais?.[it.id];
+        const vendaRef =
+          (vinculoId ? vendasPorId.get(vinculoId) : undefined) ||
+          vendasPorPacNorm.get(normalizarCodigoContrato(it.contrato));
+
+        const contratoNorm = normalizarCodigoContrato(it.contrato);
+        const pacVendaNorm = normalizarCodigoContrato(vendaRef?.pac);
+
+        const camposTexto = normalizarTextoBusca(
+          [
+            it.contrato,
+            vendaRef?.pac,
+            vendaRef?.cliente,
+            vendaRef?.vendedorNome,
+            vendaRef?.tabela,
+            vendaRef?.administradoraNome,
+            it.grupo,
+            it.cota,
+            it.grupo && it.cota ? `${it.grupo}/${it.cota}` : '',
+            it.descricao,
+            it.tipo,
+            it.repres,
+            it.numDoc,
+            `p${it.parcela}`,
+            String(it.parcela),
+          ]
+            .filter(Boolean)
+            .join(' ')
+        );
+
+        const bateTexto = camposTexto.includes(termoNorm);
+        const bateDigitos =
+          termoDigitos.length >= 3 &&
+          (contratoNorm.includes(termoDigitos) || pacVendaNorm.includes(termoDigitos));
+
+        if (bateTexto || bateDigitos) {
+          ocorrencias.push({
+            id: it.id,
+            contrato: it.contrato,
+            cliente: vendaRef?.cliente || it.descricao || 'Sem vínculo',
+            parcela: it.parcela,
+            valorComissao: it.valorComissao,
+          });
+        }
+      });
+
+      if (matchMeta || ocorrencias.length > 0) {
+        resultados.push({ rel, ocorrencias, matchMeta });
+      }
+    });
+
+    return resultados;
+  }, [relatoriosSalvos, buscaGlobalPdfs, vendasPorId, vendasPorPacNorm]);
+
   const itensFiltrados = useMemo(() => {
+    const termoNorm = normalizarTextoBusca(buscaDentroPdf);
+    const termoDigitos = buscaDentroPdf.replace(/\D/g, '').replace(/^0+/, '');
+
     return itensConciliados.filter((i) => {
       if (filtroAbas !== 'TODOS' && i.statusConciliacao !== filtroAbas) return false;
       if (filtroEmpresa !== 'TODAS') {
@@ -1249,9 +1391,44 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         const empId = vendaRef ? vendaRef.empresaId || 'emp_vertex' : 'SEM_EMPRESA';
         if (empId !== filtroEmpresa) return false;
       }
+      if (termoNorm) {
+        const vendaRef = i.vendaEncontrada || i.vendaSugerida;
+        const contratoNorm = normalizarCodigoContrato(i.itemPdf.contrato);
+        const pacVendaNorm = normalizarCodigoContrato(vendaRef?.pac);
+
+        const camposTexto = normalizarTextoBusca(
+          [
+            i.itemPdf.contrato,
+            vendaRef?.pac,
+            vendaRef?.cliente,
+            vendaRef?.vendedorNome,
+            vendaRef?.tabela,
+            vendaRef?.administradoraNome,
+            i.itemPdf.grupo,
+            i.itemPdf.cota,
+            i.itemPdf.grupo && i.itemPdf.cota ? `${i.itemPdf.grupo}/${i.itemPdf.cota}` : '',
+            i.itemPdf.descricao,
+            i.itemPdf.tipo,
+            i.itemPdf.repres,
+            i.itemPdf.numDoc,
+            i.itemPdf.dataVendaBr,
+            `p${i.itemPdf.parcela}`,
+            String(i.itemPdf.parcela),
+          ]
+            .filter(Boolean)
+            .join(' ')
+        );
+
+        const bateTexto = camposTexto.includes(termoNorm);
+        const bateDigitos =
+          termoDigitos.length >= 3 &&
+          (contratoNorm.includes(termoDigitos) || pacVendaNorm.includes(termoDigitos));
+
+        if (!bateTexto && !bateDigitos) return false;
+      }
       return true;
     });
-  }, [itensConciliados, filtroAbas, filtroEmpresa]);
+  }, [itensConciliados, filtroAbas, filtroEmpresa, buscaDentroPdf]);
 
   const handleToggleItem = (id: string) => {
     const item = itensConciliados.find((i) => i.itemPdf.id === id);
@@ -1770,22 +1947,76 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             </Box>
 
             {!barraLateralPdfRecolhida && (
-              <Button
-                fullWidth
-                variant="contained"
-                size="small"
-                startIcon={<UploadFileIcon />}
-                onClick={() => fileInputRef.current?.click()}
-                sx={{
-                  borderRadius: 2,
-                  fontWeight: 700,
-                  py: 0.7,
-                  textTransform: 'none',
-                  background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
-                }}
-              >
-                + Carregar Novo PDF
-              </Button>
+              <>
+                <Button
+                  fullWidth
+                  variant="contained"
+                  size="small"
+                  startIcon={<UploadFileIcon />}
+                  onClick={() => fileInputRef.current?.click()}
+                  sx={{
+                    borderRadius: 2,
+                    fontWeight: 700,
+                    py: 0.7,
+                    textTransform: 'none',
+                    background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
+                  }}
+                >
+                  + Carregar Novo PDF
+                </Button>
+
+                {/* Busca global em TODOS os PDFs carregados */}
+                {relatoriosSalvos.length > 0 && (
+                  <Box sx={{ mt: 1 }}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      value={buscaGlobalPdfs}
+                      onChange={(e) => setBuscaGlobalPdfs(e.target.value)}
+                      placeholder="Buscar PAC ou cliente em todos os PDFs..."
+                      slotProps={{
+                        input: {
+                          startAdornment: (
+                            <InputAdornment position="start">
+                              <SearchIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+                            </InputAdornment>
+                          ),
+                          endAdornment: buscaGlobalPdfs ? (
+                            <InputAdornment position="end">
+                              <IconButton
+                                size="small"
+                                onClick={() => setBuscaGlobalPdfs('')}
+                                sx={{ p: 0.25 }}
+                              >
+                                <CloseIcon sx={{ fontSize: 14 }} />
+                              </IconButton>
+                            </InputAdornment>
+                          ) : undefined,
+                          sx: {
+                            fontSize: '0.74rem',
+                            borderRadius: 2,
+                            bgcolor: isDark ? '#111827' : '#ffffff',
+                          },
+                        },
+                      }}
+                    />
+                    {buscaGlobalPdfs.trim() && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: 'block',
+                          mt: 0.5,
+                          fontSize: '0.67rem',
+                          fontWeight: 700,
+                          color: relatoriosFiltradosGlobal.length > 0 ? '#0ea5e9' : '#ef4444',
+                        }}
+                      >
+                        {relatoriosFiltradosGlobal.length} de {relatoriosSalvos.length} PDF(s) com ocorrência
+                      </Typography>
+                    )}
+                  </Box>
+                )}
+              </>
             )}
           </Box>
 
@@ -1811,8 +2042,22 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                   Clique em "+ Carregar Novo PDF" acima para importar.
                 </Typography>
               </Box>
+            ) : relatoriosFiltradosGlobal.length === 0 ? (
+              <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>
+                <SearchIcon sx={{ fontSize: 32, color: 'text.disabled', mb: 0.8 }} />
+                <Typography variant="caption" sx={{ display: 'block', fontWeight: 700 }}>
+                  Nenhum PDF encontrado para "{buscaGlobalPdfs}"
+                </Typography>
+                <Button
+                  size="small"
+                  onClick={() => setBuscaGlobalPdfs('')}
+                  sx={{ mt: 0.8, textTransform: 'none', fontSize: '0.72rem', fontWeight: 700 }}
+                >
+                  Limpar busca
+                </Button>
+              </Box>
             ) : (
-              relatoriosSalvos.map((rel) => {
+              relatoriosFiltradosGlobal.map(({ rel, ocorrencias }) => {
                 const isSelecionado = rel.id === relatorioAtivoId;
                 const statusInfo = obterStatusRelatorioSalvo(rel);
 
@@ -1944,6 +2189,94 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                         {formatarMoeda(rel.totalLiquido)}
                       </Typography>
                     </Box>
+
+                    {/* Prévia das ocorrências quando há busca global ativa */}
+                    {buscaGlobalPdfs.trim() && ocorrencias.length > 0 && (
+                      <Box
+                        sx={{
+                          mt: 0.8,
+                          pt: 0.7,
+                          borderTop: `1px solid ${isDark ? 'rgba(14,165,233,0.22)' : 'rgba(14,165,233,0.2)'}`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 0.4,
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            fontSize: '0.64rem',
+                            fontWeight: 800,
+                            color: '#0ea5e9',
+                            letterSpacing: 0.2,
+                          }}
+                        >
+                          {ocorrencias.length} {ocorrencias.length === 1 ? 'ocorrência encontrada' : 'ocorrências encontradas'}:
+                        </Typography>
+                        {ocorrencias.slice(0, 3).map((oc) => (
+                          <Box
+                            key={oc.id}
+                            sx={{
+                              px: 0.7,
+                              py: 0.35,
+                              borderRadius: 1,
+                              bgcolor: isDark ? 'rgba(14,165,233,0.1)' : 'rgba(14,165,233,0.07)',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 0.5,
+                            }}
+                          >
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography
+                                variant="caption"
+                                noWrap
+                                sx={{
+                                  display: 'block',
+                                  fontWeight: 700,
+                                  fontSize: '0.67rem',
+                                  color: 'text.primary',
+                                  lineHeight: 1.2,
+                                }}
+                              >
+                                {oc.cliente}
+                              </Typography>
+                              <Typography
+                                variant="caption"
+                                noWrap
+                                sx={{
+                                  display: 'block',
+                                  fontSize: '0.62rem',
+                                  color: 'text.secondary',
+                                  lineHeight: 1.2,
+                                }}
+                              >
+                                PAC {oc.contrato} · P{oc.parcela}
+                              </Typography>
+                            </Box>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                fontWeight: 800,
+                                fontSize: '0.66rem',
+                                color: '#10b981',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {formatarMoeda(oc.valorComissao)}
+                            </Typography>
+                          </Box>
+                        ))}
+                        {ocorrencias.length > 3 && (
+                          <Typography
+                            variant="caption"
+                            sx={{ fontSize: '0.63rem', color: 'text.secondary', fontWeight: 600 }}
+                          >
+                            +{ocorrencias.length - 3} outra(s) ocorrência(s) neste PDF
+                          </Typography>
+                        )}
+                      </Box>
+                    )}
                   </Paper>
                 );
               })
@@ -2468,16 +2801,64 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                 </Paper>
               )}
 
-              {/* Filtros de Status de Conciliação */}
+              {/* Filtros de Status de Conciliação + Busca dentro do PDF */}
               <Box
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   flexWrap: 'wrap',
-                  gap: 1,
+                  gap: 1.2,
                 }}
               >
+                <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <TextField
+                    size="small"
+                    value={buscaDentroPdf}
+                    onChange={(e) => setBuscaDentroPdf(e.target.value)}
+                    placeholder="Buscar cliente, PAC, grupo/cota, vendedor..."
+                    sx={{ minWidth: 260, maxWidth: 340 }}
+                    slotProps={{
+                      input: {
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <SearchIcon sx={{ fontSize: 17, color: 'text.secondary' }} />
+                          </InputAdornment>
+                        ),
+                        endAdornment: buscaDentroPdf ? (
+                          <InputAdornment position="end">
+                            <IconButton
+                              size="small"
+                              onClick={() => setBuscaDentroPdf('')}
+                              sx={{ p: 0.25 }}
+                            >
+                              <CloseIcon sx={{ fontSize: 15 }} />
+                            </IconButton>
+                          </InputAdornment>
+                        ) : undefined,
+                        sx: {
+                          fontSize: '0.78rem',
+                          borderRadius: 2,
+                          bgcolor: isDark ? '#0f172a' : '#ffffff',
+                        },
+                      },
+                    }}
+                  />
+                  {buscaDentroPdf.trim() && (
+                    <Chip
+                      size="small"
+                      label={`${itensFiltrados.length} de ${resumo.totalItens} item(ns)`}
+                      sx={{
+                        height: 24,
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                        bgcolor: 'rgba(14,165,233,0.14)',
+                        color: '#0ea5e9',
+                      }}
+                    />
+                  )}
+                </Box>
+
                 <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <Typography
                     variant="caption"
