@@ -35,7 +35,6 @@ import { EmpresasCadastro } from './components/EmpresasCadastro';
 import { RegrasFilha } from './components/RegrasFilha';
 import { AdministradorasCadastro } from './components/AdministradorasCadastro';
 import { NovaVendaDialog } from './components/NovaVenda';
-import { formatarData } from './utils/formatters';
 import { aplicarRecalculoVenda, type EscopoRecalculo } from './utils/recalculoRegra';
 
 import { type RegraMaster, type RegraFilha, type LancamentoVenda, type Vendedor, type Usuario, type StatusComissao, type Empresa, type Administradora, type Cliente } from './types';
@@ -89,6 +88,7 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { ConectarIAModal } from './components/ConectarIAModal';
+import { SeletorPeriodoBarra } from './components/SeletorPeriodoBarra';
 import { APP_VERSION } from './version';
 const migrarDadosStatusRecebida = async (
   vendasOriginais: LancamentoVenda[],
@@ -472,52 +472,7 @@ function App() {
     localStorage.setItem('apex_filtro_data_fim', fim);
   };
 
-  const aplicarAtalhoPeriodo = (tipo: 'mes_atual' | 'mes_passado' | 'proximo_mes' | 'ultimos_3_meses' | 'proximos_3_meses' | 'ano_atual' | 'tudo') => {
-    const hoje = new Date();
-    const anoAtual = hoje.getFullYear();
-    const mesAtual = hoje.getMonth();
-
-    let ini = '';
-    let fim = '';
-
-    switch (tipo) {
-      case 'mes_atual': {
-        ini = formatarDataISO(new Date(anoAtual, mesAtual, 1));
-        fim = formatarDataISO(new Date(anoAtual, mesAtual + 1, 0));
-        break;
-      }
-      case 'mes_passado': {
-        ini = formatarDataISO(new Date(anoAtual, mesAtual - 1, 1));
-        fim = formatarDataISO(new Date(anoAtual, mesAtual, 0));
-        break;
-      }
-      case 'proximo_mes': {
-        ini = formatarDataISO(new Date(anoAtual, mesAtual + 1, 1));
-        fim = formatarDataISO(new Date(anoAtual, mesAtual + 2, 0));
-        break;
-      }
-      case 'ultimos_3_meses': {
-        ini = formatarDataISO(new Date(anoAtual, mesAtual - 2, 1));
-        fim = formatarDataISO(new Date(anoAtual, mesAtual + 1, 0));
-        break;
-      }
-      case 'proximos_3_meses': {
-        ini = formatarDataISO(new Date(anoAtual, mesAtual, 1));
-        fim = formatarDataISO(new Date(anoAtual, mesAtual + 3, 0));
-        break;
-      }
-      case 'ano_atual': {
-        ini = `${anoAtual}-01-01`;
-        fim = `${anoAtual}-12-31`;
-        break;
-      }
-      case 'tudo': {
-        ini = `${anoAtual}-01-01`;
-        fim = `${anoAtual + 3}-12-31`;
-        break;
-      }
-    }
-
+  const handleAlterarPeriodoBarra = (ini: string, fim: string) => {
     setTempDataInicio(ini);
     setTempDataFim(fim);
     setDataInicio(ini);
@@ -2059,74 +2014,13 @@ function App() {
             </Box>
           </Box>
 
-          {/* Barra de Atalhos Rápidos de Período */}
+          {/* Barra de Seleção de Ano e Meses Agrupáveis */}
           {abaAtiva !== 'configuracoes' && abaAtiva !== 'conciliacao_pdf' && (
-            <Box
-              sx={{
-                px: 4,
-                py: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 1.5,
-                bgcolor: theme.palette.mode === 'dark' ? 'rgba(15, 23, 42, 0.75)' : 'rgba(248, 250, 252, 0.9)',
-                borderBottom: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-              }}
-            >
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
-                <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: '0.4px', fontSize: '0.68rem', mr: 0.5 }}>
-                  Atalhos Rápidos:
-                </Typography>
-                {[
-                  { label: '⚡ Mês Atual', tipo: 'mes_atual' as const },
-                  { label: '⏪ Mês Passado', tipo: 'mes_passado' as const },
-                  { label: '⏩ Próximo Mês', tipo: 'proximo_mes' as const },
-                  { label: '📅 Últimos 3 Meses', tipo: 'ultimos_3_meses' as const },
-                  { label: '📈 Próximos 3 Meses', tipo: 'proximos_3_meses' as const },
-                  { label: '🗓️ Ano 2026', tipo: 'ano_atual' as const },
-                  { label: '🌐 Todo o Período', tipo: 'tudo' as const },
-                ].map((item) => (
-                  <Chip
-                    key={item.tipo}
-                    label={item.label}
-                    size="small"
-                    onClick={() => aplicarAtalhoPeriodo(item.tipo)}
-                    sx={{
-                      cursor: 'pointer',
-                      fontWeight: 750,
-                      fontSize: '0.72rem',
-                      fontFamily: 'Outfit, sans-serif',
-                      borderRadius: 1.5,
-                      height: 24,
-                      bgcolor: theme.palette.mode === 'dark' ? '#1e293b' : '#ffffff',
-                      border: `1px solid ${theme.palette.mode === 'dark' ? '#334155' : '#cbd5e1'}`,
-                      color: 'text.primary',
-                      transition: 'all 0.15s ease-in-out',
-                      '&:hover': {
-                        bgcolor: theme.palette.primary.main,
-                        color: '#ffffff',
-                        borderColor: theme.palette.primary.main,
-                        transform: 'translateY(-1px)'
-                      }
-                    }}
-                  />
-                ))}
-              </Box>
-
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: '0.72rem' }}>
-                  Período Vigente:
-                </Typography>
-                <Chip
-                  label={`${formatarData(dataInicio)} até ${formatarData(dataFim)}`}
-                  size="small"
-                  color="primary"
-                  variant="outlined"
-                  sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif', fontSize: '0.75rem', height: 24 }}
-                />
-              </Box>
-            </Box>
+            <SeletorPeriodoBarra
+              dataInicio={dataInicio}
+              dataFim={dataFim}
+              onChangePeriodo={handleAlterarPeriodoBarra}
+            />
           )}
 
           {/* Container de Informações e Views */}
