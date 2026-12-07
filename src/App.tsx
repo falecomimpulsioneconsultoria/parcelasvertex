@@ -87,6 +87,8 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import PaymentsIcon from '@mui/icons-material/Payments';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import { ConectarIAModal } from './components/ConectarIAModal';
 import { APP_VERSION } from './version';
 const migrarDadosStatusRecebida = async (
   vendasOriginais: LancamentoVenda[],
@@ -226,6 +228,7 @@ function App() {
     const saved = localStorage.getItem('apex_usuario_sessao');
     return saved ? JSON.parse(saved) : null;
   });
+  const [modalConectarIA, setModalConectarIA] = useState(false);
 
   useEffect(() => {
     if (usuarioLogado) {
@@ -1651,6 +1654,51 @@ function App() {
               </Tooltip>
             </Box>
 
+            {!sidebarContraida ? (
+              <Button
+                fullWidth
+                size="small"
+                variant="outlined"
+                startIcon={<AutoAwesomeIcon sx={{ fontSize: 16 }} />}
+                onClick={() => setModalConectarIA(true)}
+                sx={{
+                  mb: 1.5,
+                  borderRadius: 2,
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  py: 0.75,
+                  borderColor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.45)' : 'rgba(99, 102, 241, 0.35)',
+                  color: 'primary.main',
+                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.08)' : 'rgba(99, 102, 241, 0.05)',
+                  '&:hover': {
+                    bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.16)' : 'rgba(99, 102, 241, 0.1)',
+                    borderColor: 'primary.main',
+                  },
+                }}
+              >
+                Conectar IA (MCP)
+              </Button>
+            ) : (
+              <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1.25 }}>
+                <Tooltip title="Conectar IA (MCP)" placement="right">
+                  <IconButton
+                    size="small"
+                    color="primary"
+                    onClick={() => setModalConectarIA(true)}
+                    sx={{
+                      bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.12)' : 'rgba(99, 102, 241, 0.08)',
+                      '&:hover': {
+                        bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.22)' : 'rgba(99, 102, 241, 0.16)',
+                      },
+                    }}
+                  >
+                    <AutoAwesomeIcon sx={{ fontSize: 17 }} />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            )}
+
             <Box
               sx={{
                 display: 'flex',
@@ -2509,6 +2557,14 @@ function App() {
         administradoras={administradoras}
           clientes={clientesFiltrados}
         />
+
+      {/* Dialog Individual de Conexão IA / Servidor MCP por Usuário */}
+      <ConectarIAModal
+        open={modalConectarIA}
+        onClose={() => setModalConectarIA(false)}
+        usuarioLogado={usuarioLogado}
+        empresas={empresas}
+      />
     </ThemeProvider>
   );
 }
