@@ -362,13 +362,75 @@ function App() {
   const isFinanceiro = usuarioLogado?.role === 'financeiro';
   const isFinanceiroMaster = usuarioLogado?.role === 'financeiro_master';
   const isVendedor = usuarioLogado?.role === 'vendedor';
-  const canFilterCompany = isSuperMaster;
+
+  // Empresa fixa à qual o usuário logado pertence (não muda com o filtro de visualização)
+  const empresaUsuario = useMemo(() => {
+    if (isSuperMaster) return undefined;
+    return empresas.find((e) => e.id === (usuarioLogado?.empresaId || 'emp_vertex'));
+  }, [empresas, isSuperMaster, usuarioLogado?.empresaId]);
+
+  const empresaMaeUsuario = useMemo(
+    () => (empresaUsuario?.empresaMaeId ? empresas.find((e) => e.id === empresaUsuario.empresaMaeId) : undefined),
+    [empresas, empresaUsuario?.empresaMaeId]
+  );
+
+  // Verifica se a empresa do usuário logado é uma filha (usado para permissões estruturais)
+  const empresaUsuarioEhFilha = useMemo(() => !!empresaUsuario?.empresaMaeId, [empresaUsuario]);
+
+  // Empresas filhas vinculadas à empresa matriz do usuário logado
+  const empresasFilhasDoUsuario = useMemo(() => {
+    if (isSuperMaster || !usuarioLogado?.empresaId || empresaUsuarioEhFilha) return [];
+    return empresas.filter((e) => e.empresaMaeId === usuarioLogado.empresaId);
+  }, [empresas, isSuperMaster, usuarioLogado?.empresaId, empresaUsuarioEhFilha]);
+
+  // Master ou Financeiro Master de empresa matriz com filhas pode alternar o contexto pelo seletor do topo
+  const isMasterComFilhas = Boolean(
+    !isSuperMaster &&
+      (isMaster || isFinanceiroMaster) &&
+      !empresaUsuarioEhFilha &&
+      usuarioLogado?.empresaId &&
+      empresasFilhasDoUsuario.length > 0
+  );
+
+  const canFilterCompany = isSuperMaster || isMasterComFilhas;
+
+  // Empresas visíveis no seletor do topo (Super Admin: todas; Master/Fin. Master: matriz + suas filhas)
+  const empresasParaSeletor = useMemo(() => {
+    if (isSuperMaster) return empresas;
+    if (isMasterComFilhas && usuarioLogado?.empresaId) {
+      return empresas.filter(
+        (e) => e.id === usuarioLogado.empresaId || e.empresaMaeId === usuarioLogado.empresaId
+      );
+    }
+    return [];
+  }, [isSuperMaster, isMasterComFilhas, empresas, usuarioLogado?.empresaId]);
+
+  const idsEmpresasPermitidasSeletor = useMemo(
+    () => new Set(empresasParaSeletor.map((e) => e.id)),
+    [empresasParaSeletor]
+  );
+
+  // Garante que o filtro selecionado pertence ao escopo permitido do usuário
+  const empresaFiltroValido = useMemo(() => {
+    if (!empresaFiltroMaster) return '';
+    if (isSuperMaster) return empresaFiltroMaster;
+    if (isMasterComFilhas && idsEmpresasPermitidasSeletor.has(empresaFiltroMaster)) {
+      return empresaFiltroMaster;
+    }
+    return '';
+  }, [empresaFiltroMaster, isSuperMaster, isMasterComFilhas, idsEmpresasPermitidasSeletor]);
+
   const empresaAtivaId = isSuperMaster
-    ? (empresaFiltroMaster || '')
-    : (usuarioLogado?.empresaId || '');
+    ? empresaFiltroValido
+    : isMasterComFilhas
+      ? (isFinanceiroMaster ? empresaFiltroValido : (empresaFiltroValido || usuarioLogado?.empresaId || ''))
+      : (usuarioLogado?.empresaId || '');
+
   const empresaAtivaIdEfetiva = isSuperMaster
-    ? empresaFiltroMaster
-    : (empresaAtivaId || 'emp_vertex');
+    ? empresaFiltroValido
+    : isFinanceiroMaster && !empresaFiltroValido
+      ? (usuarioLogado?.empresaId || 'emp_vertex')
+      : (empresaAtivaId || 'emp_vertex');
   const podeVerFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster || isRepresentante;
   const podeEditarFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster;
   const podeReceberParcelas = Boolean(
@@ -396,15 +458,21 @@ function App() {
   );
   const [modalNovaVendaGlobal, setModalNovaVendaGlobal] = useState(false);
 
-  // Empresa do usuário logado (ou tenant selecionado no filtro quando Super Admin; undefined quando vê "Todas as Empresas")
+  // Empresa selecionada no contexto atual de visualização (Super Admin ou Master com filhas: empresa do seletor; demais: empresa do usuário)
   const empresaAtual = useMemo(() => {
     if (isSuperMaster) {
-      return empresaFiltroMaster
-        ? empresas.find((e) => e.id === empresaFiltroMaster)
+      return empresaFiltroValido
+        ? empresas.find((e) => e.id === empresaFiltroValido)
         : undefined;
     }
-    return empresas.find((e) => e.id === (usuarioLogado?.empresaId || 'emp_vertex'));
-  }, [empresas, isSuperMaster, empresaFiltroMaster, usuarioLogado?.empresaId]);
+    if (isMasterComFilhas) {
+      if (isFinanceiroMaster && !empresaFiltroValido) {
+        return empresaUsuario;
+      }
+      return empresas.find((e) => e.id === empresaAtivaIdEfetiva) || empresaUsuario;
+    }
+    return empresaUsuario;
+  }, [empresas, isSuperMaster, isMasterComFilhas, isFinanceiroMaster, empresaFiltroValido, empresaAtivaIdEfetiva, empresaUsuario]);
 
   const empresasEscopoFinanceiroMaster = useMemo(() => {
     if (!isFinanceiroMaster || !usuarioLogado?.empresaId) return new Set<string>();
@@ -421,6 +489,9 @@ function App() {
     () => empresas.find((e) => e.id === empresaAtivaIdEfetiva),
     [empresas, empresaAtivaIdEfetiva]
   );
+
+  // Indica se a empresa atualmente visualizada (via seletor ou fixa) é uma empresa filha
+  const empresaAtivaEhFilha = useMemo(() => !!empresaAtivaObj?.empresaMaeId, [empresaAtivaObj]);
 
   // Revalida status das empresas quando a janela volta a ter foco (throttle mínimo de 15s)
   const ultimaRevalidacaoEmpresasRef = useRef<number>(0);
@@ -446,13 +517,8 @@ function App() {
     return () => window.removeEventListener('focus', handleFocus);
   }, [usuarioLogado]);
 
-  const empresaMaeAtual = useMemo(
-    () => (empresaAtual?.empresaMaeId ? empresas.find((e) => e.id === empresaAtual.empresaMaeId) : undefined),
-    [empresas, empresaAtual?.empresaMaeId]
-  );
-
-  // Verifica se a empresa do usuário é uma filha
-  const empresaAtualEhFilha = useMemo(() => !!empresaAtual?.empresaMaeId, [empresaAtual]);
+  // Verifica se a empresa do usuário é uma filha (mantém permissões da matriz mesmo quando o master visualiza uma filha)
+  const empresaAtualEhFilha = empresaUsuarioEhFilha;
 
   const podeGerenciarFilhas = Boolean(
     !isSuperMaster &&
@@ -489,9 +555,9 @@ function App() {
   }, [usuarioLogado, isSuperMaster, empresaAtualEhFilha, podeGerenciarRepasse, empresas]);
 
   // Regras efetivas para exibição no SimuladorVendas:
-  // Se for uma empresa filha, usa as regrasMaster da mãe mas sobrescreve % com os da filha.
+  // Se for uma empresa filha (ou se o master estiver visualizando uma filha), usa as regrasMaster da mãe mas sobrescreve % com os da filha.
   const regrasEfetivasParaEmpresaAtual = useMemo((): RegraMaster[] => {
-    const empId = usuarioLogado?.empresaId || 'emp_vertex';
+    const empId = empresaAtivaIdEfetiva || 'emp_vertex';
     const empObj = empresas.find(e => e.id === empId);
 
     if (!empObj?.empresaMaeId) {
@@ -522,16 +588,16 @@ function App() {
     });
     
     return [...regrasMaeEfetivas, ...regrasDaFilha];
-  }, [regras, regrasFilha, empresas, usuarioLogado]);
+  }, [regras, regrasFilha, empresas, empresaAtivaIdEfetiva]);
 
-  // Para o super_master vê tudo (filtro interno); financeiro_master vê apenas matriz + suas filhas
+  // Para o super_master vê tudo (filtro interno); financeiro_master sem filtro vê matriz + suas filhas; master/filial vê regras da empresa ativa
   const regrasParaExibicao = useMemo((): RegraMaster[] => {
-    if (canFilterCompany) return regras;
-    if (isFinanceiroMaster) {
+    if (isSuperMaster) return regras;
+    if (isFinanceiroMaster && !empresaFiltroValido) {
       return regras.filter((r) => !r.empresaId || empresasEscopoFinanceiroMaster.has(r.empresaId));
     }
     return regrasEfetivasParaEmpresaAtual;
-  }, [canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, regras, regrasEfetivasParaEmpresaAtual]);
+  }, [isSuperMaster, isFinanceiroMaster, empresaFiltroValido, empresasEscopoFinanceiroMaster, regras, regrasEfetivasParaEmpresaAtual]);
 
   // Resolve o vendedor efetivo apenas quando o usuário logado tem perfil 'vendedor'
   const vendedorEfetivo = useMemo(() => {
@@ -564,20 +630,27 @@ function App() {
   const vendasFiltradas = useMemo(() => {
     if (!usuarioLogado) return vendas;
     let base = vendas;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaAtivaId);
       }
     } else if (isFinanceiroMaster) {
-      base = base.filter(v => empresasEscopoFinanceiroMaster.has(v.empresaId || 'emp_vertex'));
-      if (empresaAtualEhFilha) {
-        base = base.filter(v => !v.isVendaEspelho);
+      if (empresaAtivaId) {
+        base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaAtivaId);
+        if (empresaAtivaEhFilha) {
+          base = base.filter(v => !v.isVendaEspelho);
+        }
+      } else {
+        base = base.filter(v => empresasEscopoFinanceiroMaster.has(v.empresaId || 'emp_vertex'));
+        if (empresaUsuarioEhFilha) {
+          base = base.filter(v => !v.isVendaEspelho);
+        }
       }
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter(v => (v.empresaId || 'emp_vertex') === empId);
       // Empresas filhas NÃO enxergam vendas espelho (geradas para a mãe)
-      if (empresaAtualEhFilha) {
+      if (empresaAtivaEhFilha) {
         base = base.filter(v => !v.isVendaEspelho);
       }
     }
@@ -592,19 +665,19 @@ function App() {
       );
     }
     return base;
-  }, [vendas, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, empresaAtualEhFilha, vendedorIdEfetivo, vendedorNomeEfetivo]);
+  }, [vendas, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, empresaAtivaEhFilha, empresaUsuarioEhFilha, vendedorIdEfetivo, vendedorNomeEfetivo]);
 
   const oportunidadesFiltradas = useMemo(() => {
     if (!usuarioLogado) return oportunidadesCrm;
     let base = oportunidadesCrm;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter((o) => (o.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter((o) => (o.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter((o) => empresasEscopoFinanceiroMaster.has(o.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter((o) => (o.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -616,19 +689,19 @@ function App() {
       );
     }
     return base;
-  }, [oportunidadesCrm, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
+  }, [oportunidadesCrm, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
 
   const tarefasFiltradas = useMemo(() => {
     if (!usuarioLogado) return tarefasCrm;
     let base = tarefasCrm;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter((t) => (t.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter((t) => (t.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter((t) => empresasEscopoFinanceiroMaster.has(t.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter((t) => (t.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -642,20 +715,20 @@ function App() {
       );
     }
     return base;
-  }, [tarefasCrm, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
+  }, [tarefasCrm, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
 
   // Clientes filtrados por empresa e estritamente pela carteira do vendedor
   const clientesFiltrados = useMemo(() => {
     if (!usuarioLogado) return clientes;
     let base = clientes;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter(c => (c.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter(c => (c.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter(c => empresasEscopoFinanceiroMaster.has(c.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter(c => (c.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -679,19 +752,19 @@ function App() {
       );
     }
     return base;
-  }, [clientes, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendasFiltradas, oportunidadesFiltradas, tarefasFiltradas]);
+  }, [clientes, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendasFiltradas, oportunidadesFiltradas, tarefasFiltradas]);
 
   const interacoesFiltradas = useMemo(() => {
     if (!usuarioLogado) return interacoesCrm;
     let base = interacoesCrm;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter((i) => (i.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter((i) => (i.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter((i) => empresasEscopoFinanceiroMaster.has(i.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter((i) => (i.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -701,34 +774,34 @@ function App() {
       );
     }
     return base;
-  }, [interacoesCrm, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, clientesFiltrados]);
+  }, [interacoesCrm, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, clientesFiltrados]);
 
   const regrasReguaFiltradas = useMemo(() => {
     if (!usuarioLogado) return regrasRegua;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        return regrasRegua.filter((r) => r.empresaId === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        return regrasRegua.filter((r) => r.empresaId === empresaAtivaId);
       }
       return regrasRegua;
     }
-    if (isFinanceiroMaster) {
+    if (isFinanceiroMaster && !empresaAtivaId) {
       return regrasRegua.filter((r) => empresasEscopoFinanceiroMaster.has(r.empresaId));
     }
-    const empId = usuarioLogado.empresaId || 'emp_vertex';
+    const empId = empresaAtivaIdEfetiva || 'emp_vertex';
     return regrasRegua.filter((r) => r.empresaId === empId);
-  }, [regrasRegua, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster]);
+  }, [regrasRegua, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster]);
 
   const disparosReguaFiltrados = useMemo(() => {
     if (!usuarioLogado) return disparosRegua;
     let base = disparosRegua;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter((d) => d.empresaId === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter((d) => d.empresaId === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter((d) => empresasEscopoFinanceiroMaster.has(d.empresaId));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter((d) => d.empresaId === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -743,19 +816,19 @@ function App() {
       );
     }
     return base;
-  }, [disparosRegua, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, clientesFiltrados, vendasFiltradas, vendedorNomeEfetivo]);
+  }, [disparosRegua, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, clientesFiltrados, vendasFiltradas, vendedorNomeEfetivo]);
 
   const agendamentosFiltrados = useMemo(() => {
     if (!usuarioLogado) return agendamentosCrm;
     let base = agendamentosCrm;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter((a) => (a.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter((a) => (a.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter((a) => empresasEscopoFinanceiroMaster.has(a.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter((a) => (a.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -772,8 +845,9 @@ function App() {
   }, [
     agendamentosCrm,
     usuarioLogado,
-    empresaFiltroMaster,
-    canFilterCompany,
+    isSuperMaster,
+    empresaAtivaId,
+    empresaAtivaIdEfetiva,
     isFinanceiroMaster,
     empresasEscopoFinanceiroMaster,
     clientesFiltrados,
@@ -784,14 +858,14 @@ function App() {
   const filaAutomacaoFiltrada = useMemo(() => {
     if (!usuarioLogado) return filaAutomacaoCrm;
     let base = filaAutomacaoCrm;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter((f) => (f.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter((f) => (f.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter((f) => empresasEscopoFinanceiroMaster.has(f.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter((f) => (f.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -809,8 +883,9 @@ function App() {
   }, [
     filaAutomacaoCrm,
     usuarioLogado,
-    empresaFiltroMaster,
-    canFilterCompany,
+    isSuperMaster,
+    empresaAtivaId,
+    empresaAtivaIdEfetiva,
     isFinanceiroMaster,
     empresasEscopoFinanceiroMaster,
     clientesFiltrados,
@@ -839,14 +914,14 @@ function App() {
   const vendedoresFiltrados = useMemo(() => {
     if (!usuarioLogado) return vendedores;
     let base = vendedores;
-    if (canFilterCompany) {
-      if (empresaFiltroMaster) {
-        base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (empresaAtivaId) {
+        base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaAtivaId);
       }
-    } else if (isFinanceiroMaster) {
+    } else if (isFinanceiroMaster && !empresaAtivaId) {
       base = base.filter(v => empresasEscopoFinanceiroMaster.has(v.empresaId || 'emp_vertex'));
     } else {
-      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      const empId = empresaAtivaIdEfetiva || 'emp_vertex';
       base = base.filter(v => (v.empresaId || 'emp_vertex') === empId);
     }
     if (usuarioLogado.role === 'vendedor') {
@@ -858,29 +933,29 @@ function App() {
       );
     }
     return base;
-  }, [vendedores, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
+  }, [vendedores, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
 
   const administradorasFiltradas = useMemo(() => {
     if (!usuarioLogado) return administradoras;
-    if (canFilterCompany) {
-      if (!empresaFiltroMaster) return administradoras;
-      const empSel = empresas.find((e) => e.id === empresaFiltroMaster);
+    if (isSuperMaster) {
+      if (!empresaAtivaId) return administradoras;
+      const empSel = empresas.find((e) => e.id === empresaAtivaId);
       return administradoras.filter(
         (a) =>
-          a.empresaId === empresaFiltroMaster ||
+          a.empresaId === empresaAtivaId ||
           !a.empresaId ||
           Boolean(empSel?.empresaMaeId && a.empresaId === empSel.empresaMaeId)
       );
     }
-    if (isFinanceiroMaster) {
+    if (isFinanceiroMaster && !empresaAtivaId) {
       return administradoras.filter(
         (a) =>
           !a.empresaId ||
           empresasEscopoFinanceiroMaster.has(a.empresaId) ||
-          Boolean(empresaAtual?.empresaMaeId && a.empresaId === empresaAtual.empresaMaeId)
+          Boolean(empresaUsuario?.empresaMaeId && a.empresaId === empresaUsuario.empresaMaeId)
       );
     }
-    const empId = usuarioLogado.empresaId || 'emp_vertex';
+    const empId = empresaAtivaIdEfetiva || 'emp_vertex';
     const empObj = empresas.find((e) => e.id === empId);
     return administradoras.filter(
       (a) =>
@@ -888,16 +963,19 @@ function App() {
         !a.empresaId ||
         Boolean(empObj?.empresaMaeId && a.empresaId === empObj.empresaMaeId)
     );
-  }, [administradoras, usuarioLogado, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, empresaAtual?.empresaMaeId, empresaFiltroMaster, empresas]);
+  }, [administradoras, usuarioLogado, isSuperMaster, empresaAtivaId, empresaAtivaIdEfetiva, isFinanceiroMaster, empresasEscopoFinanceiroMaster, empresaUsuario?.empresaMaeId, empresas]);
 
   const etapasFunilFiltradas = useMemo(() => {
-    if (!canFilterCompany || empresaFiltroMaster) {
-      return etapasFunil.filter(
-        (e) => (e.empresaId || 'emp_vertex') === empresaAtivaIdEfetiva
-      );
+    if (isSuperMaster && !empresaAtivaId) {
+      return etapasFunil;
     }
-    return etapasFunil;
-  }, [etapasFunil, canFilterCompany, empresaFiltroMaster, empresaAtivaIdEfetiva]);
+    if (isFinanceiroMaster && !empresaAtivaId) {
+      return etapasFunil.filter((e) => empresasEscopoFinanceiroMaster.has(e.empresaId || 'emp_vertex'));
+    }
+    return etapasFunil.filter(
+      (e) => (e.empresaId || 'emp_vertex') === (empresaAtivaIdEfetiva || 'emp_vertex')
+    );
+  }, [etapasFunil, isSuperMaster, isFinanceiroMaster, empresaAtivaId, empresaAtivaIdEfetiva, empresasEscopoFinanceiroMaster]);
 
   const metricasPorEmpresa = useMemo(() => {
     const mapa: Record<string, { regras: number; administradoras: number; vendas: number; vendedores: number }> = {};
@@ -2668,10 +2746,10 @@ function App() {
   if (
     usuarioLogado &&
     !isSuperMaster &&
-    ((empresaAtual && empresaAtual.ativo === false) || (empresaMaeAtual && empresaMaeAtual.ativo === false))
+    ((empresaUsuario && empresaUsuario.ativo === false) || (empresaMaeUsuario && empresaMaeUsuario.ativo === false))
   ) {
     const empresaSuspensaExibir =
-      empresaAtual && empresaAtual.ativo === false ? empresaAtual : (empresaMaeAtual as Empresa);
+      empresaUsuario && empresaUsuario.ativo === false ? empresaUsuario : (empresaMaeUsuario as Empresa);
     return (
       <ThemeProvider theme={theme}>
         <CssBaseline />
@@ -2726,9 +2804,9 @@ function App() {
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
             canFilterCompany={canFilterCompany}
-            empresas={empresas}
+            empresas={empresasParaSeletor}
             empresaAtual={empresaAtual}
-            empresaFiltroMaster={empresaFiltroMaster}
+            empresaFiltroMaster={isSuperMaster || isFinanceiroMaster ? empresaAtivaId : empresaAtivaIdEfetiva}
             onChangeEmpresaFiltro={(id) => setEmpresaFiltroMaster(id)}
             statusSincronizacao={statusSincronizacao}
             podeEditarVendas={podeEditarVendas}
@@ -3087,7 +3165,7 @@ function App() {
                   asPage={true}
                   onClose={() => navegarPara('dashboard')}
                   vendas={
-                    canFilterCompany
+                    isSuperMaster
                       ? vendas
                       : (isFinanceiroMaster ||
                             ((usuarioLogado?.role === 'master' || usuarioLogado?.role === 'financeiro') &&
@@ -3102,7 +3180,7 @@ function App() {
                         : vendasFiltradas
                   }
                   empresas={
-                    canFilterCompany
+                    isSuperMaster
                       ? empresas
                       : empresas.filter(
                           (e) =>
@@ -3184,7 +3262,7 @@ function App() {
                   podeGerenciar={podeGerenciarRepasse}
                   isSuperOuFinanceiroMaster={isSuperMaster || isFinanceiroMaster}
                   empresaAtualId={usuarioLogado?.empresaId}
-                  empresaFiltroHeader={isSuperMaster ? empresaFiltroMaster : ''}
+                  empresaFiltroHeader={canFilterCompany ? empresaAtivaId : ''}
                   onAtualizarVenda={handleAtualizarVenda}
                 />
               )}
@@ -3259,8 +3337,8 @@ function App() {
                         ),
                       }}
                       empresas={empresas}
-                      empresaAtualId={isSuperMaster ? (empresaFiltroMaster || undefined) : usuarioLogado?.empresaId}
-                      empresaFiltroExterno={isSuperMaster ? empresaFiltroMaster : undefined}
+                      empresaAtualId={isSuperMaster ? (empresaAtivaId || undefined) : empresaAtivaIdEfetiva}
+                      empresaFiltroExterno={isSuperMaster ? empresaAtivaId : undefined}
                       isSuperMaster={isSuperMaster}
                       administradoras={administradorasFiltradas}
                     />
@@ -3301,7 +3379,7 @@ function App() {
                       metricasPorEmpresa={metricasPorEmpresa}
                       isSuperMaster={isSuperMaster}
                       empresaMasterId={usuarioLogado?.empresaId}
-                      empresaMasterNome={empresaAtual?.nome}
+                      empresaMasterNome={empresaUsuario?.nome}
                       onSelecionarTenant={
                         isSuperMaster
                           ? (id) => {

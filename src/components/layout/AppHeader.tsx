@@ -100,9 +100,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const navItem = getNavItem(activeView);
   const isSuperMaster = usuarioLogado?.role === 'super_master';
+  const isFinanceiroMaster = usuarioLogado?.role === 'financeiro_master';
   const isVendedor = usuarioLogado?.role === 'vendedor';
   const permitirMcp = podeUsarMcp ?? !isVendedor;
-  const showCompanySelector = canFilterCompany && isSuperMaster;
+  const showCompanySelector = canFilterCompany && empresas.length > 0;
+  const visualizandoFilial = Boolean(!isSuperMaster && showCompanySelector && empresaAtual?.empresaMaeId);
   const groupLabelAtual = getNavGroupLabelForRole(navItem.group, usuarioLogado?.role);
   const viewLabelAtual = getNavLabelForRole(navItem, usuarioLogado?.role);
 
@@ -284,49 +286,117 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         {/* Bloco 3 & 4: Tenant + Tema Claro/Escuro + Sync + Ação Primária + Menu de Perfil */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.75, md: 1.25 }, flexShrink: 0 }}>
           {showCompanySelector && (
-            <FormControl size="small" sx={{ minWidth: { xs: 120, md: 185 } }}>
-              <Select
-                value={empresaFiltroMaster}
-                displayEmpty
-                onChange={(e) => onChangeEmpresaFiltro(e.target.value)}
-                aria-label="Filtrar por empresa"
-                sx={{
-                  borderRadius: 9999,
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  bgcolor: surface.pillBg,
-                }}
-              >
-                <MenuItem value="">Todas as Empresas</MenuItem>
-                {[...empresas]
-                  .sort((a, b) => {
-                    const aAtiva = a.ativo !== false;
-                    const bAtiva = b.ativo !== false;
-                    if (aAtiva !== bAtiva) return aAtiva ? -1 : 1;
-                    return a.nome.localeCompare(b.nome);
-                  })
-                  .map((emp) => {
-                    const ativa = emp.ativo !== false;
+            <Tooltip
+              title={
+                visualizandoFilial && empresaAtual
+                  ? `Visualizando dados da filial: ${empresaAtual.nome}`
+                  : isSuperMaster
+                    ? 'Filtrar contexto por empresa'
+                    : 'Alternar entre Matriz e Filiais'
+              }
+            >
+              <FormControl size="small" sx={{ minWidth: { xs: 140, md: 215 } }}>
+                <Select
+                  value={empresaFiltroMaster}
+                  displayEmpty
+                  onChange={(e) => onChangeEmpresaFiltro(e.target.value)}
+                  aria-label="Filtrar por empresa"
+                  renderValue={(selected) => {
+                    if (!selected) {
+                      return (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                          <BusinessIcon sx={{ fontSize: 16, color: 'primary.main', flexShrink: 0 }} />
+                          <Typography variant="body2" noWrap sx={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                            {isSuperMaster ? 'Todas as Empresas' : 'Todas (Matriz + Filhas)'}
+                          </Typography>
+                        </Box>
+                      );
+                    }
+                    const empSel = empresas.find((e) => e.id === selected);
+                    const label = empSel
+                      ? empSel.ativo === false
+                        ? `${empSel.nome} (Desativada)`
+                        : empSel.nome
+                      : selected;
+                    const ehFilhaSel = Boolean(empSel?.empresaMaeId);
                     return (
-                      <MenuItem
-                        key={emp.id}
-                        value={emp.id}
-                        sx={
-                          ativa
-                            ? undefined
-                            : {
-                                color: 'text.disabled',
-                                opacity: 0.75,
-                                fontStyle: 'italic',
-                              }
-                        }
-                      >
-                        {ativa ? emp.nome : `${emp.nome} (Desativada)`}
-                      </MenuItem>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                        <BusinessIcon
+                          sx={{
+                            fontSize: 16,
+                            color: ehFilhaSel && !isSuperMaster ? 'primary.main' : 'text.secondary',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <Typography variant="body2" noWrap sx={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                          {label}
+                        </Typography>
+                      </Box>
                     );
-                  })}
-              </Select>
-            </FormControl>
+                  }}
+                  sx={{
+                    borderRadius: 9999,
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    bgcolor: visualizandoFilial ? alpha(theme.palette.primary.main, 0.1) : surface.pillBg,
+                    '& .MuiOutlinedInput-notchedOutline': {
+                      borderColor: visualizandoFilial ? 'primary.main' : undefined,
+                    },
+                  }}
+                >
+                  {(isSuperMaster || isFinanceiroMaster) && (
+                    <MenuItem value="">
+                      {isSuperMaster ? 'Todas as Empresas' : 'Todas (Matriz + Filhas)'}
+                    </MenuItem>
+                  )}
+                  {[...empresas]
+                    .sort((a, b) => {
+                      if (!isSuperMaster) {
+                        const aEhMatriz = !a.empresaMaeId;
+                        const bEhMatriz = !b.empresaMaeId;
+                        if (aEhMatriz !== bEhMatriz) return aEhMatriz ? -1 : 1;
+                      }
+                      const aAtiva = a.ativo !== false;
+                      const bAtiva = b.ativo !== false;
+                      if (aAtiva !== bAtiva) return aAtiva ? -1 : 1;
+                      return a.nome.localeCompare(b.nome);
+                    })
+                    .map((emp) => {
+                      const ativa = emp.ativo !== false;
+                      const ehMatriz = !emp.empresaMaeId;
+                      return (
+                        <MenuItem
+                          key={emp.id}
+                          value={emp.id}
+                          sx={
+                            ativa
+                              ? { display: 'flex', justifyContent: 'space-between', gap: 1 }
+                              : {
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  gap: 1,
+                                  color: 'text.disabled',
+                                  opacity: 0.75,
+                                  fontStyle: 'italic',
+                                }
+                          }
+                        >
+                          <span>{ativa ? emp.nome : `${emp.nome} (Desativada)`}</span>
+                          {!isSuperMaster && (
+                            <Chip
+                              label={ehMatriz ? 'Matriz' : 'Filial'}
+                              size="small"
+                              color={ehMatriz ? 'default' : 'primary'}
+                              variant="outlined"
+                              sx={{ height: 18, fontSize: '0.65rem', fontWeight: 700 }}
+                            />
+                          )}
+                        </MenuItem>
+                      );
+                    })}
+                </Select>
+              </FormControl>
+            </Tooltip>
           )}
 
           {!showCompanySelector && empresaAtual && (
