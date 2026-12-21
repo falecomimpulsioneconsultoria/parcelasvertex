@@ -1,5 +1,16 @@
 import { createClient } from '@supabase/supabase-js';
-import type { LancamentoVenda, RegraMaster, RegraFilha, Vendedor, Usuario, Empresa, Administradora, RelatorioComissaoSalvo } from '../types';
+import type {
+  LancamentoVenda,
+  RegraMaster,
+  RegraFilha,
+  Vendedor,
+  Usuario,
+  Empresa,
+  Administradora,
+  RelatorioComissaoSalvo,
+  RelatorioComissaoPdfRegistro,
+} from '../types';
+export type { RelatorioComissaoPdfRegistro };
 import { INITIAL_ADMINISTRADORAS } from '../data/initialData';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://fisnjgoggqvnvkyyyrwo.supabase.co';
@@ -336,6 +347,7 @@ export const obterVendasSupabase = async (): Promise<LancamentoVenda[]> => {
     const statusPosVenda = (proj.__statusPosVenda && proj.__statusPosVenda !== 'Em Dias')
       ? proj.__statusPosVenda
       : (v.status_pos_venda || proj.__statusPosVenda || 'Em Dias');
+    const oportunidadeId = v.oportunidade_id || proj.__oportunidadeId || undefined;
 
     // Remove as propriedades especiais de metadados da projeção
     delete proj.__pac;
@@ -344,6 +356,7 @@ export const obterVendasSupabase = async (): Promise<LancamentoVenda[]> => {
     delete proj.__administradoraId;
     delete proj.__administradoraNome;
     delete proj.__statusPosVenda;
+    delete proj.__oportunidadeId;
 
     return {
       id: v.id,
@@ -375,10 +388,11 @@ export const obterVendasSupabase = async (): Promise<LancamentoVenda[]> => {
       statusCliente: v.status_cliente,
       statusPosVenda,
       empresaId: v.empresa_id || 'emp_vertex',
-      // Campos de hierarquia
+      // Campos de hierarquia e CRM
       vendaOrigemId: v.venda_origem_id || undefined,
       isVendaEspelho: v.is_venda_espelho || false,
       empresaFilhaOrigemId: v.empresa_filha_origem_id || undefined,
+      oportunidadeId,
       createdAt: v.created_at || undefined,
     };
   });
@@ -392,7 +406,8 @@ export const salvarVendaSupabase = async (venda: LancamentoVenda): Promise<void>
     __dataAssembleia: venda.dataAssembleia,
     __administradoraId: venda.administradoraId,
     __administradoraNome: venda.administradoraNome,
-    __statusPosVenda: venda.statusPosVenda || 'Em Dias'
+    __statusPosVenda: venda.statusPosVenda || 'Em Dias',
+    __oportunidadeId: venda.oportunidadeId
   };
 
   const payload: Record<string, unknown> = {
@@ -425,6 +440,7 @@ export const salvarVendaSupabase = async (venda: LancamentoVenda): Promise<void>
     venda_origem_id: venda.vendaOrigemId || null,
     is_venda_espelho: venda.isVendaEspelho || false,
     empresa_filha_origem_id: venda.empresaFilhaOrigemId || null,
+    oportunidade_id: venda.oportunidadeId || null,
   };
 
   const { error } = await supabase.from('vendas').upsert(payload);
@@ -438,6 +454,7 @@ export const salvarVendaSupabase = async (venda: LancamentoVenda): Promise<void>
       // (o valor é preservado com segurança dentro de projecao_mensal.__statusPosVenda)
       const payloadSemStatusPosVenda = { ...payload };
       delete payloadSemStatusPosVenda.status_pos_venda;
+      delete payloadSemStatusPosVenda.oportunidade_id;
 
       const { error: fallbackError1 } = await supabase.from('vendas').upsert(payloadSemStatusPosVenda);
       if (!fallbackError1) {
@@ -653,27 +670,30 @@ export const inicializarUsuarioMaster = async (): Promise<Usuario | null> => {
     }
 
     if (!data || data.length === 0) {
-      // Banco vazio! Cria o usuário master padrão
-      const master: Usuario = {
-        id: 'u_master',
-        nome: 'Super Administrador Master',
-        email: 'master@apex.com',
-        senha: 'master123',
+      // Banco vazio! Cria o usuário Super Admin padrão da plataforma
+      const superAdmin: Usuario = {
+        id: 'u_superadmin',
+        nome: 'Super Admin Plataforma',
+        email: 'superadmin@apex.com',
+        senha: 'SuperAdmin@2026',
         role: 'super_master',
         permissoes: {
           visualizar: true,
           editarVendas: true,
           cadastrarVendedores: true,
-          cadastrarRegras: true
+          cadastrarRegras: true,
+          receberParcelas: true,
+          visualizarDashboardVendedores: true,
+          editarParcelas: true
         }
       };
-      await salvarUsuarioSupabase(master);
-      console.log('Usuário master inicial cadastrado no Supabase com sucesso!');
-      return master;
+      await salvarUsuarioSupabase(superAdmin);
+      console.log('Usuário Super Admin inicial cadastrado no Supabase com sucesso!');
+      return superAdmin;
     }
     return null;
   } catch (err) {
-    console.error('Falha ao rodar inicialização do Master:', err);
+    console.error('Falha ao rodar inicialização do Super Admin:', err);
     return null;
   }
 };
@@ -875,7 +895,24 @@ export const obterClientesSupabase = async (): Promise<import('../types').Client
         email: c.email || undefined,
         observacoes: c.observacoes || undefined,
         empresaId: c.empresa_id || undefined,
-        createdAt: c.created_at || undefined
+        vendedorId: c.vendedor_id || undefined,
+        origem: c.origem || undefined,
+        statusRelacionamento: c.status_relacionamento || undefined,
+        qualificacaoLead: c.qualificacao_lead || undefined,
+        tags: Array.isArray(c.tags) ? c.tags : undefined,
+        dataNascimento: c.data_nascimento || undefined,
+        cidade: c.cidade || undefined,
+        uf: c.uf || undefined,
+        profissao: c.profissao || undefined,
+        faixaRenda: c.faixa_renda || undefined,
+        temperatura: c.temperatura || undefined,
+        segmentoInteresse: c.segmento_interesse || undefined,
+        creditoDesejado: c.credito_desejado != null ? Number(c.credito_desejado) : undefined,
+        prazoDesejado: c.prazo_desejado != null ? Number(c.prazo_desejado) : undefined,
+        proximoPasso: c.proximo_passo || undefined,
+        proximoPassoData: c.proximo_passo_data || undefined,
+        createdAt: c.created_at || undefined,
+        updatedAt: c.updated_at || undefined,
       }));
       localStorage.setItem('apex_clientes', JSON.stringify(remotas));
       return remotas;
@@ -898,22 +935,78 @@ export const obterClientesSupabase = async (): Promise<import('../types').Client
 };
 
 export const salvarClienteSupabase = async (cliente: import('../types').Cliente): Promise<void> => {
-  salvarClienteLocal(cliente);
+  const agora = new Date().toISOString();
+  const clienteComTimestamps: import('../types').Cliente = {
+    ...cliente,
+    createdAt: cliente.createdAt || agora,
+    updatedAt: agora,
+  };
+  salvarClienteLocal(clienteComTimestamps);
   try {
-    const { error } = await supabase
-      .from('clientes')
-      .upsert({
-        id: cliente.id,
-        nome: cliente.nome,
-        cpf_cnpj: cliente.cpfCnpj || null,
-        telefone: cliente.telefone || null,
-        email: cliente.email || null,
-        observacoes: cliente.observacoes || null,
-        empresa_id: cliente.empresaId || null
-      });
+    const basePayload = {
+      id: clienteComTimestamps.id,
+      nome: clienteComTimestamps.nome,
+      cpf_cnpj: clienteComTimestamps.cpfCnpj || null,
+      telefone: clienteComTimestamps.telefone || null,
+      email: clienteComTimestamps.email || null,
+      observacoes: clienteComTimestamps.observacoes || null,
+      empresa_id: clienteComTimestamps.empresaId || null,
+    };
+
+    const crmNucleoPayload = {
+      ...basePayload,
+      vendedor_id: clienteComTimestamps.vendedorId || null,
+      origem: clienteComTimestamps.origem || null,
+      status_relacionamento: clienteComTimestamps.statusRelacionamento || 'ativo',
+      tags: clienteComTimestamps.tags || [],
+    };
+
+    const fullPayload = {
+      ...crmNucleoPayload,
+      qualificacao_lead: clienteComTimestamps.qualificacaoLead || null,
+      updated_at: agora,
+      data_nascimento: clienteComTimestamps.dataNascimento || null,
+      cidade: clienteComTimestamps.cidade || null,
+      uf: clienteComTimestamps.uf || null,
+      profissao: clienteComTimestamps.profissao || null,
+      faixa_renda: clienteComTimestamps.faixaRenda || null,
+      temperatura: clienteComTimestamps.temperatura || null,
+      segmento_interesse: clienteComTimestamps.segmentoInteresse || null,
+      credito_desejado: clienteComTimestamps.creditoDesejado ?? null,
+      prazo_desejado: clienteComTimestamps.prazoDesejado ?? null,
+      proximo_passo: clienteComTimestamps.proximoPasso || null,
+      proximo_passo_data: clienteComTimestamps.proximoPassoData || null,
+    };
+
+    const { error } = await supabase.from('clientes').upsert(fullPayload);
 
     if (error) {
-      console.warn('Aviso ao salvar cliente no Supabase (salvo localmente):', error.message);
+      if (error.code === '42703' || error.code === 'PGRST204') {
+        const { error: retryNucleoErr } = await supabase
+          .from('clientes')
+          .upsert({
+            ...crmNucleoPayload,
+            qualificacao_lead: clienteComTimestamps.qualificacaoLead || null,
+            updated_at: agora,
+          });
+        if (retryNucleoErr) {
+          if (retryNucleoErr.code === '42703' || retryNucleoErr.code === 'PGRST204') {
+            const { error: retryCrmErr } = await supabase.from('clientes').upsert(crmNucleoPayload);
+            if (retryCrmErr && (retryCrmErr.code === '42703' || retryCrmErr.code === 'PGRST204')) {
+              const { error: retryBaseErr } = await supabase.from('clientes').upsert(basePayload);
+              if (retryBaseErr) {
+                console.warn('Aviso ao salvar cliente no Supabase (salvo localmente):', retryBaseErr.message);
+              }
+            } else if (retryCrmErr) {
+              console.warn('Aviso ao salvar cliente no Supabase (salvo localmente):', retryCrmErr.message);
+            }
+          } else {
+            console.warn('Aviso ao salvar cliente no Supabase (salvo localmente):', retryNucleoErr.message);
+          }
+        }
+      } else {
+        console.warn('Aviso ao salvar cliente no Supabase (salvo localmente):', error.message);
+      }
     }
   } catch (err) {
     console.warn('Erro Supabase clientes (salvo localmente):', err);
@@ -957,6 +1050,27 @@ export const migrarTabelaEmpresas = async (): Promise<void> => {
   }
 };
 
+const mapEmpresaRow = (e: any, local?: Empresa): Empresa => {
+  const impostoRemoto = e.percentual_imposto;
+  return {
+    id: e.id,
+    nome: e.nome,
+    ativo: e.ativo !== false,
+    empresaMaeId: e.empresa_mae_id || undefined,
+    percentualImposto:
+      impostoRemoto !== undefined && impostoRemoto !== null
+        ? Number(impostoRemoto)
+        : local?.percentualImposto ?? 0,
+    cnpj: 'cnpj' in e ? (e.cnpj || undefined) : local?.cnpj,
+    slug: 'slug' in e ? (e.slug || undefined) : local?.slug,
+    plano: 'plano' in e ? (e.plano || undefined) : local?.plano,
+    motivoSuspensao: 'motivo_suspensao' in e ? (e.motivo_suspensao || undefined) : local?.motivoSuspensao,
+    suspensoEm: 'suspenso_em' in e ? (e.suspenso_em || undefined) : local?.suspensoEm,
+    createdAt: 'created_at' in e ? (e.created_at || undefined) : local?.createdAt,
+    updatedAt: 'updated_at' in e ? (e.updated_at || undefined) : local?.updatedAt,
+  };
+};
+
 export const obterEmpresasSupabase = async (): Promise<Empresa[]> => {
   try {
     const { data, error } = await supabase
@@ -972,20 +1086,7 @@ export const obterEmpresasSupabase = async (): Promise<Empresa[]> => {
     if (data) {
       const locais = obterEmpresasLocais();
       const locaisMap = new Map(locais.map((l) => [l.id, l]));
-      const remotas: Empresa[] = data.map((e: any) => {
-        const local = locaisMap.get(e.id);
-        const impostoRemoto = e.percentual_imposto;
-        return {
-          id: e.id,
-          nome: e.nome,
-          ativo: e.ativo,
-          empresaMaeId: e.empresa_mae_id || undefined,
-          percentualImposto:
-            impostoRemoto !== undefined && impostoRemoto !== null
-              ? Number(impostoRemoto)
-              : local?.percentualImposto ?? 0,
-        };
-      });
+      const remotas: Empresa[] = data.map((e: any) => mapEmpresaRow(e, locaisMap.get(e.id)));
       localStorage.setItem('apex_empresas', JSON.stringify(remotas));
       return remotas;
     }
@@ -996,33 +1097,115 @@ export const obterEmpresasSupabase = async (): Promise<Empresa[]> => {
   }
 };
 
-export const salvarEmpresaSupabase = async (empresa: Empresa): Promise<void> => {
-  salvarEmpresaLocal(empresa);
+export const verificarStatusEmpresaSupabase = async (
+  empresaId: string
+): Promise<{ ativa: boolean; empresa?: Empresa }> => {
+  const locais = obterEmpresasLocais();
+  const local = locais.find((e) => e.id === empresaId);
+
+  const verificarComListaLocal = (): { ativa: boolean; empresa?: Empresa } => {
+    if (!local) return { ativa: true };
+    if (local.ativo === false) return { ativa: false, empresa: local };
+    if (local.empresaMaeId) {
+      const mae = locais.find((e) => e.id === local.empresaMaeId);
+      if (mae && mae.ativo === false) return { ativa: false, empresa: local };
+    }
+    return { ativa: true, empresa: local };
+  };
+
   try {
-    const impostoVal = empresa.empresaMaeId ? Number(empresa.percentualImposto || 0) : 0;
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('empresas')
-      .upsert({
-        id: empresa.id,
-        nome: empresa.nome,
-        ativo: empresa.ativo,
-        empresa_mae_id: empresa.empresaMaeId || null,
-        percentual_imposto: impostoVal,
-      });
+      .select('*')
+      .eq('id', empresaId)
+      .maybeSingle();
+
+    if (error || !data) {
+      return verificarComListaLocal();
+    }
+
+    const empresa = mapEmpresaRow(data, local);
+    if (empresa.ativo === false) {
+      return { ativa: false, empresa };
+    }
+
+    if (empresa.empresaMaeId) {
+      const { data: maeData, error: maeErr } = await supabase
+        .from('empresas')
+        .select('id, ativo')
+        .eq('id', empresa.empresaMaeId)
+        .maybeSingle();
+
+      if (!maeErr && maeData && maeData.ativo === false) {
+        return { ativa: false, empresa };
+      }
+    }
+
+    return { ativa: true, empresa };
+  } catch {
+    return verificarComListaLocal();
+  }
+};
+
+export const salvarEmpresaSupabase = async (empresa: Empresa): Promise<void> => {
+  const agora = new Date().toISOString();
+  const empresaAtualizada: Empresa = {
+    ...empresa,
+    createdAt: empresa.createdAt || agora,
+    updatedAt: agora,
+  };
+  salvarEmpresaLocal(empresaAtualizada);
+  try {
+    const impostoVal = empresaAtualizada.empresaMaeId
+      ? Number(empresaAtualizada.percentualImposto || 0)
+      : 0;
+
+    const basePayload = {
+      id: empresaAtualizada.id,
+      nome: empresaAtualizada.nome,
+      ativo: empresaAtualizada.ativo,
+      empresa_mae_id: empresaAtualizada.empresaMaeId || null,
+    };
+
+    const payloadComImposto = {
+      ...basePayload,
+      percentual_imposto: impostoVal,
+    };
+
+    const fullPayload = {
+      ...payloadComImposto,
+      cnpj: empresaAtualizada.cnpj || null,
+      slug: empresaAtualizada.slug || null,
+      plano: empresaAtualizada.plano || 'standard',
+      motivo_suspensao: empresaAtualizada.motivoSuspensao ? empresaAtualizada.motivoSuspensao : null,
+      suspenso_em: empresaAtualizada.suspensoEm ? empresaAtualizada.suspensoEm : null,
+      updated_at: agora,
+    };
+
+    const { error } = await supabase.from('empresas').upsert(fullPayload);
 
     if (error) {
-      if (error.code === '42703' || error.message?.includes('percentual_imposto')) {
-        console.warn('Coluna percentual_imposto ainda não existe no Supabase. Salvando sem a coluna (valor mantido no localStorage).');
-        const { error: retryError } = await supabase
+      if (error.code === '42703' || error.code === 'PGRST204') {
+        console.warn('Algumas colunas SaaS de empresas ainda não existem no Supabase. Tentando fallback (valores mantidos no localStorage).');
+        const { error: retryImpostoErr } = await supabase
           .from('empresas')
-          .upsert({
-            id: empresa.id,
-            nome: empresa.nome,
-            ativo: empresa.ativo,
-            empresa_mae_id: empresa.empresaMaeId || null,
-          });
-        if (retryError) {
-          console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', retryError.message);
+          .upsert(payloadComImposto);
+
+        if (retryImpostoErr) {
+          if (
+            retryImpostoErr.code === '42703' ||
+            retryImpostoErr.code === 'PGRST204' ||
+            retryImpostoErr.message?.includes('percentual_imposto')
+          ) {
+            const { error: retryBaseErr } = await supabase
+              .from('empresas')
+              .upsert(basePayload);
+            if (retryBaseErr) {
+              console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', retryBaseErr.message);
+            }
+          } else {
+            console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', retryImpostoErr.message);
+          }
         }
       } else {
         console.warn('Aviso ao salvar empresa no Supabase (salvo localmente):', error.message);
@@ -1125,12 +1308,18 @@ export const obterAdministradorasSupabase = async (): Promise<Administradora[]> 
     }
 
     if (data) {
-      const remotas: Administradora[] = data.map((a: any) => ({
-        id: a.id,
-        nome: a.nome,
-        ativo: a.ativo !== false,
-        created_at: a.created_at
-      }));
+      const locais = obterAdministradorasLocais();
+      const locaisMap = new Map(locais.map((l) => [l.id, l]));
+      const remotas: Administradora[] = data.map((a: any) => {
+        const local = locaisMap.get(a.id);
+        return {
+          id: a.id,
+          nome: a.nome,
+          ativo: a.ativo !== false,
+          empresaId: 'empresa_id' in a ? (a.empresa_id || undefined) : local?.empresaId,
+          created_at: a.created_at,
+        };
+      });
       localStorage.setItem('apex_administradoras', JSON.stringify(remotas));
       return remotas;
     }
@@ -1144,16 +1333,31 @@ export const obterAdministradorasSupabase = async (): Promise<Administradora[]> 
 export const salvarAdministradoraSupabase = async (adm: Administradora): Promise<void> => {
   salvarAdministradoraLocal(adm);
   try {
+    const basePayload = {
+      id: adm.id,
+      nome: adm.nome,
+      ativo: adm.ativo,
+    };
+
     const { error } = await supabase
       .from('administradoras')
       .upsert({
-        id: adm.id,
-        nome: adm.nome,
-        ativo: adm.ativo,
+        ...basePayload,
+        empresa_id: adm.empresaId || null,
       });
 
     if (error) {
-      console.warn('Aviso ao salvar administradora no Supabase (salvo localmente):', error.message);
+      if (error.code === '42703' || error.code === 'PGRST204') {
+        console.warn('Coluna empresa_id ainda não existe em administradoras. Salvando sem a coluna (mantido no localStorage).');
+        const { error: retryError } = await supabase
+          .from('administradoras')
+          .upsert(basePayload);
+        if (retryError) {
+          console.warn('Aviso ao salvar administradora no Supabase (salvo localmente):', retryError.message);
+        }
+      } else {
+        console.warn('Aviso ao salvar administradora no Supabase (salvo localmente):', error.message);
+      }
     }
   } catch (err) {
     console.warn('Erro Supabase administradoras (salvo localmente):', err);
@@ -1202,6 +1406,97 @@ export const inicializarAdministradorasPadrao = async (): Promise<Administradora
 // ==========================================
 
 const STORAGE_KEY_RELATORIOS_PDF = 'apex_relatorios_comissao_pdf';
+export const STORAGE_BUCKET_RELATORIOS_PDF = 'relatorios-adm-pdfs';
+
+const sanitizarSegmentoPath = (valor: string, fallback: string): string => {
+  const limpo = (valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return limpo || fallback;
+};
+
+export const calcularHashArquivoPdf = async (file: File): Promise<string> => {
+  const buffer = await file.arrayBuffer();
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Fallback determinístico FNV-1a 64-bit em ambientes sem WebCrypto (ex: HTTP não-localhost)
+  const bytes = new Uint8Array(buffer);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    h1 ^= bytes[i];
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= bytes[bytes.length - 1 - i];
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}_${file.size}`;
+};
+
+export const uploadRelatorioPdfStorage = async (
+  file: File,
+  params: {
+    empresaId: string;
+    competencia: string;
+    administradoraId?: string;
+    numeroDocumento?: string;
+    hash: string;
+  }
+): Promise<{ bucket: string; path: string; ok: boolean; erro?: string }> => {
+  const bucket = STORAGE_BUCKET_RELATORIOS_PDF;
+  const emp = sanitizarSegmentoPath(params.empresaId, 'sem_empresa');
+  const comp = sanitizarSegmentoPath(params.competencia, 'sem_competencia');
+  const adm = sanitizarSegmentoPath(params.administradoraId || 'geral', 'geral');
+  const doc = sanitizarSegmentoPath(params.numeroDocumento || file.name.replace(/\.pdf$/i, ''), 'relatorio');
+  const hashCurto = sanitizarSegmentoPath((params.hash || '').slice(0, 12), 'nohash');
+  const path = `${emp}/${comp}/${adm}/${doc}_${hashCurto}.pdf`;
+
+  try {
+    const { error } = await supabase.storage.from(bucket).upload(path, file, {
+      contentType: 'application/pdf',
+      upsert: true,
+    });
+    if (error) {
+      return { bucket, path, ok: false, erro: error.message };
+    }
+    return { bucket, path, ok: true };
+  } catch (err) {
+    return {
+      bucket,
+      path,
+      ok: false,
+      erro: err instanceof Error ? err.message : 'Falha ao enviar PDF para o Storage.',
+    };
+  }
+};
+
+export const obterUrlDownloadRelatorioPdf = async (
+  bucket: string,
+  path: string
+): Promise<string | null> => {
+  const pathLimpo = (path || '').trim();
+  if (!pathLimpo) return null;
+  const bucketFinal = (bucket || STORAGE_BUCKET_RELATORIOS_PDF).trim();
+  try {
+    const { data, error } = await supabase.storage
+      .from(bucketFinal)
+      .createSignedUrl(pathLimpo, 3600);
+    if (error || !data?.signedUrl) {
+      console.warn('Não foi possível gerar URL assinada do PDF:', error?.message);
+      return null;
+    }
+    return data.signedUrl;
+  } catch (err) {
+    console.warn('Erro ao gerar URL assinada do PDF:', err);
+    return null;
+  }
+};
 
 export const migrarTabelaRelatoriosComissaoPdf = async (): Promise<void> => {
   try {
@@ -1226,6 +1521,18 @@ export const migrarTabelaRelatoriosComissaoPdf = async (): Promise<void> => {
           ajustes_pendentes JSONB DEFAULT '{}'::jsonb,
           processado BOOLEAN DEFAULT false,
           data_processamento TIMESTAMPTZ,
+          empresa_id TEXT,
+          administradora_id TEXT,
+          administradora_nome TEXT,
+          competencia TEXT,
+          usuario_id TEXT,
+          usuario_nome TEXT,
+          arquivo_hash TEXT,
+          arquivo_tamanho_bytes INTEGER,
+          storage_bucket TEXT DEFAULT 'relatorios-adm-pdfs',
+          storage_path TEXT,
+          status_conciliacao TEXT DEFAULT 'pendente',
+          resumo_conciliacao JSONB DEFAULT '{}'::jsonb,
           created_at TIMESTAMPTZ DEFAULT NOW(),
           updated_at TIMESTAMPTZ DEFAULT NOW()
         );
@@ -1233,10 +1540,23 @@ export const migrarTabelaRelatoriosComissaoPdf = async (): Promise<void> => {
         ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS ajustes_pendentes JSONB DEFAULT '{}'::jsonb;
         ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS processado BOOLEAN DEFAULT false;
         ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS data_processamento TIMESTAMPTZ;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS empresa_id TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS administradora_id TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS administradora_nome TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS competencia TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS usuario_id TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS usuario_nome TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS arquivo_hash TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS arquivo_tamanho_bytes INTEGER;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS storage_bucket TEXT DEFAULT 'relatorios-adm-pdfs';
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS storage_path TEXT;
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS status_conciliacao TEXT DEFAULT 'pendente';
+        ALTER TABLE public.relatorios_comissao_pdf ADD COLUMN IF NOT EXISTS resumo_conciliacao JSONB DEFAULT '{}'::jsonb;
 
         ALTER TABLE public.relatorios_comissao_pdf ENABLE ROW LEVEL SECURITY;
 
         GRANT SELECT ON public.relatorios_comissao_pdf TO anon;
+        GRANT INSERT, UPDATE, DELETE ON public.relatorios_comissao_pdf TO anon;
         GRANT SELECT, INSERT, UPDATE, DELETE ON public.relatorios_comissao_pdf TO authenticated;
         GRANT ALL ON public.relatorios_comissao_pdf TO service_role;
       `,
@@ -1328,6 +1648,18 @@ export const obterRelatoriosPdfSupabase = async (): Promise<RelatorioComissaoSal
         ajustesPendentes: r.ajustes_pendentes || {},
         processado: !!r.processado,
         dataProcessamento: r.data_processamento || undefined,
+        empresaId: r.empresa_id || undefined,
+        administradoraId: r.administradora_id || undefined,
+        administradoraNome: r.administradora_nome || undefined,
+        competencia: r.competencia || undefined,
+        usuarioId: r.usuario_id || undefined,
+        usuarioNome: r.usuario_nome || undefined,
+        arquivoHash: r.arquivo_hash || undefined,
+        arquivoTamanhoBytes: r.arquivo_tamanho_bytes != null ? Number(r.arquivo_tamanho_bytes) : undefined,
+        storageBucket: r.storage_bucket || undefined,
+        storagePath: r.storage_path || undefined,
+        statusConciliacao: r.status_conciliacao || undefined,
+        resumoConciliacao: r.resumo_conciliacao || undefined,
         createdAt: r.created_at || new Date().toISOString(),
         updatedAt: r.updated_at || new Date().toISOString(),
       }));
@@ -1340,6 +1672,21 @@ export const obterRelatoriosPdfSupabase = async (): Promise<RelatorioComissaoSal
           ...rem,
           processado: rem.processado || loc?.processado || false,
           dataProcessamento: rem.dataProcessamento || loc?.dataProcessamento,
+          empresaId: rem.empresaId || loc?.empresaId,
+          administradoraId: rem.administradoraId || loc?.administradoraId,
+          administradoraNome: rem.administradoraNome || loc?.administradoraNome,
+          competencia: rem.competencia || loc?.competencia,
+          usuarioId: rem.usuarioId || loc?.usuarioId,
+          usuarioNome: rem.usuarioNome || loc?.usuarioNome,
+          arquivoHash: rem.arquivoHash || loc?.arquivoHash,
+          arquivoTamanhoBytes: rem.arquivoTamanhoBytes ?? loc?.arquivoTamanhoBytes,
+          storageBucket: rem.storageBucket || loc?.storageBucket,
+          storagePath: rem.storagePath || loc?.storagePath,
+          statusConciliacao: rem.statusConciliacao || loc?.statusConciliacao,
+          resumoConciliacao:
+            rem.resumoConciliacao && Object.keys(rem.resumoConciliacao).length > 0
+              ? rem.resumoConciliacao
+              : loc?.resumoConciliacao,
           ajustesPendentes: rem.ajustesPendentes && Object.keys(rem.ajustesPendentes).length > 0
             ? rem.ajustesPendentes
             : loc?.ajustesPendentes || {},
@@ -1381,7 +1728,7 @@ export const salvarRelatorioPdfSupabase = async (
     ) || relatorio;
 
   try {
-    await supabase.from('relatorios_comissao_pdf').upsert({
+    const basePayload = {
       id: salvo.id,
       nome_arquivo: salvo.nomeArquivo,
       numero_documento: salvo.numeroDocumento,
@@ -1402,12 +1749,36 @@ export const salvarRelatorioPdfSupabase = async (
       data_processamento: salvo.dataProcessamento || null,
       created_at: salvo.createdAt,
       updated_at: salvo.updatedAt,
-    });
+    };
+
+    const fullPayload = {
+      ...basePayload,
+      empresa_id: salvo.empresaId || null,
+      administradora_id: salvo.administradoraId || null,
+      administradora_nome: salvo.administradoraNome || null,
+      competencia: salvo.competencia || null,
+      usuario_id: salvo.usuarioId || null,
+      usuario_nome: salvo.usuarioNome || null,
+      arquivo_hash: salvo.arquivoHash || null,
+      arquivo_tamanho_bytes: salvo.arquivoTamanhoBytes ?? null,
+      storage_bucket: salvo.storageBucket || STORAGE_BUCKET_RELATORIOS_PDF,
+      storage_path: salvo.storagePath || null,
+      status_conciliacao: salvo.statusConciliacao || (salvo.processado ? 'conciliado' : 'pendente'),
+      resumo_conciliacao: salvo.resumoConciliacao || {},
+    };
+
+    const { error } = await supabase.from('relatorios_comissao_pdf').upsert(fullPayload);
+    if (error && (error.code === '42703' || error.code === 'PGRST204')) {
+      await supabase.from('relatorios_comissao_pdf').upsert(basePayload);
+    }
   } catch {
     // Mantém salvo no localStorage
   }
   return listaAtualizada;
 };
+
+export const obterRelatoriosComissaoPdfSupabase = obterRelatoriosPdfSupabase;
+export const salvarRelatorioComissaoPdfSupabase = salvarRelatorioPdfSupabase;
 
 export const excluirRelatorioPdfSupabase = async (id: string): Promise<RelatorioComissaoSalvo[]> => {
   const listaAtualizada = excluirRelatorioPdfLocal(id);

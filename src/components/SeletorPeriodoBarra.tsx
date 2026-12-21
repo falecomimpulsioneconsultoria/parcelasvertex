@@ -10,15 +10,20 @@ import {
   ListItemText,
   Divider,
   Tooltip,
+  Popover,
+  TextField,
+  alpha,
   useTheme,
 } from '@mui/material';
+import { getGeminiSurfaceTokens } from '../theme/geminiTheme';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import DateRangeIcon from '@mui/icons-material/DateRange';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewWeekIcon from '@mui/icons-material/ViewWeek';
-import { formatarData } from '../utils/formatters';
+import TuneIcon from '@mui/icons-material/Tune';
+import { formatarData, normalizarDataISO, validarDataISO } from '../utils/formatters';
 
 interface SeletorPeriodoBarraProps {
   dataInicio: string;
@@ -63,6 +68,7 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
+  const surface = getGeminiSurfaceTokens(isDark);
 
   const hoje = useMemo(() => new Date(), []);
   const anoAtualSistema = hoje.getFullYear();
@@ -102,6 +108,14 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
   // Menus de seleção rápida
   const [anchorAno, setAnchorAno] = useState<null | HTMLElement>(null);
   const [anchorGrupos, setAnchorGrupos] = useState<null | HTMLElement>(null);
+  const [anchorDatas, setAnchorDatas] = useState<null | HTMLElement>(null);
+  const [tempIni, setTempIni] = useState(dataInicio);
+  const [tempFim, setTempFim] = useState(dataFim);
+
+  useEffect(() => {
+    setTempIni(dataInicio);
+    setTempFim(dataFim);
+  }, [dataInicio, dataFim]);
 
   // Estado de arraste (drag-to-group)
   const [dragAnchor, setDragAnchor] = useState<number | null>(null);
@@ -285,15 +299,15 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
   return (
     <Box
       sx={{
-        px: 4,
+        px: { xs: 2, md: 4 },
         py: 1,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         flexWrap: 'wrap',
         gap: 1.5,
-        bgcolor: isDark ? 'rgba(15, 23, 42, 0.75)' : 'rgba(248, 250, 252, 0.9)',
-        borderBottom: `1px solid ${isDark ? '#1f2937' : '#e5e7eb'}`,
+        bgcolor: 'background.default',
+        borderBottom: `1px solid ${theme.palette.divider}`,
         userSelect: 'none',
       }}
     >
@@ -305,9 +319,9 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
             display: 'inline-flex',
             alignItems: 'center',
             height: 28,
-            borderRadius: 1.75,
-            bgcolor: isDark ? '#1e293b' : '#ffffff',
-            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+            borderRadius: 9999,
+            bgcolor: 'background.paper',
+            border: `1px solid ${theme.palette.divider}`,
             overflow: 'hidden',
           }}
         >
@@ -322,7 +336,7 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
                 p: 0,
                 color: 'text.secondary',
                 '&:hover': {
-                  bgcolor: isDark ? 'rgba(99, 102, 241, 0.16)' : 'rgba(99, 102, 241, 0.08)',
+                  bgcolor: alpha(theme.palette.primary.main, 0.1),
                   color: theme.palette.primary.main,
                 },
               }}
@@ -344,10 +358,10 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
               fontWeight: 800,
               fontSize: '0.78rem',
               color: 'text.primary',
-              borderLeft: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
-              borderRight: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
+              borderLeft: `1px solid ${theme.palette.divider}`,
+              borderRight: `1px solid ${theme.palette.divider}`,
               '&:hover': {
-                bgcolor: isDark ? 'rgba(99, 102, 241, 0.14)' : 'rgba(99, 102, 241, 0.06)',
+                bgcolor: alpha(theme.palette.primary.main, 0.08),
               },
             }}
           >
@@ -365,7 +379,7 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
                 p: 0,
                 color: 'text.secondary',
                 '&:hover': {
-                  bgcolor: isDark ? 'rgba(99, 102, 241, 0.16)' : 'rgba(99, 102, 241, 0.08)',
+                  bgcolor: alpha(theme.palette.primary.main, 0.1),
                   color: theme.palette.primary.main,
                 },
               }}
@@ -384,9 +398,9 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
               sx: {
                 mt: 0.5,
                 minWidth: 100,
-                borderRadius: 2,
-                bgcolor: isDark ? '#1e293b' : '#ffffff',
-                border: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
+                borderRadius: 2.5,
+                bgcolor: 'background.paper',
+                border: `1px solid ${theme.palette.divider}`,
               },
             },
           }}
@@ -413,10 +427,10 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
           sx={{
             display: 'inline-flex',
             alignItems: 'center',
-            p: '2px',
-            borderRadius: 1.75,
-            bgcolor: isDark ? '#0f172a' : '#e2e8f0',
-            border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
+            p: '3px',
+            borderRadius: 9999,
+            bgcolor: surface.pillBg,
+            border: `1px solid ${theme.palette.divider}`,
             gap: '2px',
             flexWrap: 'wrap',
           }}
@@ -429,11 +443,11 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
             const ehMesAtual = anoSelecionado === anoAtualSistema && m.index === mesAtualSistema;
 
             // Cantos conectados visualmente quando há meses agrupados
-            let borderRadius = '6px';
+            let borderRadius = '9999px';
             if (ativo && faixaVisual && faixaVisual.inicio !== faixaVisual.fim) {
-              if (ehInicio) borderRadius = '6px 2px 2px 6px';
-              else if (ehFim) borderRadius = '2px 6px 6px 2px';
-              else borderRadius = '2px';
+              if (ehInicio) borderRadius = '9999px 4px 4px 9999px';
+              else if (ehFim) borderRadius = '4px 9999px 9999px 4px';
+              else borderRadius = '4px';
             }
 
             return (
@@ -461,7 +475,7 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
                   }}
                   sx={{
                     position: 'relative',
-                    px: 1.05,
+                    px: 1.15,
                     height: 24,
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -475,27 +489,19 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
                     transition: 'background-color 0.12s ease, color 0.12s ease',
                     bgcolor: ativo
                       ? ehMeio
-                        ? isDark
-                          ? 'rgba(99, 102, 241, 0.42)'
-                          : 'rgba(99, 102, 241, 0.22)'
+                        ? alpha(theme.palette.primary.main, isDark ? 0.25 : 0.16)
                         : theme.palette.primary.main
                       : 'transparent',
                     color: ativo
                       ? ehMeio
-                        ? isDark
-                          ? '#e0e7ff'
-                          : theme.palette.primary.dark
-                        : '#ffffff'
-                      : isDark
-                        ? '#cbd5e1'
-                        : '#334155',
+                        ? theme.palette.primary.main
+                        : theme.palette.primary.contrastText
+                      : theme.palette.text.secondary,
                     '&:hover': {
                       bgcolor: ativo
                         ? theme.palette.primary.dark
-                        : isDark
-                          ? 'rgba(148, 163, 184, 0.16)'
-                          : 'rgba(255, 255, 255, 0.85)',
-                      color: ativo ? '#ffffff' : 'text.primary',
+                        : surface.navHoverBg,
+                      color: ativo ? theme.palette.primary.contrastText : 'text.primary',
                     },
                   }}
                 >
@@ -739,7 +745,7 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
         </Box>
       </Box>
 
-      {/* Lado Direito: Resumo do Período Vigente */}
+      {/* Lado Direito: Resumo do Período Vigente + Datas Personalizadas */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: '0.72rem' }}>
           Período Vigente:
@@ -755,6 +761,85 @@ export const SeletorPeriodoBarra: React.FC<SeletorPeriodoBarraProps> = ({
           variant="outlined"
           sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif', fontSize: '0.75rem', height: 24 }}
         />
+        <Tooltip title="Definir intervalo exato por dia" arrow>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<TuneIcon sx={{ fontSize: '14px !important' }} />}
+            onClick={(e) => {
+              setTempIni(dataInicio);
+              setTempFim(dataFim);
+              setAnchorDatas(e.currentTarget);
+            }}
+            sx={{
+              height: 24,
+              px: 1,
+              borderRadius: 1.5,
+              textTransform: 'none',
+              fontFamily: 'Outfit, sans-serif',
+              fontWeight: 700,
+              fontSize: '0.72rem',
+              bgcolor: isDark ? '#1e293b' : '#ffffff',
+              borderColor: isDark ? '#334155' : '#cbd5e1',
+              color: 'text.primary',
+            }}
+          >
+            Datas
+          </Button>
+        </Tooltip>
+
+        <Popover
+          open={Boolean(anchorDatas)}
+          anchorEl={anchorDatas}
+          onClose={() => setAnchorDatas(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          slotProps={{
+            paper: {
+              sx: { p: 2, mt: 0.75, borderRadius: 2.5, width: 280 },
+            },
+          }}
+        >
+          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+            Período Personalizado
+          </Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <TextField
+              label="De"
+              type="date"
+              size="small"
+              fullWidth
+              value={tempIni}
+              onChange={(e) => setTempIni(normalizarDataISO(e.target.value))}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: '2000-01-01', max: '2099-12-31' } }}
+            />
+            <TextField
+              label="Até"
+              type="date"
+              size="small"
+              fullWidth
+              value={tempFim}
+              onChange={(e) => setTempFim(normalizarDataISO(e.target.value))}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: '2000-01-01', max: '2099-12-31' } }}
+            />
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 0.5 }}>
+              <Button size="small" onClick={() => setAnchorDatas(null)}>
+                Cancelar
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                disabled={!validarDataISO(tempIni) || !validarDataISO(tempFim) || tempIni > tempFim}
+                onClick={() => {
+                  onChangePeriodo(tempIni, tempFim);
+                  setAnchorDatas(null);
+                }}
+              >
+                Aplicar
+              </Button>
+            </Box>
+          </Box>
+        </Popover>
       </Box>
     </Box>
   );

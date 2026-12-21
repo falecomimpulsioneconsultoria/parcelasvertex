@@ -1,0 +1,194 @@
+{
+  "name": "CRM - Régua Pós-Venda & Cobrança WhatsApp (Template)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crm-regua-whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [-360, 0],
+      "id": "b1a2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook CRM (POST /crm-regua-whatsapp)",
+      "webhookId": "crm-regua-whatsapp-webhook"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond-tel-not-empty",
+              "leftValue": "={{ String($json.body.telefone || $json.telefone || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-msg-not-empty",
+              "leftValue": "={{ String($json.body.mensagem || $json.mensagem || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [-120, 0],
+      "id": "b1a2c3d4-0002-4000-8000-000000000002",
+      "name": "Validar Telefone e Mensagem (IF)"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-tel",
+              "name": "telefoneNormalizado",
+              "value": "={{ (function(t){ const d = String(t || '').replace(/\\D/g, ''); return d.startsWith('55') ? d : '55' + d; })($json.body ? $json.body.telefone : $json.telefone) }}",
+              "type": "string"
+            },
+            {
+              "id": "set-msg",
+              "name": "mensagemFinal",
+              "value": "={{ String($json.body ? $json.body.mensagem : $json.mensagem) }}",
+              "type": "string"
+            },
+            {
+              "id": "set-cliente",
+              "name": "clienteNome",
+              "value": "={{ String(($json.body ? $json.body.clienteNome : $json.clienteNome) || 'Cliente') }}",
+              "type": "string"
+            },
+            {
+              "id": "set-regra",
+              "name": "regraCodigo",
+              "value": "={{ String(($json.body ? $json.body.regraCodigo : $json.regraCodigo) || 'manual') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [140, -60],
+      "id": "b1a2c3d4-0003-4000-8000-000000000003",
+      "name": "Normalizar Payload (Set)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WHATSAPP_API_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_API_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"number\": \"{{ $json.telefoneNormalizado }}\",\n  \"body\": {{ JSON.stringify($json.mensagemFinal) }},\n  \"regraCodigo\": \"{{ $json.regraCodigo }}\",\n  \"clienteNome\": {{ JSON.stringify($json.clienteNome) }}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [390, -60],
+      "id": "b1a2c3d4-0004-4000-8000-000000000004",
+      "name": "Enviar WhatsApp API (HTTP Request)"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"ok\": true,\n  \"enviado\": true\n}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [640, -60],
+      "id": "b1a2c3d4-0005-4000-8000-000000000005",
+      "name": "Responder CRM (Respond to Webhook)"
+    }
+  ],
+  "connections": {
+    "Webhook CRM (POST /crm-regua-whatsapp)": {
+      "main": [
+        [
+          {
+            "node": "Validar Telefone e Mensagem (IF)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Telefone e Mensagem (IF)": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Payload (Set)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Normalizar Payload (Set)": {
+      "main": [
+        [
+          {
+            "node": "Enviar WhatsApp API (HTTP Request)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar WhatsApp API (HTTP Request)": {
+      "main": [
+        [
+          {
+            "node": "Responder CRM (Respond to Webhook)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "tags": []
+}

@@ -2,9 +2,25 @@ import crypto from 'node:crypto';
 import {
   fetchEmpresas,
   getSupabaseClient,
+  type Administradora,
+  type Cliente,
+  type CrmOportunidade,
+  type CrmTarefa,
   type Empresa,
   type LancamentoVenda,
 } from './supabaseClient.js';
+
+export class TenantDisabledError extends Error {
+  empresaNome?: string;
+  motivoSuspensao?: string;
+
+  constructor(message: string, empresaNome?: string, motivoSuspensao?: string) {
+    super(message);
+    this.name = 'TenantDisabledError';
+    this.empresaNome = empresaNome;
+    this.motivoSuspensao = motivoSuspensao;
+  }
+}
 
 export type UserRole =
   | 'super_master'
@@ -39,6 +55,7 @@ export interface McpUserContext {
   empresaAtualEhFilha: boolean;
   /** Lista de IDs de empresas permitidas (undefined = todas as empresas) */
   empresasPermitidas?: string[];
+  podeVerFinanceiro: boolean;
   podeEditarVendas: boolean;
   podeEditarParcelas: boolean;
   podeGerenciarRepasse: boolean;
@@ -73,11 +90,13 @@ export function buildUserContext(
   empresas: Empresa[],
   tokenMeta?: { id?: string; nome?: string }
 ): McpUserContext {
-  const emailLower = (usuario.email || '').toLowerCase();
-  const isSuperMaster = usuario.role === 'super_master' || emailLower === 'master@apex.com';
-  const canFilterCompany = isSuperMaster || usuario.role === 'financeiro_master';
+  const isSuperMaster = usuario.role === 'super_master';
+  const canFilterCompany = isSuperMaster;
   const empresaId = usuario.empresa_id || usuario.empresaId || 'emp_vertex';
-  const vendedorId = usuario.vendedor_id || usuario.vendedorId || undefined;
+  const vendedorId =
+    usuario.role === 'vendedor'
+      ? (usuario.vendedor_id || usuario.vendedorId || undefined)
+      : undefined;
 
   const empresaAtual = empresas.find((e) => e.id === empresaId);
   const empresaAtualEhFilha = Boolean(empresaAtual?.empresaMaeId);
@@ -102,27 +121,32 @@ export function buildUserContext(
     empresasPermitidas = Array.from(new Set([empresaId, ...filhas]));
   }
 
-  const podeEditarVendas =
-    isSuperMaster ||
-    usuario.role === 'master' ||
-    usuario.role === 'editor' ||
-    Boolean(permissoes.editarVendas);
-
-  const podeEditarParcelas =
+  const podeVerFinanceiro =
     isSuperMaster ||
     usuario.role === 'master' ||
     usuario.role === 'financeiro' ||
     usuario.role === 'financeiro_master' ||
-    Boolean(permissoes.editarParcelas) ||
-    Boolean(permissoes.receberParcelas);
+    usuario.role === 'representante';
+
+  // Perfis de gestão/auditoria não operam vendas via MCP; vendedor é bloqueado na autenticação MCP
+  const podeEditarVendas = false;
+
+  const podeEditarParcelas =
+    usuario.role === 'master' ||
+    usuario.role === 'financeiro' ||
+    usuario.role === 'financeiro_master';
 
   const podeGerenciarRepasse =
     isSuperMaster ||
-    usuario.role === 'financeiro_master' ||
-    (!empresaAtualEhFilha && (usuario.role === 'master' || usuario.role === 'financeiro'));
+    (!empresaAtualEhFilha &&
+      (usuario.role === 'master' ||
+        usuario.role === 'financeiro' ||
+        usuario.role === 'financeiro_master'));
 
   const podeCadastrarVendedores =
-    isSuperMaster || usuario.role === 'master' || Boolean(permissoes.cadastrarVendedores);
+    isSuperMaster ||
+    usuario.role === 'master' ||
+    (usuario.role === 'editor' && Boolean(permissoes.cadastrarVendedores));
 
   return {
     usuarioId: usuario.id,
@@ -136,6 +160,7 @@ export function buildUserContext(
     canFilterCompany,
     empresaAtualEhFilha,
     empresasPermitidas,
+    podeVerFinanceiro,
     podeEditarVendas,
     podeEditarParcelas,
     podeGerenciarRepasse,
@@ -165,6 +190,7 @@ export function createSystemAdminContext(): McpUserContext {
     canFilterCompany: true,
     empresaAtualEhFilha: false,
     empresasPermitidas: undefined,
+    podeVerFinanceiro: true,
     podeEditarVendas: true,
     podeEditarParcelas: true,
     podeGerenciarRepasse: true,
@@ -206,6 +232,40 @@ export async function authenticateMcpToken(rawToken?: string | null): Promise<Mc
       return null;
     }
 
+    // Perfil de Vendas não tem acesso ao servidor MCP
+    if ((userRow as any).role === 'vendedor') {
+      return null;
+    }
+
+    const isSuperMaster = (userRow as any).role === 'super_master';
+    const userEmpresaId = (userRow as any).empresa_id || 'emp_vertex';
+    const empresaUsuario = empresas.find((e) => e.id === userEmpresaId);
+    const empresaMae = empresaUsuario?.empresaMaeId
+      ? empresas.find((e) => e.id === empresaUsuario.empresaMaeId)
+      : undefined;
+
+    if (!isSuperMaster && empresaUsuario && empresaUsuario.ativo === false) {
+      const motivo = empresaUsuario.motivoSuspensao
+        ? ` Motivo: ${empresaUsuario.motivoSuspensao}.`
+        : '';
+      throw new TenantDisabledError(
+        `Acesso bloqueado: o acesso da empresa "${empresaUsuario.nome}" está suspenso ou desativado pelo administrador.${motivo}`,
+        empresaUsuario.nome,
+        empresaUsuario.motivoSuspensao
+      );
+    }
+
+    if (!isSuperMaster && empresaMae && empresaMae.ativo === false) {
+      const motivo = empresaMae.motivoSuspensao
+        ? ` Motivo: ${empresaMae.motivoSuspensao}.`
+        : '';
+      throw new TenantDisabledError(
+        `Acesso bloqueado: a empresa matriz "${empresaMae.nome}" está suspensa ou desativada pelo administrador.${motivo}`,
+        empresaMae.nome,
+        empresaMae.motivoSuspensao
+      );
+    }
+
     // Atualiza last_used_at de forma assíncrona (não bloqueante)
     void supabase
       .from('mcp_api_keys')
@@ -238,8 +298,8 @@ export function isVendaVisivelParaUsuario(venda: LancamentoVenda, ctx: McpUserCo
     return false;
   }
 
-  // Usuário vendedor (ou com vendedorId vinculado) só vê suas próprias vendas (nunca espelhos)
-  if (ctx.role === 'vendedor' || ctx.vendedorId) {
+  // Usuário vendedor só vê suas próprias vendas (nunca espelhos)
+  if (ctx.role === 'vendedor') {
     if (venda.isVendaEspelho) return false;
     const matchId = Boolean(ctx.vendedorId && venda.vendedorId === ctx.vendedorId);
     const matchNome =
@@ -263,4 +323,78 @@ export function isEmpresaPermitida(empresaId: string | undefined, ctx: McpUserCo
   if (ctx.canFilterCompany) return true;
   if (!empresaId) return true;
   return Boolean(ctx.empresasPermitidas?.includes(empresaId));
+}
+
+/**
+ * Filtra se uma administradora é visível para o usuário autenticado.
+ */
+export function isAdministradoraVisivelParaUsuario(
+  adm: Administradora,
+  ctx: McpUserContext,
+  empresas: Empresa[]
+): boolean {
+  if (ctx.canFilterCompany) return true;
+  if (!adm.empresaId) return true;
+  if (adm.empresaId === ctx.empresaId) return true;
+  const empresaAtual = empresas.find((e) => e.id === ctx.empresaId);
+  if (empresaAtual?.empresaMaeId && adm.empresaId === empresaAtual.empresaMaeId) {
+    return true;
+  }
+  return Boolean(ctx.empresasPermitidas?.includes(adm.empresaId));
+}
+
+/**
+ * Verifica se um registro atribuído a vendedorId/vendedorNome pertence ao usuário vendedor.
+ */
+export function matchesVendedorContext(
+  ctx: McpUserContext,
+  vendedorId?: string,
+  vendedorNome?: string
+): boolean {
+  if (ctx.role !== 'vendedor') return true;
+  const matchId = Boolean(ctx.vendedorId && vendedorId && vendedorId === ctx.vendedorId);
+  const matchNome =
+    Boolean(vendedorNome) &&
+    vendedorNome!.trim().toLowerCase() === ctx.nome.trim().toLowerCase();
+  return matchId || matchNome;
+}
+
+/**
+ * Verifica se um cliente pertence ao escopo de empresa e carteira do usuário conectado.
+ */
+export function isClienteVisivelParaUsuario(
+  cliente: Cliente,
+  ctx: McpUserContext,
+  carteira?: {
+    vendasVisiveis?: LancamentoVenda[];
+    oportunidadesVisiveis?: CrmOportunidade[];
+    tarefasVisiveis?: CrmTarefa[];
+  }
+): boolean {
+  const empCli = cliente.empresaId || 'emp_vertex';
+  if (!isEmpresaPermitida(empCli, ctx)) return false;
+  if (ctx.role !== 'vendedor') return true;
+
+  if (ctx.vendedorId && cliente.vendedorId === ctx.vendedorId) {
+    return true;
+  }
+
+  const cliNomeNorm = cliente.nome.trim().toLowerCase();
+  if (
+    carteira?.vendasVisiveis?.some(
+      (v) =>
+        v.clienteId === cliente.id ||
+        (!v.clienteId && v.cliente.trim().toLowerCase() === cliNomeNorm)
+    )
+  ) {
+    return true;
+  }
+  if (carteira?.oportunidadesVisiveis?.some((o) => o.clienteId === cliente.id)) {
+    return true;
+  }
+  if (carteira?.tarefasVisiveis?.some((t) => t.clienteId === cliente.id)) {
+    return true;
+  }
+
+  return false;
 }

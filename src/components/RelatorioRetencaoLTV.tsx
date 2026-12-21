@@ -14,6 +14,8 @@ import {
   TableRow,
   Paper,
   Chip,
+  Button,
+  IconButton,
   useTheme,
   Tooltip
 } from '@mui/material';
@@ -26,6 +28,8 @@ import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import CancelIcon from '@mui/icons-material/Cancel';
+import TodayIcon from '@mui/icons-material/Today';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -37,20 +41,32 @@ import {
   Tooltip as ChartTooltip,
   Legend
 } from 'recharts';
-import { type LancamentoVenda, type Vendedor } from '../types';
+import { type Cliente, type LancamentoVenda, type Vendedor } from '../types';
 import { formatarMoeda, formatarMoedaEixo, formatarChaveMesExibicao, obterStatusEfetivo } from '../utils/formatters';
 
 interface RelatorioRetencaoLTVProps {
   vendas: LancamentoVenda[];
   vendedores: Vendedor[];
+  clientes?: Cliente[];
   dataInicio: string; // formato YYYY-MM-DD
   dataFim: string; // formato YYYY-MM-DD
+  podeVerFinanceiro?: boolean;
+  mostrarAcoesComerciais?: boolean;
+  onAbrirCliente360?: (clienteId?: string, clienteNome?: string) => void;
+  onAgendarFollowUp?: (dados: {
+    clienteId?: string;
+    clienteNome: string;
+    vendaId: string;
+    pac?: string;
+    motivo: string;
+  }) => void;
 }
 
 type CategoriaRetencao = 'Ativa em Dia' | 'Em Atraso' | 'Cancelada';
 
 interface DadosClienteLTV {
   vendaId: string;
+  clienteId?: string;
   cliente: string;
   pac?: string;
   vendedorNome: string;
@@ -69,8 +85,13 @@ interface DadosClienteLTV {
 export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
   vendas,
   vendedores,
+  clientes = [],
   dataInicio,
-  dataFim
+  dataFim,
+  podeVerFinanceiro = true,
+  mostrarAcoesComerciais = true,
+  onAbrirCliente360,
+  onAgendarFollowUp
 }) => {
   const theme = useTheme();
   const [filtroTabela, setFiltroTabela] = useState<'Todas' | CategoriaRetencao>('Todas');
@@ -154,6 +175,7 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
 
         lista.push({
           vendaId: v.id,
+          clienteId: v.clienteId,
           cliente: v.cliente,
           pac: v.pac,
           vendedorNome,
@@ -292,10 +314,12 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
       {/* Título */}
       <Box sx={{ mb: 3 }}>
         <Typography variant="h5" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700 }}>
-          Retenção e LTV (Life Time Value)
+          {podeVerFinanceiro ? 'Retenção e LTV (Life Time Value)' : 'Pós-Venda da Carteira'}
         </Typography>
         <Typography variant="caption" sx={{ color: '#94a3b8' }}>
-          Análise de retenção por valor de cota (VGV) e quantidade, inadimplência, cancelamentos e valor vitalício gerado.
+          {podeVerFinanceiro
+            ? 'Análise de retenção por valor de cota (VGV) e quantidade, inadimplência, cancelamentos e valor vitalício gerado.'
+            : 'Acompanhe retenção, atrasos e cancelamentos das cotas da sua carteira.'}
         </Typography>
       </Box>
 
@@ -534,33 +558,35 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
 
       {/* ── Bloco 2: Cards de LTV e Taxa de Cancelamento (Churn) ── */}
       <Grid container spacing={3} sx={{ mb: 4 }}>
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <Card
-            elevation={0}
-            sx={{
-              borderRadius: 3.5,
-              border: `1px solid ${isDark ? '#1f2937' : '#e5e7eb'}`,
-              background: isDark ? '#111827' : '#ffffff',
-            }}
-          >
-            <CardContent sx={{ p: 2.25, '&:last-child': { pb: 2.25 } }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>
-                  LTV Médio (Receita)
+        {podeVerFinanceiro && (
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+            <Card
+              elevation={0}
+              sx={{
+                borderRadius: 3.5,
+                border: `1px solid ${isDark ? '#1f2937' : '#e5e7eb'}`,
+                background: isDark ? '#111827' : '#ffffff',
+              }}
+            >
+              <CardContent sx={{ p: 2.25, '&:last-child': { pb: 2.25 } }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase' }}>
+                    LTV Médio (Receita)
+                  </Typography>
+                  <Avatar sx={{ bgcolor: 'rgba(16, 185, 129, 0.15)', color: 'success.main', width: 36, height: 36 }}>
+                    <MonetizationOnIcon sx={{ fontSize: 20 }} />
+                  </Avatar>
+                </Box>
+                <Typography variant="h6" sx={{ fontWeight: 800, color: 'success.main' }}>
+                  {formatarMoeda(kpis.ltvMedio)}
                 </Typography>
-                <Avatar sx={{ bgcolor: 'rgba(16, 185, 129, 0.15)', color: 'success.main', width: 36, height: 36 }}>
-                  <MonetizationOnIcon sx={{ fontSize: 20 }} />
-                </Avatar>
-              </Box>
-              <Typography variant="h6" sx={{ fontWeight: 800, color: 'success.main' }}>
-                {formatarMoeda(kpis.ltvMedio)}
-              </Typography>
-              <Typography variant="caption" sx={{ color: '#94a3b8', display: 'block', mt: 0.5 }}>
-                Média de comissão recebida por cota cadastrada
-              </Typography>
-            </CardContent>
-          </Card>
-        </Grid>
+                <Typography variant="caption" sx={{ color: '#94a3b8', display: 'block', mt: 0.5 }}>
+                  Média de comissão recebida por cota cadastrada
+                </Typography>
+              </CardContent>
+            </Card>
+          </Grid>
+        )}
 
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
           <Card
@@ -811,7 +837,7 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                 <AccountBalanceWalletIcon sx={{ color: 'primary.main' }} />
                 <Typography variant="h6" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700, fontSize: '1.1rem' }}>
-                  Detalhamento de Cotas, Retenção e LTV Efetivado
+                  {podeVerFinanceiro ? 'Detalhamento de Cotas, Retenção e LTV Efetivado' : 'Detalhamento de Cotas e Retenção da Carteira'}
                 </Typography>
               </Box>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -858,18 +884,38 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
                   <TableCell sx={{ fontWeight: 700, py: 1.5 }} align="right">Valor da Cota (R$)</TableCell>
                   <TableCell sx={{ fontWeight: 700, py: 1.5 }} align="center">Situação da Cota</TableCell>
                   <TableCell sx={{ fontWeight: 700, py: 1.5 }}>Parcelas Pagas / Em Atraso</TableCell>
-                  <TableCell sx={{ fontWeight: 700, py: 1.5 }} align="right">LTV Realizado (R$)</TableCell>
+                  {podeVerFinanceiro && (
+                    <TableCell sx={{ fontWeight: 700, py: 1.5 }} align="right">LTV Realizado (R$)</TableCell>
+                  )}
+                  {mostrarAcoesComerciais && (onAgendarFollowUp || clientes.length > 0) && (
+                    <TableCell sx={{ fontWeight: 700, py: 1.5 }} align="right">Ações</TableCell>
+                  )}
                 </TableRow>
               </TableHead>
               <TableBody>
                 {listaExibidaTabela.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} align="center" sx={{ py: 6, color: '#64748b' }}>
+                    <TableCell
+                      colSpan={
+                        6 +
+                        (podeVerFinanceiro ? 1 : 0) +
+                        (mostrarAcoesComerciais && (onAgendarFollowUp || clientes.length > 0) ? 1 : 0)
+                      }
+                      align="center"
+                      sx={{ py: 6, color: '#64748b' }}
+                    >
                       Nenhuma cota encontrada para o filtro selecionado neste período.
                     </TableCell>
                   </TableRow>
                 ) : (
                   listaExibidaTabela.map((linha) => {
+                    const cliObj =
+                      clientes.find((c) => c.id === linha.clienteId) ||
+                      clientes.find((c) => c.nome.trim().toLowerCase() === linha.cliente.trim().toLowerCase());
+                    const digitosTel = (cliObj?.telefone || '').replace(/\D/g, '');
+                    const whatsUrl = digitosTel
+                      ? `https://wa.me/${digitosTel.startsWith('55') ? digitosTel : `55${digitosTel}`}`
+                      : '';
                     return (
                       <TableRow
                         key={linha.vendaId}
@@ -881,9 +927,20 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
                       >
                         <TableCell sx={{ fontWeight: 650 }}>
                           <Box>
-                            <Typography variant="body2" sx={{ fontWeight: 650 }}>{linha.cliente}</Typography>
+                            {onAbrirCliente360 ? (
+                              <Button
+                                variant="text"
+                                size="small"
+                                onClick={() => onAbrirCliente360(linha.clienteId, linha.cliente)}
+                                sx={{ p: 0, minWidth: 0, fontWeight: 700, justifyContent: 'flex-start', textAlign: 'left' }}
+                              >
+                                {linha.cliente}
+                              </Button>
+                            ) : (
+                              <Typography variant="body2" sx={{ fontWeight: 650 }}>{linha.cliente}</Typography>
+                            )}
                             {linha.pac && (
-                              <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.7rem' }}>
+                              <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.7rem', display: 'block' }}>
                                 PAC: {linha.pac}
                               </Typography>
                             )}
@@ -952,9 +1009,53 @@ export const RelatorioRetencaoLTV: React.FC<RelatorioRetencaoLTVProps> = ({
                             )}
                           </Box>
                         </TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 700, color: 'text.primary' }}>
-                          {formatarMoeda(linha.ltvRealizado)}
-                        </TableCell>
+                        {podeVerFinanceiro && (
+                          <TableCell align="right" sx={{ fontWeight: 700, color: 'text.primary' }}>
+                            {formatarMoeda(linha.ltvRealizado)}
+                          </TableCell>
+                        )}
+                        {mostrarAcoesComerciais && (onAgendarFollowUp || clientes.length > 0) && (
+                          <TableCell align="right">
+                            <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
+                              {whatsUrl && (
+                                <Tooltip title="Abrir WhatsApp do cliente">
+                                  <IconButton
+                                    size="small"
+                                    color="success"
+                                    component="a"
+                                    href={whatsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    <WhatsAppIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                              )}
+                              {onAgendarFollowUp && linha.categoriaRetencao !== 'Cancelada' && (
+                                <Tooltip title="Agendar follow-up no Meu Dia">
+                                  <IconButton
+                                    size="small"
+                                    color={linha.categoriaRetencao === 'Em Atraso' ? 'warning' : 'primary'}
+                                    onClick={() =>
+                                      onAgendarFollowUp({
+                                        clienteId: linha.clienteId || cliObj?.id,
+                                        clienteNome: linha.cliente,
+                                        vendaId: linha.vendaId,
+                                        pac: linha.pac,
+                                        motivo:
+                                          linha.categoriaRetencao === 'Em Atraso'
+                                            ? `Cobrança / Retenção: ${linha.parcelasVencidasNomes.join(', ')}`
+                                            : `Follow-up de carteira ativa (${linha.pac || 'cota'})`,
+                                      })
+                                    }
+                                  >
+                                    <TodayIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                              )}
+                            </Box>
+                          </TableCell>
+                        )}
                       </TableRow>
                     );
                   })

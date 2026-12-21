@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -23,6 +23,7 @@ import {
   InputAdornment,
   Grid,
   useTheme,
+  alpha,
   Chip,
   Tabs,
   Tab,
@@ -55,6 +56,7 @@ interface RegrasMasterProps {
   empresaAtualId?: string;       // Empresa do usuário logado
   isSuperMaster?: boolean;       // Super master pode editar regras de qualquer empresa
   administradoras?: Administradora[]; // Lista de administradoras de consórcio
+  empresaFiltroExterno?: string;
 }
 
 export const RegrasMaster: React.FC<RegrasMasterProps> = ({
@@ -67,9 +69,10 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
   empresaAtualId,
   isSuperMaster = false,
   administradoras = [],
+  empresaFiltroExterno,
 }) => {
   const theme = useTheme();
-  const empresaAtual = empresas.find(e => e.id === empresaAtualId);
+  const podeGerenciarRegras = Boolean(isSuperMaster || permissoes?.cadastrarRegras);
 
   // Estado do filtro por segmento, por texto de busca e por administradora
   const [abaSegmento, setAbaSegmento] = useState<SegmentoType | 'Todos'>('Todos');
@@ -116,7 +119,15 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
   };
 
   // Filtro de empresa para o super_master
-  const [empresaFiltro, setEmpresaFiltro] = useState<string>('');
+  const [empresaFiltro, setEmpresaFiltro] = useState<string>(
+    isSuperMaster && empresaFiltroExterno !== undefined ? empresaFiltroExterno : ''
+  );
+
+  useEffect(() => {
+    if (isSuperMaster && empresaFiltroExterno !== undefined) {
+      setEmpresaFiltro(empresaFiltroExterno);
+    }
+  }, [isSuperMaster, empresaFiltroExterno]);
 
   // Erros de validação
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -147,7 +158,7 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
         );
       }
       setPercentualComissaoContemplacao(regra.percentualComissaoContemplacao ?? '');
-      setEmpresaIdForm(regra.empresaId || empresaAtualId || '');
+      setEmpresaIdForm(isSuperMaster ? (regra.empresaId || '') : (empresaAtualId || ''));
       setAdministradoraIdForm(regra.administradoraId || '');
       setAdministradoraNomeForm(regra.administradoraNome || '');
     } else {
@@ -161,7 +172,11 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
       setPercentualMensal('');
       setPercentuaisParcelas([]);
       setPercentualComissaoContemplacao('');
-      setEmpresaIdForm(empresaAtualId || '');
+      setEmpresaIdForm(
+        isSuperMaster
+          ? (empresaFiltroExterno !== undefined ? empresaFiltroExterno : (empresaAtualId || ''))
+          : (empresaAtualId || '')
+      );
       setAdministradoraIdForm('');
       setAdministradoraNomeForm('');
     }
@@ -244,7 +259,7 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
         percentualAdesao: Number(percentualAdesao),
         percentualMensal: Number(percentualMensal)
       }),
-      empresaId: empresaIdForm || undefined,
+      empresaId: isSuperMaster ? (empresaIdForm || undefined) : empresaAtualId,
       administradoraId: administradoraIdForm || undefined,
       administradoraNome: admNomeFinal,
       ...(percentualComissaoContemplacao !== '' && { percentualComissaoContemplacao: Number(percentualComissaoContemplacao) })
@@ -309,21 +324,18 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
     return matchTabela || matchSegmento || matchParcelas || matchTipo || matchComissao || matchAdmNome;
   });
 
-  // Empresa mãe das empresas disponíveis (para o filtro do super_master)
-  const empresasMae = empresas.filter(e => !e.empresaMaeId && e.ativo);
-
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, flexWrap: 'wrap', gap: 2 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 2 }}>
         <Box>
           <Typography
-            variant="h5"
-            sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif', color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a' }}
+            variant="h6"
+            sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif' }}
           >
-            Banco de Dados de Regras (BD Master)
+            Tabelas de Consórcio
           </Typography>
-          <Typography variant="body2" sx={{ color: theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b' }}>
-            Gerencie as tabelas de comissionamento por segmento, administradora e número de parcelas
+          <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.25 }}>
+            Gerencie as tabelas de comissionamento por segmento, administradora e número de parcelas.
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -350,7 +362,7 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
           )}
 
           {/* Filtro de empresa para super_master */}
-          {isSuperMaster && empresasMae.length > 0 && (
+          {isSuperMaster && empresas.length > 0 && (
             <FormControl size="small" sx={{ minWidth: 180 }}>
               <InputLabel>Filtrar por Empresa</InputLabel>
               <Select
@@ -363,25 +375,22 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
                   <MenuItem key={e.id} value={e.id}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       <BusinessIcon sx={{ fontSize: 14 }} />
-                      {e.nome}
+                      {e.nome}{e.empresaMaeId ? ' (Filial)' : ''}
                     </Box>
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
           )}
-          {permissoes?.cadastrarRegras && (
+          {podeGerenciarRegras && (
             <Button
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => handleOpen()}
               sx={{
-                borderRadius: 2.5,
+                borderRadius: 2,
                 textTransform: 'none',
                 fontWeight: 600,
-                fontFamily: 'Outfit, sans-serif',
-                boxShadow: '0 4px 12px rgba(99, 102, 241, 0.25)',
-                background: `linear-gradient(135deg, ${theme.palette.primary.main} 0%, ${theme.palette.primary.dark} 100%)`
               }}
             >
               Nova Regra
@@ -476,10 +485,6 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
           sx={{
             minWidth: { xs: '100%', sm: 280 },
             mb: { xs: 1, md: 1 },
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 2.5,
-              bgcolor: theme.palette.mode === 'dark' ? 'rgba(30, 41, 59, 0.6)' : '#ffffff',
-            }
           }}
           slotProps={{
             input: {
@@ -502,35 +507,34 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
 
       <TableContainer
         component={Paper}
-        elevation={0}
+        variant="outlined"
         sx={{
-          borderRadius: 4,
-          border: `1px solid ${theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'}`,
-          background: theme.palette.mode === 'dark' ? '#1e293b' : '#ffffff',
+          borderRadius: 2.5,
+          bgcolor: 'background.paper',
           overflow: 'hidden'
         }}
       >
-        <Table sx={{ minWidth: 650 }}>
-          <TableHead sx={{ background: theme.palette.mode === 'dark' ? '#0f172a' : '#f8fafc' }}>
+        <Table size="small" sx={{ minWidth: 650 }}>
+          <TableHead sx={{ bgcolor: alpha(theme.palette.text.primary, 0.03) }}>
             <TableRow>
-              <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }}>Segmento</TableCell>
-              <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }}>Tabela</TableCell>
-              <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }} align="center">Tipo</TableCell>
-              <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }} align="right">Qtd. Parcelas</TableCell>
-              <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }} align="right">Comissionamento</TableCell>
-              <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }} align="right">% Contempl.</TableCell>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }}>Segmento</TableCell>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }}>Tabela</TableCell>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }} align="center">Tipo</TableCell>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }} align="right">Qtd. Parcelas</TableCell>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }} align="right">Comissionamento</TableCell>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }} align="right">% Contempl.</TableCell>
               {isSuperMaster && (
-                <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }} align="center">Empresa</TableCell>
+                <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }} align="center">Empresa</TableCell>
               )}
-              {permissoes?.cadastrarRegras && (
-                <TableCell sx={{ fontWeight: 650, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }} align="center">Ações</TableCell>
+              {podeGerenciarRegras && (
+                <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }} align="center">Ações</TableCell>
               )}
             </TableRow>
           </TableHead>
           <TableBody>
             {regrasFiltradas.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={(permissoes?.cadastrarRegras ? 1 : 0) + (isSuperMaster ? 1 : 0) + 6} align="center" sx={{ py: 6 }}>
+                <TableCell colSpan={(podeGerenciarRegras ? 1 : 0) + (isSuperMaster ? 1 : 0) + 6} align="center" sx={{ py: 6 }}>
                   <Typography variant="body1" sx={{ color: theme.palette.mode === 'dark' ? '#64748b' : '#94a3b8' }}>
                     {abaSegmento === 'Todos' 
                       ? 'Nenhuma regra cadastrada.' 
@@ -671,9 +675,9 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
                         )}
                       </TableCell>
                     )}
-                    {permissoes?.cadastrarRegras && (
+                    {podeGerenciarRegras && (
                       <TableCell align="center">
-                        {!(empresaAtual?.empresaMaeId && regra.empresaId === empresaAtual.empresaMaeId) && (
+                        {isSuperMaster || (Boolean(empresaAtualId) && regra.empresaId === empresaAtualId) ? (
                           <>
                             <IconButton
                               color="primary"
@@ -699,9 +703,14 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
                               <DeleteIcon fontSize="small" />
                             </IconButton>
                           </>
-                        )}
-                        {empresaAtual?.empresaMaeId && regra.empresaId === empresaAtual.empresaMaeId && (
-                          <Tooltip title="Regra herdada da matriz. Edição não permitida aqui.">
+                        ) : (
+                          <Tooltip
+                            title={
+                              !regra.empresaId
+                                ? 'Regra global do sistema (somente leitura neste tenant).'
+                                : 'Regra herdada da matriz. Edição não permitida aqui.'
+                            }
+                          >
                             <InfoOutlinedIcon sx={{ color: 'text.disabled', fontSize: 20 }} />
                           </Tooltip>
                         )}
@@ -798,18 +807,18 @@ export const RegrasMaster: React.FC<RegrasMasterProps> = ({
                     size="small"
                   >
                     <MenuItem value=""><em>Global (sem empresa específica)</em></MenuItem>
-                    {empresas.filter(e => !e.empresaMaeId).map(e => (
+                    {empresas.map(e => (
                       <MenuItem key={e.id} value={e.id}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                           <BusinessIcon sx={{ fontSize: 14 }} />
-                          {e.nome}
+                          {e.nome}{e.empresaMaeId ? ' (Filial)' : ''}
                         </Box>
                       </MenuItem>
                     ))}
                   </Select>
                   <FormHelperText sx={{ fontSize: '0.72rem' }}>
-                    {empresaIdForm 
-                      ? 'Regra vinculada à Empresa Mãe (base de repasse das filhas)' 
+                    {empresaIdForm
+                      ? 'Regra vinculada exclusivamente à empresa selecionada'
                       : 'Regra padrão compartilhada entre todas as empresas'}
                   </FormHelperText>
                 </FormControl>

@@ -1,28 +1,39 @@
 import React from 'react';
-import { Grid, Paper, Box, Typography, useTheme, Chip } from '@mui/material';
-import TrendingUpIcon from '@mui/icons-material/TrendingUp';
-import PeopleIcon from '@mui/icons-material/People';
-import CancelIcon from '@mui/icons-material/Cancel';
-import FlashOnIcon from '@mui/icons-material/FlashOn';
-import AutorenewIcon from '@mui/icons-material/Autorenew';
-import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
-import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import {
+  TrendingUp,
+  Users,
+  XCircle,
+  Zap,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+} from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 import type { LancamentoVenda } from '../types';
-import { formatarMoeda, formatarData, obterStatusEfetivo } from '../utils/formatters';
+import { formatarMoeda, obterStatusEfetivo } from '../utils/formatters';
 
 interface KPISectionProps {
   vendas: LancamentoVenda[];
   dataInicio: string;
   dataFim: string;
   podeVerFinanceiro?: boolean;
+  onVerRecebimentos?: () => void;
+  onVerClientes?: () => void;
 }
 
-export const KPISection: React.FC<KPISectionProps> = ({ vendas, dataInicio, dataFim, podeVerFinanceiro = true }) => {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-
+export const KPISection: React.FC<KPISectionProps> = ({
+  vendas,
+  dataInicio,
+  dataFim,
+  podeVerFinanceiro = true,
+  onVerRecebimentos,
+  onVerClientes,
+}) => {
   // Chaves de início e fim no formato YYYY-MM
   const mesInicioChave = dataInicio.substring(0, 7);
   const mesFimChave = dataFim.substring(0, 7);
@@ -60,7 +71,10 @@ export const KPISection: React.FC<KPISectionProps> = ({ vendas, dataInicio, data
     }
 
     const todasParcelasVenda = Object.keys(v.projecaoMensal)
-      .filter((m) => { const c = v.projecaoMensal[m]; return c && c.valorVenda > 0; })
+      .filter((m) => {
+        const c = v.projecaoMensal[m];
+        return c && c.valorVenda > 0;
+      })
       .sort();
 
     // Acumulador de Fluxo de Caixa para parcelas com vencimento dentro do período selecionado
@@ -75,7 +89,7 @@ export const KPISection: React.FC<KPISectionProps> = ({ vendas, dataInicio, data
             const comissao = celula.comissaoGerada || 0;
             receitaTotalComissoes += comissao;
             volumeTotalVendas += celula.valorVenda;
-            clientesAtivosSet.add(v.cliente);
+            clientesAtivosSet.add(v.clienteId || v.cliente);
 
             const parcelaIdx = todasParcelasVenda.indexOf(mes) + 1;
             if (parcelaIdx === 1) {
@@ -110,223 +124,323 @@ export const KPISection: React.FC<KPISectionProps> = ({ vendas, dataInicio, data
   });
 
   const totalClientesAtivos = clientesAtivosSet.size;
+  const taxaRecebimento =
+    receitaTotalComissoes > 0
+      ? Math.min(100, Math.round((comissoesRecebidasNoPeriodo / receitaTotalComissoes) * 100))
+      : 0;
+  const taxaAReceber =
+    receitaTotalComissoes > 0
+      ? Math.min(100 - taxaRecebimento, Math.round((comissaoAReceberPagas / receitaTotalComissoes) * 100))
+      : 0;
 
-  const kpis = [
+  if (!podeVerFinanceiro) {
+    return (
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+        <Card className="tw-hero-card md:col-span-6 gap-4 rounded-lg p-5 shadow-none">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Volume Geral de Vendas
+            </span>
+            <span className="flex size-8 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+              <TrendingUp className="size-4" />
+            </span>
+          </div>
+          <div>
+            <div className="font-[Outfit,sans-serif] text-2xl font-bold tracking-tight text-foreground tabular-nums sm:text-[1.75rem]">
+              {formatarMoeda(volumeTotalVendas)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">Total de crédito ativo no período</p>
+          </div>
+          <div className="mt-auto pt-1">
+            <Separator className="mb-3" />
+            <p className="text-xs text-muted-foreground tabular-nums">
+              VGV novas vendas: <strong className="font-semibold text-foreground">{formatarMoeda(volumeNovasVendas)}</strong> ({qtdNovasVendas})
+            </p>
+          </div>
+        </Card>
+
+        <Card
+          onClick={onVerClientes}
+          role={onVerClientes ? 'button' : undefined}
+          tabIndex={onVerClientes ? 0 : undefined}
+          onKeyDown={(e) => {
+            if (onVerClientes && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onVerClientes();
+            }
+          }}
+          className={cn(
+            'tw-surface-card md:col-span-3 gap-4 rounded-lg p-5 shadow-none',
+            onVerClientes && 'cursor-pointer hover:bg-muted/40'
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Clientes Ativos
+            </span>
+            <span className="flex size-8 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <Users className="size-4" />
+            </span>
+          </div>
+          <div>
+            <div className="font-[Outfit,sans-serif] text-2xl font-bold tracking-tight text-foreground tabular-nums">
+              {totalClientesAtivos} cliente(s)
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">Clientes com parcelas ativas no período</p>
+          </div>
+          {onVerClientes && (
+            <div className="mt-auto flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
+              <span>Ver carteira</span>
+              <ArrowRight className="size-3.5" />
+            </div>
+          )}
+        </Card>
+
+        <Card className="tw-surface-card md:col-span-3 gap-4 rounded-lg p-5 shadow-none">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Cancelados no Período
+            </span>
+            <span className="flex size-8 items-center justify-center rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400">
+              <XCircle className="size-4" />
+            </span>
+          </div>
+          <div>
+            <div className="font-[Outfit,sans-serif] text-2xl font-bold tracking-tight text-foreground tabular-nums">
+              {qtdCancelados} ({formatarMoeda(valorTotalCancelado)})
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">Contratos ou parcelas canceladas no período</p>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  const indicadoresSecundarios = [
     {
       title: 'Vendas do Mês (1ª Parc.)',
       value: formatarMoeda(comissaoNovasVendas),
-      icon: <FlashOnIcon sx={{ fontSize: 20 }} />,
-      color: '#0ea5e9',
-      gradient: 'linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%)',
-      description: `${qtdNovasVendas} nova(s) venda(s) · VGV: ${formatarMoeda(volumeNovasVendas)}`
+      description: `${qtdNovasVendas} nova(s) venda(s)`,
+      icon: <Zap className="size-4" />,
+      iconClass: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
     },
     {
       title: 'Recorrência Prevista',
       value: formatarMoeda(comissaoRecorrencia),
-      icon: <AutorenewIcon sx={{ fontSize: 20 }} />,
-      color: '#a855f7',
-      gradient: 'linear-gradient(135deg, #7e22ce 0%, #a855f7 100%)',
-      description: `${qtdRecorrencia} parcela(s) recorrentes da carteira`
+      description: `${qtdRecorrencia} parcela(s) na carteira`,
+      icon: <RefreshCw className="size-4" />,
+      iconClass: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
     },
     {
-      title: 'Recebido do Mês',
-      value: formatarMoeda(comissoesRecebidasNoPeriodo),
-      icon: <CheckCircleIcon sx={{ fontSize: 20 }} />,
-      color: '#10b981',
-      gradient: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-      description: `${qtdRecebidas} parcela(s) liquidada(s) no período`
-    },
-    {
-      title: 'A Receber (Pagas)',
-      value: formatarMoeda(comissaoAReceberPagas),
-      icon: <HourglassEmptyIcon sx={{ fontSize: 20 }} />,
-      color: '#f97316',
-      gradient: 'linear-gradient(135deg, #ea580c 0%, #f97316 100%)',
-      description: `${qtdAReceberPagas} parcela(s) pagas aguardando repasse`
-    },
-    {
-      title: 'Parcelas Vencidas',
-      value: formatarMoeda(comissaoVencidas),
-      icon: <WarningAmberIcon sx={{ fontSize: 20 }} />,
-      color: '#f43f5e',
-      gradient: 'linear-gradient(135deg, #e11d48 0%, #f43f5e 100%)',
-      description: `${qtdVencidas} parcela(s) vencida(s) no período`
-    },
-    {
-      title: 'Cancelados do Mês',
+      title: 'Cancelados no Período',
       value: `${qtdCancelados} (${formatarMoeda(valorTotalCancelado)})`,
-      icon: <CancelIcon sx={{ fontSize: 20 }} />,
-      color: '#dc2626',
-      gradient: 'linear-gradient(135deg, #991b1b 0%, #dc2626 100%)',
-      description: 'Contratos ou parcelas canceladas no período'
-    },
-    {
-      title: 'Volume Geral de Vendas',
-      value: formatarMoeda(volumeTotalVendas),
-      icon: <TrendingUpIcon sx={{ fontSize: 20 }} />,
-      color: '#6366f1',
-      gradient: 'linear-gradient(135deg, #4338ca 0%, #6366f1 100%)',
-      description: 'Total de crédito faturado no período'
+      description: 'Contratos ou parcelas canceladas',
+      icon: <XCircle className="size-4" />,
+      iconClass: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
     },
     {
       title: 'Clientes Ativos',
       value: `${totalClientesAtivos} cliente(s)`,
-      icon: <PeopleIcon sx={{ fontSize: 20 }} />,
-      color: '#06b6d4',
-      gradient: 'linear-gradient(135deg, #0891b2 0%, #06b6d4 100%)',
-      description: 'Clientes com parcelas ativas no período'
-    }
+      description: 'Com parcelas ativas no período',
+      icon: <Users className="size-4" />,
+      iconClass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+      onClick: onVerClientes,
+      actionLabel: onVerClientes ? 'Ver carteira' : undefined,
+    },
   ];
 
-  const kpisVisiveis = podeVerFinanceiro ? kpis : kpis.filter(k => 
-    ['Cancelados do Mês', 'Volume Geral de Vendas', 'Clientes Ativos'].includes(k.title)
-  );
+  const temVencidas = qtdVencidas > 0;
 
   return (
-    <Box sx={{ mb: 4 }}>
-      {/* Banner claro de período ativo */}
-      <Box sx={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: 1.5,
-        mb: 2.5,
-        p: '8px 16px',
-        borderRadius: 2,
-        bgcolor: isDark ? 'rgba(99, 102, 241, 0.08)' : 'rgba(99, 102, 241, 0.05)',
-        border: `1px solid ${isDark ? 'rgba(99, 102, 241, 0.2)' : 'rgba(99, 102, 241, 0.15)'}`,
-      }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <CalendarMonthIcon sx={{ color: '#6366f1', fontSize: 18 }} />
-          <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.primary', fontFamily: 'Outfit, sans-serif' }}>
-            Período Ativo no Dashboard:
-          </Typography>
-          <Chip
-            label={`${formatarData(dataInicio)} até ${formatarData(dataFim)}`}
-            size="small"
-            sx={{
-              fontWeight: 800,
-              fontFamily: 'Outfit, sans-serif',
-              bgcolor: isDark ? 'rgba(99, 102, 241, 0.2)' : 'rgba(99, 102, 241, 0.12)',
-              color: isDark ? '#a5b4fc' : '#4f46e5',
-              border: '1px solid rgba(99, 102, 241, 0.3)',
-              fontSize: '0.78rem'
-            }}
-          />
-        </Box>
-        <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-          Todas as métricas abaixo refletem rigorosamente as parcelas e contratos deste período.
-        </Typography>
-      </Box>
+    <div className="flex flex-col gap-4">
+      {/* Faixa 1: 3 Cards Hero */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
+        {/* Card Hero 1: Volume Geral de Vendas */}
+        <Card className="tw-hero-card gap-4 rounded-lg p-5 shadow-none lg:col-span-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Volume Geral de Vendas
+            </span>
+            <span className="flex size-8 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
+              <TrendingUp className="size-4" />
+            </span>
+          </div>
 
-      {/* Grid de KPIs */}
-      <Grid container spacing={2}>
-        {kpisVisiveis.map((kpi, index) => (
-          <Grid size={{ xs: 12, sm: 6, md: 4, lg: 3 }} key={index}>
-            <Paper
-              elevation={0}
-              sx={{
-                p: 2,
-                borderRadius: 2.5,
-                background: isDark ? '#1e293b' : '#ffffff',
-                border: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
-                position: 'relative',
-                overflow: 'hidden',
-                transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s',
-                '&:hover': {
-                  transform: 'translateY(-2px)',
-                  boxShadow: isDark 
-                    ? '0 8px 16px -8px rgba(0, 0, 0, 0.5), 0 0 10px 0 rgba(99, 102, 241, 0.1)' 
-                    : '0 8px 16px -8px rgba(99, 102, 241, 0.08)',
-                  '& .kpi-icon-container': {
-                    transform: 'scale(1.05) rotate(3deg)',
-                  }
-                }
-              }}
+          <div>
+            <div className="font-[Outfit,sans-serif] text-2xl font-bold tracking-tight text-foreground tabular-nums sm:text-[1.75rem]">
+              {formatarMoeda(volumeTotalVendas)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">Total de crédito ativo no período</p>
+          </div>
+
+          <div className="mt-auto pt-1">
+            <Separator className="mb-3" />
+            <p className="text-xs text-muted-foreground tabular-nums">
+              VGV novas vendas:{' '}
+              <strong className="font-semibold text-foreground">{formatarMoeda(volumeNovasVendas)}</strong> ({qtdNovasVendas})
+            </p>
+          </div>
+        </Card>
+
+        {/* Card Hero 2: Comissões Recebido vs Previsto */}
+        <Card className="tw-hero-card gap-4 rounded-lg p-5 shadow-none lg:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Recebido no Período
+            </span>
+            <Badge
+              variant="secondary"
+              className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
             >
-              {/* Efeito decorativo de fundo */}
-              <Box
-                sx={{
-                  position: 'absolute',
-                  top: -15,
-                  right: -15,
-                  width: 60,
-                  height: 60,
-                  borderRadius: '50%',
-                  background: kpi.gradient,
-                  opacity: 0.08,
-                  filter: 'blur(8px)',
-                  pointerEvents: 'none'
-                }}
-              />
+              {taxaRecebimento}% liquidado
+            </Badge>
+          </div>
 
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
-                <Box>
-                  <Typography
-                    variant="body2"
-                    sx={{ 
-                      fontWeight: 700,
-                      color: isDark ? '#94a3b8' : '#64748b',
-                      fontSize: '0.72rem',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.4px',
-                      fontFamily: 'Outfit, sans-serif'
-                    }}
-                  >
-                    {kpi.title}
-                  </Typography>
-                  <Typography
-                    variant="h6"
-                    sx={{
-                      fontWeight: 800,
-                      fontFamily: 'Outfit, sans-serif',
-                      mt: 0.3,
-                      color: isDark ? '#f8fafc' : '#0f172a',
-                      letterSpacing: '-0.3px',
-                      fontSize: '1.25rem',
-                      lineHeight: 1.15
-                    }}
-                  >
-                    {kpi.value}
-                  </Typography>
-                </Box>
-                
-                <Box
-                  className="kpi-icon-container"
-                  sx={{
-                    p: 0.8,
-                    borderRadius: 2,
-                    background: kpi.gradient,
-                    color: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.12)',
-                    transition: 'transform 0.3s ease',
-                    flexShrink: 0
-                  }}
-                >
-                  {kpi.icon}
-                </Box>
-              </Box>
-              
-              <Typography
-                variant="caption"
-                sx={{
-                  color: isDark ? '#64748b' : '#94a3b8',
-                  display: 'block',
-                  fontSize: '0.7rem',
-                  lineHeight: 1.25,
-                  mt: 0.5
-                }}
+          <div>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="font-[Outfit,sans-serif] text-2xl font-bold tracking-tight text-foreground tabular-nums sm:text-[1.75rem]">
+                {formatarMoeda(comissoesRecebidasNoPeriodo)}
+              </span>
+              <span className="text-sm font-medium text-muted-foreground tabular-nums">
+                / {formatarMoeda(receitaTotalComissoes)} previsto
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{qtdRecebidas} parcela(s) liquidada(s) pela ADM</p>
+          </div>
+
+          <div className="mt-auto pt-1">
+            <div className="mb-2.5 flex h-1.5 w-full overflow-hidden rounded-sm bg-muted">
+              <div
+                className="bg-emerald-500 transition-all duration-300"
+                style={{ width: `${taxaRecebimento}%` }}
+              />
+              <div
+                className="bg-amber-500 transition-all duration-300"
+                style={{ width: `${taxaAReceber}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground tabular-nums">
+              <span>
+                A Receber (Pagas):{' '}
+                <strong className="font-semibold text-amber-600 dark:text-amber-400">
+                  {formatarMoeda(comissaoAReceberPagas)}
+                </strong>
+              </span>
+              <span>{qtdAReceberPagas} aguardando repasse</span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Card Hero 3: Alerta Acionável Parcelas Vencidas */}
+        <Card
+          className={cn(
+            'tw-hero-card gap-4 rounded-lg p-5 shadow-none md:col-span-2 lg:col-span-3',
+            temVencidas && 'border-rose-500/40 bg-rose-500/[0.04] dark:border-rose-500/35 dark:bg-rose-500/[0.08]'
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={cn(
+                'text-[11px] font-semibold tracking-wider uppercase',
+                temVencidas ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground'
+              )}
+            >
+              Parcelas Vencidas
+            </span>
+            <span
+              className={cn(
+                'flex size-8 items-center justify-center rounded-md',
+                temVencidas
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                  : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+              )}
+            >
+              {temVencidas ? <AlertTriangle className="size-4" /> : <CheckCircle2 className="size-4" />}
+            </span>
+          </div>
+
+          <div>
+            <div
+              className={cn(
+                'font-[Outfit,sans-serif] text-2xl font-bold tracking-tight tabular-nums sm:text-[1.75rem]',
+                temVencidas ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+              )}
+            >
+              {formatarMoeda(comissaoVencidas)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {temVencidas
+                ? `${qtdVencidas} parcela(s) em atraso no período`
+                : 'Nenhuma parcela vencida no período'}
+            </p>
+          </div>
+
+          {onVerRecebimentos && (
+            <div className="mt-auto pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant={temVencidas ? 'destructive' : 'outline'}
+                onClick={onVerRecebimentos}
+                className="h-8 rounded-md px-3 text-xs font-semibold"
               >
-                {kpi.description}
-              </Typography>
-            </Paper>
-          </Grid>
-        ))}
-      </Grid>
-    </Box>
+                <span>Ver cobranças</span>
+                <ArrowRight className="size-3.5" />
+              </Button>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Faixa 2: Strip Compacto de 4 Indicadores Secundários */}
+      <Card className="tw-surface-card gap-0 overflow-hidden rounded-lg p-0 shadow-none">
+        <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
+          {indicadoresSecundarios.map((item) => {
+            const clicavel = Boolean(item.onClick);
+            return (
+              <div
+                key={item.title}
+                onClick={item.onClick}
+                role={clicavel ? 'button' : undefined}
+                tabIndex={clicavel ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (item.onClick && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    item.onClick();
+                  }
+                }}
+                className={cn(
+                  'flex flex-col justify-between gap-2 p-4 transition-colors duration-150',
+                  clicavel && 'cursor-pointer hover:bg-muted/50'
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                    {item.title}
+                  </span>
+                  <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-md', item.iconClass)}>
+                    {item.icon}
+                  </span>
+                </div>
+
+                <div className="font-[Outfit,sans-serif] text-lg font-bold tracking-tight text-foreground tabular-nums">
+                  {item.value}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">{item.description}</span>
+                  {item.actionLabel && (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                      {item.actionLabel}
+                      <ArrowRight className="size-3" />
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </div>
   );
 };

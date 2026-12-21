@@ -60,7 +60,7 @@ export const VendedoresCadastro: React.FC<VendedoresCadastroProps> = ({
   const [empresaIdForm, setEmpresaIdForm] = useState<string>('emp_vertex');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const isSuperMaster = usuarioLogado?.role === 'super_master' || usuarioLogado?.email?.toLowerCase() === 'master@apex.com';
+  const isSuperMaster = usuarioLogado?.role === 'super_master';
 
   const handleOpenDialog = (vendedor?: Vendedor) => {
     if (vendedor) {

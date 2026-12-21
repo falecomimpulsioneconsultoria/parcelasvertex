@@ -6,12 +6,20 @@ export interface Empresa {
   ativo: boolean;
   empresaMaeId?: string; // Se preenchido, esta é uma empresa filha
   percentualImposto?: number; // % de imposto cobrado em empresas filhas (descontado no PDF de recebimentos)
+  cnpj?: string;
+  slug?: string;
+  plano?: 'starter' | 'standard' | 'pro' | 'enterprise' | string;
+  motivoSuspensao?: string;
+  suspensoEm?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Administradora {
   id: string;
   nome: string;
   ativo: boolean;
+  empresaId?: string;
   created_at?: string;
 }
 
@@ -109,6 +117,237 @@ export interface Vendedor {
   empresaId?: string; // ID da empresa à qual o vendedor pertence
 }
 
+export type CrmStatusRelacionamento = 'lead' | 'ativo' | 'inadimplente' | 'inativo';
+export type CrmTemperatura = 'frio' | 'morno' | 'quente';
+export type CrmStatusOportunidade = 'aberta' | 'ganha' | 'perdida';
+export type CrmTipoInteracao = 'nota' | 'whatsapp' | 'ligacao' | 'email' | 'reuniao' | 'status_pos_venda' | 'sistema';
+export type CrmDirecaoInteracao = 'entrada' | 'saida' | 'interno';
+export type QualificacaoLead = 'parcelado' | 'indefinido';
+export type ModalidadeAtendimento = 'presencial' | 'online';
+export type StatusComparecimento = 'compareceu' | 'nao_compareceu' | 'agendado';
+export type TipoComissaoModalidade = 'Linear Parcela' | 'Linear Antecipada' | 'Adesão';
+
+export interface CrmEtapaFunil {
+  id: string;
+  empresaId: string;
+  nome: string;
+  ordem: number;
+  tipo: 'aberto' | 'ganho' | 'perdido';
+  cor?: string;
+  ativo: boolean;
+  createdAt?: string;
+}
+
+export interface CrmOportunidade {
+  id: string;
+  empresaId: string;
+  clienteId: string;
+  clienteNome?: string;
+  vendedorId?: string;
+  vendedorNome?: string;
+  etapaId: string;
+  administradoraId?: string;
+  administradoraNome?: string;
+  tabela?: string;
+  qtdParcelas?: number;
+  titulo: string;
+  segmento: SegmentoType;
+  valorCreditoEstimado: number;
+  valorParcelaEstimado?: number;
+  origem?: string;
+  temperatura: CrmTemperatura;
+  probabilidade?: number;
+  dataPrevisaoFechamento?: string;
+  status: CrmStatusOportunidade;
+  motivoPerda?: string;
+  observacoes?: string;
+  vendaGeradaId?: string;
+  etapaAlteradaEm?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CrmInteracao {
+  id: string;
+  empresaId: string;
+  clienteId: string;
+  oportunidadeId?: string;
+  vendaId?: string;
+  usuarioId?: string;
+  usuarioNome?: string;
+  tipo: CrmTipoInteracao;
+  direcao?: CrmDirecaoInteracao;
+  resumo: string;
+  detalhes?: string;
+  ocorridoEm: string;
+  modalidadeAtendimento?: ModalidadeAtendimento;
+  primeiroAtendimento?: boolean;
+  statusComparecimento?: StatusComparecimento;
+  createdAt?: string;
+}
+
+export type CrmTipoTarefa = 'follow_up' | 'cobranca' | 'pos_venda' | 'reuniao' | 'ligacao' | 'whatsapp' | 'outro';
+export type CrmPrioridadeTarefa = 'baixa' | 'media' | 'alta' | 'urgente';
+export type CrmStatusTarefa = 'pendente' | 'em_andamento' | 'concluida' | 'cancelada';
+
+export interface CrmTarefa {
+  id: string;
+  empresaId: string;
+  clienteId?: string;
+  clienteNome?: string;
+  oportunidadeId?: string;
+  vendaId?: string;
+  responsavelId?: string;
+  responsavelNome?: string;
+  tipo: CrmTipoTarefa;
+  titulo: string;
+  descricao?: string;
+  prioridade: CrmPrioridadeTarefa;
+  status: CrmStatusTarefa;
+  dataVencimento: string; // YYYY-MM-DD
+  horaVencimento?: string;
+  origemRegra?: string;
+  chaveDeduplicacao?: string;
+  modalidadeAtendimento?: ModalidadeAtendimento;
+  primeiroAtendimento?: boolean;
+  statusComparecimento?: StatusComparecimento;
+  concluidaEm?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type CrmGatilhoRegua =
+  | 'parcela_vencer_3d'
+  | 'parcela_vencida_1d'
+  | 'parcela_vencida_7d'
+  | 'status_vai_atrasar'
+  | 'status_vai_cancelar'
+  | 'etapa_entrou'
+  | 'etapa_parado_dias'
+  | 'agendamento_lembrete'
+  | 'agendamento_nao_compareceu';
+
+export type CrmCanalRegua = 'whatsapp' | 'tarefa' | 'ambos';
+export type CrmEscopoRegua = 'pos_venda' | 'funil';
+export type CrmModoEnvioAutomacao = 'manual' | 'automatico';
+export type CrmProvedorDisparo = 'atendecon' | 'n8n' | 'whatsapp_link';
+
+export type CrmStatusAgendamento =
+  | 'agendado'
+  | 'compareceu'
+  | 'nao_compareceu'
+  | 'remarcado'
+  | 'cancelado';
+
+export type CrmSyncStatusAgendamento = 'local' | 'pendente' | 'sincronizado' | 'erro';
+
+export interface CrmAgendamento {
+  id: string;
+  empresaId: string;
+  clienteId?: string;
+  clienteNome?: string;
+  oportunidadeId?: string;
+  vendedorId?: string;
+  vendedorNome?: string;
+  titulo: string;
+  modalidade: ModalidadeAtendimento;
+  primeiroAtendimento: boolean;
+  inicioEm: string;
+  fimEm: string;
+  localOuObs?: string;
+  status: CrmStatusAgendamento;
+  realizadoEm?: string;
+  remarcadoDeId?: string;
+  googleCalendarId?: string;
+  googleEventId?: string;
+  googleHtmlLink?: string;
+  googleMeetLink?: string;
+  syncStatus: CrmSyncStatusAgendamento;
+  syncErro?: string;
+  lastSyncedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CrmRegraAutomacao {
+  id: string;
+  empresaId: string;
+  codigo: string;
+  nome: string;
+  gatilho: CrmGatilhoRegua;
+  ativo: boolean;
+  canal: CrmCanalRegua;
+  templateMensagem: string;
+  webhookN8nUrl?: string;
+  escopo?: CrmEscopoRegua;
+  etapaId?: string;
+  delayDias?: number;
+  antecedenciaHoras?: number;
+  modoEnvio?: CrmModoEnvioAutomacao;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CrmReguaDisparo {
+  id: string;
+  empresaId: string;
+  regraCodigo: string;
+  clienteId?: string;
+  clienteNome?: string;
+  oportunidadeId?: string;
+  vendaId?: string;
+  mesChave?: string;
+  telefone?: string;
+  canal: string;
+  mensagem: string;
+  status: 'enviado' | 'erro' | 'pendente';
+  provedor?: CrmProvedorDisparo;
+  externalMessageId?: string;
+  respostaWebhook?: string;
+  usuarioNome?: string;
+  disparadoEm: string;
+}
+
+export interface CrmIntegracaoAtendeCon {
+  empresaId: string;
+  ativo: boolean;
+  provedor: 'atendecon' | 'n8n';
+  baseUrl?: string;
+  endpointEnvio?: string;
+  apiToken?: string;
+  instanciaSessao?: string;
+  modoEnvioPadrao: CrmModoEnvioAutomacao;
+  horarioInicio?: string;
+  horarioFim?: string;
+  webhookInboundSecret?: string;
+  criarLeadInbound: boolean;
+  ultimoTesteEm?: string;
+  ultimoTesteOk?: boolean;
+  updatedAt?: string;
+}
+
+export type CrmStatusFilaAutomacao = 'pendente' | 'aprovado' | 'enviado' | 'erro' | 'cancelado';
+
+export interface CrmAutomacaoFilaItem {
+  id: string;
+  empresaId: string;
+  regraCodigo: string;
+  escopo?: CrmEscopoRegua;
+  clienteId?: string;
+  clienteNome?: string;
+  oportunidadeId?: string;
+  agendamentoId?: string;
+  telefone?: string;
+  mensagem: string;
+  status: CrmStatusFilaAutomacao;
+  modoEnvio: CrmModoEnvioAutomacao;
+  agendadoPara?: string;
+  enviadoEm?: string;
+  erroDetalhe?: string;
+  chaveDeduplicacao?: string;
+  createdAt?: string;
+}
+
 export interface Cliente {
   id: string;
   nome: string;
@@ -117,7 +356,24 @@ export interface Cliente {
   email?: string;
   observacoes?: string;
   empresaId?: string;
+  vendedorId?: string;
+  origem?: string;
+  statusRelacionamento?: CrmStatusRelacionamento;
+  qualificacaoLead?: QualificacaoLead;
+  tags?: string[];
+  dataNascimento?: string;
+  cidade?: string;
+  uf?: string;
+  profissao?: string;
+  faixaRenda?: string;
+  temperatura?: CrmTemperatura;
+  segmentoInteresse?: SegmentoType;
+  creditoDesejado?: number;
+  prazoDesejado?: number;
+  proximoPasso?: string;
+  proximoPassoData?: string;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface LancamentoVenda {
@@ -160,6 +416,16 @@ export interface LancamentoVenda {
   vendaOrigemId?: string;   // Se preenchido, esta é uma venda espelho da empresa mãe
   isVendaEspelho?: boolean; // Flag explícita: true = venda espelho (diferencial da mãe)
   empresaFilhaOrigemId?: string; // ID da empresa filha que originou esta venda espelho
+  oportunidadeId?: string; // ID da oportunidade CRM convertida nesta venda
+
+  // Campos comerciais / esteira de contratos (Dashboard Comercial)
+  modalidadeVenda?: ModalidadeAtendimento;
+  tipoComissaoModalidade?: TipoComissaoModalidade;
+  contratoAssinado?: boolean;
+  controleQualidadeOk?: boolean;
+  preChecada?: boolean;
+  checadaAdm?: boolean;
+  origemCanal?: string;
 
   createdAt?: string; // Data/hora de cadastro do registro (ISO 8601, vinda do Supabase)
 }
@@ -225,6 +491,18 @@ export interface AjustesPendentesRelatorioPDF {
   divergenciasAceitas?: Record<string, boolean>; // itemPdf.id -> true
 }
 
+export type RelatorioComissaoStatusConciliacao = 'pendente' | 'parcial' | 'conciliado' | 'divergente';
+
+export interface RelatorioComissaoPdfResumo {
+  totalItens?: number;
+  conciliados?: number;
+  pendentes?: number;
+  divergentes?: number;
+  valorConciliado?: number;
+  valorDivergente?: number;
+  [chave: string]: unknown;
+}
+
 export interface RelatorioComissaoSalvo {
   id: string;
   nomeArquivo: string;
@@ -244,7 +522,45 @@ export interface RelatorioComissaoSalvo {
   ajustesPendentes?: AjustesPendentesRelatorioPDF;
   processado?: boolean;
   dataProcessamento?: string;
+  empresaId?: string;
+  administradoraId?: string;
+  administradoraNome?: string;
+  competencia?: string;
+  usuarioId?: string;
+  usuarioNome?: string;
+  arquivoHash?: string;
+  arquivoTamanhoBytes?: number;
+  storageBucket?: string;
+  storagePath?: string;
+  statusConciliacao?: RelatorioComissaoStatusConciliacao;
+  resumoConciliacao?: RelatorioComissaoPdfResumo;
   createdAt: string;
   updatedAt: string;
+}
+
+export type RelatorioComissaoPdfRegistro = RelatorioComissaoSalvo;
+
+export type TenantApiCategoria = 'webhook' | 'erp' | 'crm' | 'administradora' | 'automacao' | 'outro';
+export type TenantApiAuthTipo = 'none' | 'bearer' | 'api_key' | 'basic';
+
+export interface TenantApiIntegracao {
+  id: string;
+  empresaId: string;
+  nome: string;
+  categoria: TenantApiCategoria;
+  baseUrl: string;
+  metodo: 'GET' | 'POST' | 'PUT' | 'PATCH';
+  authTipo: TenantApiAuthTipo;
+  authHeader?: string;
+  authToken?: string;
+  eventos: string[];
+  headersExtra?: Record<string, string>;
+  ativo: boolean;
+  ultimoTesteEm?: string;
+  ultimoTesteOk?: boolean;
+  ultimoTesteStatus?: number;
+  ultimoTesteMsg?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 

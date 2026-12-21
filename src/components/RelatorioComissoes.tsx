@@ -1018,6 +1018,7 @@ interface RelatorioComissoesProps {
   onAtualizarVenda?: (venda: LancamentoVenda) => void;
   podeEditarComissao?: boolean;
   podeVerFinanceiro?: boolean;
+  podeImportarPdf?: boolean;
 }
 
 export const RelatorioComissoes = ({
@@ -1030,6 +1031,7 @@ export const RelatorioComissoes = ({
   onAtualizarVenda,
   podeEditarComissao = false,
   podeVerFinanceiro = true,
+  podeImportarPdf = false,
 }: RelatorioComissoesProps) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -1101,7 +1103,7 @@ export const RelatorioComissoes = ({
             for (const f of filtroStatus) {
               if (f === 'Cancelada') continue;
               if (f === 'A receber') {
-                if (statusEf === 'A vencer' || statusEf === 'Vencida') { passa = true; break; }
+                if (statusEf === 'A receber' || statusEf === 'A vencer' || statusEf === 'Vencida') { passa = true; break; }
               } else {
                 if (statusEf === f) { passa = true; break; }
               }
@@ -1206,7 +1208,11 @@ export const RelatorioComissoes = ({
 
   // Exportar CSV de comissões
   const exportarCSV = () => {
-    const header = ['Data de Corte', 'Vendedor', 'Cliente', 'PAC', 'Data Venda', 'Mês Ref.', 'Vencimento', 'Valor da Cota', 'Valor Parcela', 'Tabela', 'Status Venda', 'Status Comissão', 'Parcela Nº', '% Comissão', 'Comissão Vendedor'];
+    const header = [
+      'Data de Corte', 'Vendedor', 'Cliente', 'PAC', 'Data Venda', 'Mês Ref.', 'Vencimento',
+      'Valor da Cota', 'Valor Parcela', 'Tabela', 'Status Venda', 'Status Comissão', 'Parcela Nº',
+      ...(podeVerFinanceiro ? ['% Comissão', 'Comissão Vendedor'] : []),
+    ];
     const rows = parcelas.map((p) => [
       formatarData(p.dataPrevisaoPagamento),
       p.vendedorNome,
@@ -1221,8 +1227,12 @@ export const RelatorioComissoes = ({
       p.status,
       p.statusComissao,
       `${p.parcelaIndex}/${p.qtdParcelas}`,
-      `${p.percentualVendedor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}%`,
-      p.comissaoVendedor.toFixed(2).replace('.', ','),
+      ...(podeVerFinanceiro
+        ? [
+            `${p.percentualVendedor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}%`,
+            p.comissaoVendedor.toFixed(2).replace('.', ','),
+          ]
+        : []),
     ]);
     const csv = [header, ...rows].map((r) => r.join(';')).join('\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -1264,7 +1274,7 @@ export const RelatorioComissoes = ({
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-          {onAtualizarVenda && (
+          {podeImportarPdf && podeEditarComissao && onAtualizarVenda && (
             <Button
               variant="contained"
               size="small"
@@ -1523,7 +1533,7 @@ export const RelatorioComissoes = ({
         </Box>
       )}
 
-      {onAtualizarVenda && (
+      {podeImportarPdf && podeEditarComissao && onAtualizarVenda && (
         <ImportarRelatorioComissaoModal
           open={openImportarPdf}
           onClose={() => setOpenImportarPdf(false)}

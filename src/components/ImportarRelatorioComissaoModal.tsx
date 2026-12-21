@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   Dialog,
   Box,
@@ -24,8 +24,20 @@ import {
   Autocomplete,
   Collapse,
   InputAdornment,
+  Tabs,
+  Tab,
+  MenuItem,
+  Select,
+  FormControl,
+  InputLabel,
+  ToggleButton,
+  ToggleButtonGroup,
+  Popover,
+  Stack,
+  Grid,
   useTheme,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -40,12 +52,21 @@ import LinkIcon from '@mui/icons-material/Link';
 import DownloadIcon from '@mui/icons-material/Download';
 import LockIcon from '@mui/icons-material/Lock';
 import DeleteIcon from '@mui/icons-material/Delete';
-import FolderSpecialIcon from '@mui/icons-material/FolderSpecial';
 import BusinessIcon from '@mui/icons-material/Business';
+import PersonIcon from '@mui/icons-material/Person';
+import ViewListIcon from '@mui/icons-material/ViewList';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
+import TuneIcon from '@mui/icons-material/Tune';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
-import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CloudDoneIcon from '@mui/icons-material/CloudDone';
+import CloudOffIcon from '@mui/icons-material/CloudOff';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
+import ReplayIcon from '@mui/icons-material/Replay';
+import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -53,12 +74,19 @@ import type {
   LancamentoVenda,
   StatusParcela,
   Empresa,
-  RelatorioComissaoSalvo,
+  Administradora,
+  Usuario,
+  RelatorioComissaoPdfRegistro,
+  RelatorioComissaoPdfResumo,
   AjustesPendentesRelatorioPDF,
 } from '../types';
 import { calcularTotaisLinha } from '../data/initialData';
 import { obterStatusEfetivo } from '../utils/formatters';
 import {
+  STORAGE_BUCKET_RELATORIOS_PDF,
+  calcularHashArquivoPdf,
+  uploadRelatorioPdfStorage,
+  obterUrlDownloadRelatorioPdf,
   salvarVendaSupabase,
   obterRelatoriosPdfLocais,
   obterRelatoriosPdfSupabase,
@@ -72,6 +100,10 @@ import {
   type ItemRelatorioPDF,
 } from '../utils/pdfParser';
 
+// ──────────────────────────────────────────────────────────
+// Helpers utilitários
+// ──────────────────────────────────────────────────────────
+
 const formatarMoeda = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -80,6 +112,20 @@ const formatarData = (iso?: string): string => {
   const partes = iso.split('-');
   if (partes.length !== 3) return iso;
   return `${partes[2]}/${partes[1]}/${partes[0]}`;
+};
+
+const formatarCompetencia = (comp?: string): string => {
+  if (!comp) return '—';
+  const m = comp.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return comp;
+  return `${m[2]}/${m[1]}`;
+};
+
+const formatarTamanhoArquivo = (bytes?: number): string => {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
 const normalizarCodigoContrato = (codigo?: string): string => {
@@ -106,6 +152,12 @@ const calcularDiferencaDias = (isoA?: string, isoB?: string): number => {
   return Math.abs(Math.round((tA - tB) / (1000 * 60 * 60 * 24)));
 };
 
+const obterMesAtualYM = (): string => new Date().toISOString().slice(0, 7);
+
+// ──────────────────────────────────────────────────────────
+// Tipos exportados (retrocompatíveis)
+// ──────────────────────────────────────────────────────────
+
 export type TipoDivergencia =
   | 'CONTRATO_NAO_ENCONTRADO'
   | 'PARCELA_NAO_ENCONTRADA'
@@ -125,6 +177,8 @@ export interface DivergenciaDetalhe {
   valorSistema?: string;
   diferencaValor?: number;
 }
+
+export type BadgeStatusConciliacao = 'IDENTIFICADA' | 'DIVERGENTE' | 'NAO_ENCONTRADA';
 
 export interface ItemConciliacao {
   itemPdf: ItemRelatorioPDF;
@@ -147,112 +201,173 @@ export interface ItemConciliacao {
   dataAjustadaPendente?: boolean;
   comissaoAjustadaPendente?: boolean;
   baseAjustadaPendente?: boolean;
+  avisoDataDivergente?: boolean;
   divergencias: DivergenciaDetalhe[];
   statusConciliacao: 'OK' | 'DIVERGENTE' | 'NAO_ENCONTRADO' | 'JA_RECEBIDO';
+  badgeStatus: BadgeStatusConciliacao;
   podeMarcarRecebido: boolean;
 }
 
-interface ImportarRelatorioComissaoModalProps {
+export interface ImportarRelatorioComissaoModalProps {
   open: boolean;
   onClose: () => void;
   vendas: LancamentoVenda[];
   empresas?: Empresa[];
+  administradoras?: Administradora[];
+  usuarioLogado?: Usuario | null;
+  empresaAtivaId?: string;
   onAtualizarVenda: (venda: LancamentoVenda) => void;
   onSucesso?: (mensagem: string) => void;
   embedded?: boolean;
+  asPage?: boolean;
 }
+
+type ModoVisualizacao = 'empresa_vendedor' | 'vendedor' | 'lista';
+type FiltroBadge = 'TODOS' | BadgeStatusConciliacao;
+
+interface StorageUploadState {
+  status: 'idle' | 'uploading' | 'ok' | 'erro';
+  bucket?: string;
+  path?: string;
+  hash?: string;
+  tamanhoBytes?: number;
+  erro?: string;
+}
+
+// ──────────────────────────────────────────────────────────
+// Componente principal
+// ──────────────────────────────────────────────────────────
 
 export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoModalProps> = ({
   open,
   onClose,
   vendas,
   empresas = [],
+  administradoras = [],
+  usuarioLogado = null,
+  empresaAtivaId,
   onAtualizarVenda,
   onSucesso,
   embedded = false,
+  asPage = false,
 }) => {
   const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-
-  const obterNomeEmpresa = (empresaId?: string): string => {
-    const id = empresaId || 'emp_vertex';
-    const encontrada = empresas.find((e) => e.id === id);
-    if (encontrada) return encontrada.nome;
-    if (id === 'emp_vertex') return 'Vertex';
-    if (id === 'emp_winvest') return 'Winvest';
-    if (id === 'emp_shazam') return 'Shazam';
-    if (id.includes('vetex_master') || id.includes('vertex_master')) return 'Vertex Master';
-    return id.replace(/^emp_/, '');
-  };
-
-  const obterCorEmpresa = (empresaId?: string): string => {
-    const id = empresaId || 'emp_vertex';
-    if (id === 'emp_vertex') return '#6366f1';
-    if (id === 'emp_winvest') return '#0ea5e9';
-    if (id === 'emp_shazam') return '#a855f7';
-    return '#10b981';
-  };
+  const isPageMode = Boolean(embedded || asPage);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
 
+  // Abas principais e passos guiados
+  const [abaPrincipal, setAbaPrincipal] = useState<'conferencia' | 'arquivados'>('conferencia');
+  const [passoAtivo, setPassoAtivo] = useState<1 | 2 | 3>(1);
+
+  // Estados de leitura / persistência
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [baixandoPdfId, setBaixandoPdfId] = useState<string | null>(null);
   const [erroLeitura, setErroLeitura] = useState<string>('');
   const [mensagemSucessoLocal, setMensagemSucessoLocal] = useState<string>('');
+  const [alertaDuplicado, setAlertaDuplicado] = useState<RelatorioComissaoPdfRegistro | null>(null);
+
+  // Dados do relatório ativo
   const [nomeArquivo, setNomeArquivo] = useState<string>('');
   const [dadosPdf, setDadosPdf] = useState<DadosRelatorioPDF | null>(null);
+  const [relatorioAtivoId, setRelatorioAtivoId] = useState<string | null>(null);
+  const [storageUpload, setStorageUpload] = useState<StorageUploadState>({ status: 'idle' });
 
-  // Cadastro persistente de relatórios PDF importados
-  const [relatoriosSalvos, setRelatoriosSalvos] = useState<RelatorioComissaoSalvo[]>(() =>
+  // Cadastro persistente de relatórios arquivados
+  const [relatoriosSalvos, setRelatoriosSalvos] = useState<RelatorioComissaoPdfRegistro[]>(() =>
     obterRelatoriosPdfLocais()
   );
-  const [relatorioAtivoId, setRelatorioAtivoId] = useState<string | null>(null);
   const [vendasAtualizadasSessao, setVendasAtualizadasSessao] = useState<
     Record<string, LancamentoVenda>
   >({});
 
-  // Campos editáveis para o lote de recebimento
+  // Metadados compactos do lote
+  const [administradoraIdInput, setAdministradoraIdInput] = useState<string>('');
+  const [competenciaInput, setCompetenciaInput] = useState<string>(obterMesAtualYM());
   const [numeroRelatorioInput, setNumeroRelatorioInput] = useState<string>('');
   const [dataRelatorioInput, setDataRelatorioInput] = useState<string>('');
   const [notaFiscalInput, setNotaFiscalInput] = useState<string>('');
 
-  // Opções globais de conciliação em rascunho (só salvas no banco ao clicar em "Receber Parcelas")
-  const [atualizarComissaoParaValorPdf, setAtualizarComissaoParaValorPdf] = useState<boolean>(false);
+  // Opções avançadas (movidas para Popover)
+  const [anchorOpcoesAvancadas, setAnchorOpcoesAvancadas] = useState<HTMLElement | null>(null);
   const [marcarParcelaPagaAutomaticamente, setMarcarParcelaPagaAutomaticamente] =
     useState<boolean>(true);
+  const [atualizarComissaoParaValorPdf, setAtualizarComissaoParaValorPdf] =
+    useState<boolean>(false);
   const [corrigirDatasDivergentesAutomaticamente, setCorrigirDatasDivergentesAutomaticamente] =
     useState<boolean>(false);
 
-  // Ajustes de divergências em rascunho (só efetivados no banco ao clicar em "Receber Parcelas")
+  // Rascunho de ajustes e vínculos
   const [ajustesPendentes, setAjustesPendentes] = useState<AjustesPendentesRelatorioPDF>({
     datasAjustadas: {},
     comissoesAjustadas: {},
     valoresBaseAjustados: {},
     divergenciasAceitas: {},
   });
-
-  // Vínculos manuais (itemPdf.id -> venda.id)
   const [vinculosManuais, setVinculosManuais] = useState<Record<string, string>>({});
-
-  // Seleção de linhas para baixa
   const [itensSelecionados, setItensSelecionados] = useState<string[]>([]);
 
-  // Filtro visual das linhas
-  const [filtroAbas, setFiltroAbas] = useState<
-    'TODOS' | 'OK' | 'DIVERGENTE' | 'NAO_ENCONTRADO' | 'JA_RECEBIDO'
-  >('TODOS');
+  // Visualização e filtros do Passo 2
+  const [modoVisualizacao, setModoVisualizacao] = useState<ModoVisualizacao>('empresa_vendedor');
+  const [filtroBadge, setFiltroBadge] = useState<FiltroBadge>('TODOS');
   const [filtroEmpresa, setFiltroEmpresa] = useState<string>('TODAS');
   const [buscaDentroPdf, setBuscaDentroPdf] = useState<string>('');
-  const [buscaGlobalPdfs, setBuscaGlobalPdfs] = useState<string>('');
+  const [gruposRecolhidos, setGruposRecolhidos] = useState<Record<string, boolean>>({});
+  const [itemDestacadoId, setItemDestacadoId] = useState<string | null>(null);
 
-  // Modo colar texto manual
+  // Fallback de colar texto
   const [mostrarColarTexto, setMostrarColarTexto] = useState(false);
   const [textoManualInput, setTextoManualInput] = useState('');
 
-  // Controle de recolhimento da barra lateral de PDFs para maximizar o espaço da tabela
-  const [barraLateralPdfRecolhida, setBarraLateralPdfRecolhida] = useState(false);
+  // Filtros da Aba 2 (PDFs Arquivados)
+  const [buscaArquivados, setBuscaArquivados] = useState('');
+  const [filtroStatusArquivados, setFiltroStatusArquivados] = useState<'TODOS' | 'CONCLUIDO' | 'PENDENTE'>('TODOS');
+  const [filtroAdmArquivados, setFiltroAdmArquivados] = useState<string>('TODAS');
 
-  // Vendas reais (não espelho) para conciliação direta, abrangendo todas as empresas (Vertex, Winvest, Shazam)
+  const administradorasAtivas = useMemo(
+    () => administradoras.filter((a) => a.ativo !== false),
+    [administradoras]
+  );
+
+  const obterNomeEmpresa = useCallback(
+    (empresaId?: string): string => {
+      const id = empresaId || 'emp_vertex';
+      const encontrada = empresas.find((e) => e.id === id);
+      if (encontrada) return encontrada.nome;
+      if (id === 'emp_vertex') return 'Vertex';
+      if (id === 'emp_winvest') return 'Winvest';
+      if (id === 'emp_shazam') return 'Shazam';
+      if (id.includes('vetex_master') || id.includes('vertex_master')) return 'Vertex Master';
+      return id.replace(/^emp_/, '');
+    },
+    [empresas]
+  );
+
+  const obterCorEmpresa = useCallback(
+    (empresaId?: string): string => {
+      const id = empresaId || 'emp_vertex';
+      if (id === 'emp_vertex') return theme.palette.primary.main;
+      if (id === 'emp_winvest') return theme.palette.info.main;
+      if (id === 'emp_shazam') return theme.palette.secondary.main;
+      return theme.palette.success.main;
+    },
+    [theme.palette]
+  );
+
+  const obterNomeAdministradora = useCallback(
+    (admId?: string, fallback?: string): string => {
+      if (admId) {
+        const encontrada = administradoras.find((a) => a.id === admId);
+        if (encontrada) return encontrada.nome;
+      }
+      return fallback || 'Não informada';
+    },
+    [administradoras]
+  );
+
+  // Vendas reais (não espelho) para conciliação direta
   const vendasPrincipais = useMemo(() => {
     const mapa = new Map<string, LancamentoVenda>();
     for (const v of vendas) {
@@ -271,7 +386,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         }
       }
     } catch {
-      // Ignora erro de leitura do localStorage
+      // Ignora erro de leitura localStorage
     }
     for (const [idSessao, vSessao] of Object.entries(vendasAtualizadasSessao)) {
       if (!vSessao.isVendaEspelho) {
@@ -279,9 +394,9 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       }
     }
     return Array.from(mapa.values());
-  }, [vendas, open, vendasAtualizadasSessao]);
+  }, [vendas, vendasAtualizadasSessao]);
 
-  // Mapa de vendas espelho (diferencial da empresa mãe para empresas filhas como Shazam) indexado por vendaOrigemId
+  // Mapa de vendas espelho (diferencial da empresa mãe) indexado por vendaOrigemId
   const vendasEspelhoPorOrigemId = useMemo(() => {
     const mapaPorId = new Map<string, LancamentoVenda>();
     for (const v of vendas) {
@@ -300,7 +415,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         }
       }
     } catch {
-      // Ignora erro de leitura do localStorage
+      // Ignora erro localStorage
     }
     for (const [idSessao, vSessao] of Object.entries(vendasAtualizadasSessao)) {
       if (vSessao.isVendaEspelho && vSessao.vendaOrigemId) {
@@ -316,197 +431,232 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       porOrigem.set(esp.vendaOrigemId, lista);
     }
     return porOrigem;
-  }, [vendas, open, vendasAtualizadasSessao]);
+  }, [vendas, vendasAtualizadasSessao]);
 
-  // Verifica o status (Processado vs Não Processado) de qualquer relatório salvo
-  const obterStatusRelatorioSalvo = (rel: RelatorioComissaoSalvo) => {
-    const itensRel: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
-    const vinculosRel = rel.vinculosManuais || {};
-    let recebidosCount = 0;
+  // Verifica status (Concluído vs Pendente) de um relatório arquivado
+  const obterStatusRelatorioSalvo = useCallback(
+    (rel: RelatorioComissaoPdfRegistro) => {
+      const itensRel: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
+      const vinculosRel = rel.vinculosManuais || {};
+      let recebidosCount = 0;
 
-    for (const it of itensRel) {
-      const codNorm = normalizarCodigoContrato(it.contrato);
-      const idMan = vinculosRel[it.id];
-      let vendaMatch: LancamentoVenda | undefined;
-      if (idMan) {
-        vendaMatch = vendasPrincipais.find((v) => v.id === idMan);
-      } else {
-        const candidatas = vendasPrincipais.filter(
-          (v) =>
-            normalizarCodigoContrato(v.pac) === codNorm ||
-            (v.pac && v.pac.trim().toLowerCase() === it.contrato.trim().toLowerCase())
-        );
-        if (candidatas.length === 1) {
-          vendaMatch = candidatas[0];
-        } else if (candidatas.length > 1) {
-          vendaMatch = [...candidatas].sort((a, b) => {
-            const sA =
-              (Math.abs((a.valorVenda || 0) - it.valorBase) < 1 ? 100 : 0) +
-              (a.dataVenda === it.dataVendaISO ? 50 : 0);
-            const sB =
-              (Math.abs((b.valorVenda || 0) - it.valorBase) < 1 ? 100 : 0) +
-              (b.dataVenda === it.dataVendaISO ? 50 : 0);
-            return sB - sA;
-          })[0];
+      for (const it of itensRel) {
+        const codNorm = normalizarCodigoContrato(it.contrato);
+        const idMan = vinculosRel[it.id];
+        let vendaMatch: LancamentoVenda | undefined;
+        if (idMan) {
+          vendaMatch = vendasPrincipais.find((v) => v.id === idMan);
+        } else {
+          const candidatas = vendasPrincipais.filter(
+            (v) =>
+              normalizarCodigoContrato(v.pac) === codNorm ||
+              (v.pac && v.pac.trim().toLowerCase() === it.contrato.trim().toLowerCase())
+          );
+          if (candidatas.length === 1) {
+            vendaMatch = candidatas[0];
+          } else if (candidatas.length > 1) {
+            vendaMatch = [...candidatas].sort((a, b) => {
+              const sA =
+                (Math.abs((a.valorVenda || 0) - it.valorBase) < 1 ? 100 : 0) +
+                (a.dataVenda === it.dataVendaISO ? 50 : 0);
+              const sB =
+                (Math.abs((b.valorVenda || 0) - it.valorBase) < 1 ? 100 : 0) +
+                (b.dataVenda === it.dataVendaISO ? 50 : 0);
+              return sB - sA;
+            })[0];
+          }
+        }
+        if (vendaMatch) {
+          const mesesAtivos = Object.keys(vendaMatch.projecaoMensal || {})
+            .filter((m) => (vendaMatch!.projecaoMensal[m]?.valorVenda || 0) > 0)
+            .sort();
+          const mesChave = mesesAtivos[it.parcela - 1];
+          if (mesChave && vendaMatch.projecaoMensal[mesChave]?.recebida) {
+            recebidosCount += 1;
+          }
         }
       }
-      if (vendaMatch) {
-        const mesesAtivos = Object.keys(vendaMatch.projecaoMensal || {})
-          .filter((m) => (vendaMatch!.projecaoMensal[m]?.valorVenda || 0) > 0)
+
+      const todosRecebidos = itensRel.length > 0 && recebidosCount === itensRel.length;
+      const statusRaw = String(rel.statusConciliacao || '').toLowerCase();
+      const isProcessado =
+        !!rel.processado ||
+        statusRaw === 'conciliado' ||
+        statusRaw === 'concluido' ||
+        todosRecebidos;
+
+      return {
+        isProcessado,
+        recebidosCount,
+        totalItens: itensRel.length,
+      };
+    },
+    [vendasPrincipais]
+  );
+
+  const calcularSelecaoInicial = useCallback(
+    (dados: DadosRelatorioPDF, mapaVinculos: Record<string, string> = {}): string[] => {
+      const idsParaSelecionar: string[] = [];
+      dados.itens.forEach((item) => {
+        const codNorm = normalizarCodigoContrato(item.contrato);
+        const idManual = mapaVinculos[item.id];
+        let venda: LancamentoVenda | undefined;
+        if (idManual) {
+          venda = vendasPrincipais.find((v) => v.id === idManual);
+        } else {
+          const candidatas = vendasPrincipais.filter(
+            (v) =>
+              normalizarCodigoContrato(v.pac) === codNorm ||
+              (v.pac && v.pac.trim().toLowerCase() === item.contrato.trim().toLowerCase())
+          );
+          if (candidatas.length === 1) {
+            venda = candidatas[0];
+          } else if (candidatas.length > 1) {
+            venda = [...candidatas].sort((a, b) => {
+              const sA =
+                (Math.abs((a.valorVenda || 0) - item.valorBase) < 1 ? 100 : 0) +
+                (a.dataVenda === item.dataVendaISO ? 50 : 0);
+              const sB =
+                (Math.abs((b.valorVenda || 0) - item.valorBase) < 1 ? 100 : 0) +
+                (b.dataVenda === item.dataVendaISO ? 50 : 0);
+              return sB - sA;
+            })[0];
+          }
+        }
+        if (!venda || venda.statusCliente === 'Cancelado') return;
+        const mesesAtivos = Object.keys(venda.projecaoMensal || {})
+          .filter((m) => (venda!.projecaoMensal[m]?.valorVenda || 0) > 0)
           .sort();
-        const mesChave = mesesAtivos[it.parcela - 1];
-        if (mesChave && vendaMatch.projecaoMensal[mesChave]?.recebida) {
-          recebidosCount += 1;
+        const mesChave = mesesAtivos[item.parcela - 1];
+        if (!mesChave) return;
+        const cel = venda.projecaoMensal[mesChave];
+        if (cel && !cel.recebida && cel.status !== 'Cancelada' && cel.status !== 'Estornada') {
+          idsParaSelecionar.push(item.id);
         }
-      }
-    }
+      });
+      return idsParaSelecionar;
+    },
+    [vendasPrincipais]
+  );
 
-    const todosRecebidos = itensRel.length > 0 && recebidosCount === itensRel.length;
-    const isProcessado = !!rel.processado || todosRecebidos;
-
-    return {
-      isProcessado,
-      recebidosCount,
-      totalItens: itensRel.length,
-    };
-  };
-
-  // Calcula os IDs de itens elegíveis para seleção automática (exclui os já recebidos)
-  const calcularSelecaoInicial = (
-    dados: DadosRelatorioPDF,
-    mapaVinculos: Record<string, string> = {}
-  ): string[] => {
-    const idsParaSelecionar: string[] = [];
-    dados.itens.forEach((item) => {
-      const codNorm = normalizarCodigoContrato(item.contrato);
-      const idManual = mapaVinculos[item.id];
-      let venda: LancamentoVenda | undefined;
-      if (idManual) {
-        venda = vendasPrincipais.find((v) => v.id === idManual);
-      } else {
-        const candidatas = vendasPrincipais.filter(
-          (v) =>
-            normalizarCodigoContrato(v.pac) === codNorm ||
-            (v.pac && v.pac.trim().toLowerCase() === item.contrato.trim().toLowerCase())
-        );
-        if (candidatas.length === 1) {
-          venda = candidatas[0];
-        } else if (candidatas.length > 1) {
-          venda = [...candidatas].sort((a, b) => {
-            const sA =
-              (Math.abs((a.valorVenda || 0) - item.valorBase) < 1 ? 100 : 0) +
-              (a.dataVenda === item.dataVendaISO ? 50 : 0);
-            const sB =
-              (Math.abs((b.valorVenda || 0) - item.valorBase) < 1 ? 100 : 0) +
-              (b.dataVenda === item.dataVendaISO ? 50 : 0);
-            return sB - sA;
-          })[0];
-        }
-      }
-      if (!venda || venda.statusCliente === 'Cancelado') return;
-      const mesesAtivos = Object.keys(venda.projecaoMensal || {})
-        .filter((m) => (venda!.projecaoMensal[m]?.valorVenda || 0) > 0)
-        .sort();
-      const mesChave = mesesAtivos[item.parcela - 1];
-      if (!mesChave) return;
-      const cel = venda.projecaoMensal[mesChave];
-      if (cel && !cel.recebida && cel.status !== 'Cancelada' && cel.status !== 'Estornada') {
-        idsParaSelecionar.push(item.id);
-      }
-    });
-    return idsParaSelecionar;
-  };
-
-  // Carrega um relatório PDF salvo da barra lateral
-  const selecionarRelatorioSalvo = (rel: RelatorioComissaoSalvo) => {
-    if (!rel || !rel.dadosPdf) return;
-    setErroLeitura('');
-    setMensagemSucessoLocal('');
-    setRelatorioAtivoId(rel.id);
-    setDadosPdf(rel.dadosPdf);
-    setNomeArquivo(rel.nomeArquivo);
-    setNumeroRelatorioInput(
-      rel.numeroDocumento || rel.dadosPdf.numeroDocumento || rel.dadosPdf.itens?.[0]?.numDoc || ''
-    );
-    setDataRelatorioInput(
-      rel.dataRecebimentoInput ||
-        rel.dadosPdf.itens?.[0]?.dataRelatorioISO ||
-        rel.dataGeracaoISO ||
-        new Date().toISOString().split('T')[0]
-    );
-    setNotaFiscalInput(rel.notaFiscalInput || '');
-    const vinculos = rel.vinculosManuais || {};
-    setVinculosManuais(vinculos);
-    setAjustesPendentes(
-      rel.ajustesPendentes || {
-        datasAjustadas: {},
-        comissoesAjustadas: {},
-        valoresBaseAjustados: {},
-        divergenciasAceitas: {},
-      }
-    );
-    setFiltroAbas('TODOS');
-    setFiltroEmpresa('TODAS');
-    setBuscaDentroPdf(buscaGlobalPdfs.trim());
-    setMostrarColarTexto(false);
-    setItensSelecionados(calcularSelecaoInicial(rel.dadosPdf, vinculos));
-  };
-
-  // Ao abrir o modal, carrega os relatórios salvos (localStorage + Supabase) e seleciona o mais recente automaticamente
+  // Carrega relatórios arquivados ao abrir
   useEffect(() => {
     if (!open) return;
     setMensagemSucessoLocal('');
     const locais = obterRelatoriosPdfLocais();
     setRelatoriosSalvos(locais);
-    if (!dadosPdf && locais.length > 0) {
-      selecionarRelatorioSalvo(locais[0]);
-    }
     obterRelatoriosPdfSupabase().then((remotos) => {
       setRelatoriosSalvos(remotos);
-      if (!dadosPdf && locais.length === 0 && remotos.length > 0) {
-        selecionarRelatorioSalvo(remotos[0]);
-      }
     });
   }, [open]);
 
-  // Recalcula seleção quando as vendas mudam para garantir que todos os itens conciliados e ainda não recebidos fiquem marcados
+  // Recalcula seleção quando vendas ou vínculos mudam
   useEffect(() => {
     if (!dadosPdf) return;
     setItensSelecionados(calcularSelecaoInicial(dadosPdf, vinculosManuais));
-  }, [vendasPrincipais, vinculosManuais]);
+  }, [dadosPdf, vendasPrincipais, vinculosManuais, calcularSelecaoInicial]);
 
   const relatorioAtivoObj = useMemo(
     () => relatoriosSalvos.find((r) => r.id === relatorioAtivoId) || null,
     [relatoriosSalvos, relatorioAtivoId]
   );
 
-  // Sincroniza metadados, vínculos e ajustes em rascunho no cadastro persistente do relatório
-  const atualizarCadastroRelatorioAtivo = (
-    camposParciais: Partial<
-      Pick<
-        RelatorioComissaoSalvo,
-        | 'numeroDocumento'
-        | 'dataRecebimentoInput'
-        | 'notaFiscalInput'
-        | 'vinculosManuais'
-        | 'ajustesPendentes'
-        | 'processado'
-        | 'dataProcessamento'
-      >
-    >
-  ) => {
-    if (!relatorioAtivoId || !dadosPdf) return;
-    const atual = relatoriosSalvos.find((r) => r.id === relatorioAtivoId);
-    if (!atual) return;
-    const atualizado: RelatorioComissaoSalvo = {
-      ...atual,
-      ...camposParciais,
-      updatedAt: new Date().toISOString(),
-    };
-    salvarRelatorioPdfSupabase(atualizado).then((lista) => setRelatoriosSalvos(lista));
+  const atualizarCadastroRelatorioAtivo = useCallback(
+    (camposParciais: Partial<RelatorioComissaoPdfRegistro>) => {
+      if (!relatorioAtivoId || !dadosPdf) return;
+      const atual = relatoriosSalvos.find((r) => r.id === relatorioAtivoId);
+      if (!atual) return;
+      const atualizado: RelatorioComissaoPdfRegistro = {
+        ...atual,
+        ...camposParciais,
+        updatedAt: new Date().toISOString(),
+      };
+      salvarRelatorioPdfSupabase(atualizado).then((lista) => setRelatoriosSalvos(lista));
+    },
+    [relatorioAtivoId, dadosPdf, relatoriosSalvos]
+  );
+
+  // Carrega um relatório arquivado para conferência (Aba 1 -> Passo 2)
+  const reabrirRelatorioSalvo = useCallback(
+    (rel: RelatorioComissaoPdfRegistro) => {
+      if (!rel || !rel.dadosPdf) return;
+      setErroLeitura('');
+      setMensagemSucessoLocal('');
+      setAlertaDuplicado(null);
+      setRelatorioAtivoId(rel.id);
+      setDadosPdf(rel.dadosPdf);
+      setNomeArquivo(rel.nomeArquivo);
+      const dataRec =
+        rel.dataRecebimentoInput ||
+        rel.dadosPdf.itens?.[0]?.dataRelatorioISO ||
+        rel.dataGeracaoISO ||
+        new Date().toISOString().split('T')[0];
+      setNumeroRelatorioInput(
+        rel.numeroDocumento || rel.dadosPdf.numeroDocumento || rel.dadosPdf.itens?.[0]?.numDoc || ''
+      );
+      setDataRelatorioInput(dataRec);
+      setCompetenciaInput(rel.competencia || dataRec.slice(0, 7) || obterMesAtualYM());
+      setAdministradoraIdInput(rel.administradoraId || '');
+      setNotaFiscalInput(rel.notaFiscalInput || '');
+      setStorageUpload({
+        status: rel.storagePath ? 'ok' : 'idle',
+        bucket: rel.storageBucket || STORAGE_BUCKET_RELATORIOS_PDF,
+        path: rel.storagePath,
+        hash: rel.arquivoHash,
+        tamanhoBytes: rel.arquivoTamanhoBytes,
+      });
+      const vinculos = rel.vinculosManuais || {};
+      setVinculosManuais(vinculos);
+      setAjustesPendentes(
+        rel.ajustesPendentes || {
+          datasAjustadas: {},
+          comissoesAjustadas: {},
+          valoresBaseAjustados: {},
+          divergenciasAceitas: {},
+        }
+      );
+      setFiltroBadge('TODOS');
+      setFiltroEmpresa('TODAS');
+      setBuscaDentroPdf('');
+      setMostrarColarTexto(false);
+      setItensSelecionados(calcularSelecaoInicial(rel.dadosPdf, vinculos));
+      setAbaPrincipal('conferencia');
+      setPassoAtivo(2);
+    },
+    [calcularSelecaoInicial]
+  );
+
+  const iniciarNovaConferencia = () => {
+    setErroLeitura('');
+    setMensagemSucessoLocal('');
+    setAlertaDuplicado(null);
+    setRelatorioAtivoId(null);
+    setDadosPdf(null);
+    setNomeArquivo('');
+    setNumeroRelatorioInput('');
+    setDataRelatorioInput(new Date().toISOString().split('T')[0]);
+    setCompetenciaInput(obterMesAtualYM());
+    setNotaFiscalInput('');
+    setStorageUpload({ status: 'idle' });
+    setVinculosManuais({});
+    setAjustesPendentes({
+      datasAjustadas: {},
+      comissoesAjustadas: {},
+      valoresBaseAjustados: {},
+      divergenciasAceitas: {},
+    });
+    setItensSelecionados([]);
+    setFiltroBadge('TODOS');
+    setFiltroEmpresa('TODAS');
+    setBuscaDentroPdf('');
+    setAbaPrincipal('conferencia');
+    setPassoAtivo(1);
   };
 
-  // Processa os itens do PDF cruzando com as vendas do sistema e aplicando os ajustes em rascunho
+  // ──────────────────────────────────────────────────────────
+  // Motor de Conciliação (Regra: data divergente é aviso visual NÃO bloqueante)
+  // ──────────────────────────────────────────────────────────
+
   const itensConciliados = useMemo<ItemConciliacao[]>(() => {
     if (!dadosPdf) return [];
 
@@ -546,7 +696,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         }
       }
 
-      // Caso não encontre pelo PAC, procura uma venda sugerida com mesmo valor de crédito e data próxima ou PAC similar
+      // Sugestão inteligente quando PAC não é localizado
       let vendaSugerida: LancamentoVenda | null = null;
       if (!vendaEncontrada) {
         const candidatasSugestao = vendasPrincipais
@@ -565,7 +715,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             else if (diffDias <= 15) score += 70 - diffDias * 3;
             if (prefixoComum) score += 40;
             if (!v.pac) score += 25;
-            return { venda: v, score, diffDias };
+            return { venda: v, score };
           })
           .filter((c) => c.score > 0)
           .sort((a, b) => b.score - a.score);
@@ -579,10 +729,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         divergencias.push({
           tipo: 'CONTRATO_NAO_ENCONTRADO',
           severidade: 'error',
-          titulo: 'Contrato não localizado',
+          titulo: 'Contrato não encontrado',
           descricao: vendaSugerida
-            ? `PAC ${item.contrato} não cadastrado. Possível correspondência: ${vendaSugerida.cliente} (${obterNomeEmpresa(vendaSugerida.empresaId)} · PAC: ${vendaSugerida.pac || 'Sem PAC'} · Venda: ${formatarData(vendaSugerida.dataVenda)} · ${formatarMoeda(vendaSugerida.valorVenda)}).`
-            : `Nenhum contrato com PAC "${item.contrato}" foi encontrado no sistema. Vincule manualmente ao cliente correspondente.`,
+            ? `PAC ${item.contrato} não localizado. Sugestão: ${vendaSugerida.cliente} (${obterNomeEmpresa(vendaSugerida.empresaId)} · ${formatarMoeda(vendaSugerida.valorVenda)}).`
+            : `Nenhum contrato com PAC "${item.contrato}" localizado no sistema. Vincule manualmente.`,
           valorPdf: item.contrato,
           valorSistema: 'Não cadastrado',
         });
@@ -595,11 +745,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           mesChaveParcela: null,
           divergencias,
           statusConciliacao: 'NAO_ENCONTRADO',
+          badgeStatus: 'NAO_ENCONTRADA',
           podeMarcarRecebido: false,
         };
       }
 
-      // Localiza a N-ésima parcela ativa dentro de projecaoMensal
+      // Localiza a N-ésima parcela ativa
       const mesesAtivos = Object.keys(vendaEncontrada.projecaoMensal || {})
         .filter((m) => {
           const cel = vendaEncontrada!.projecaoMensal[m];
@@ -615,7 +766,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           tipo: 'PARCELA_NAO_ENCONTRADA',
           severidade: 'error',
           titulo: `Parcela ${item.parcela} inexistente`,
-          descricao: `O PDF aponta a parcela ${item.parcela}, mas o contrato de ${vendaEncontrada.cliente} possui apenas ${mesesAtivos.length} parcela(s) ativa(s).`,
+          descricao: `O PDF aponta parcela ${item.parcela}, mas o contrato de ${vendaEncontrada.cliente} possui ${mesesAtivos.length} parcela(s) ativa(s).`,
           valorPdf: `Parcela ${item.parcela}`,
           valorSistema: `Máx: ${mesesAtivos.length}`,
         });
@@ -628,6 +779,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           mesChaveParcela: null,
           divergencias,
           statusConciliacao: 'DIVERGENTE',
+          badgeStatus: 'DIVERGENTE',
           podeMarcarRecebido: false,
         };
       }
@@ -640,13 +792,15 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       const comissaoFilhaSistema = Number((celula.comissaoGerada || 0).toFixed(2));
       const comissaoEspelhoSistema = Number(
         espelhosVinculados
-          .reduce((acc, esp) => acc + (esp.projecaoMensal?.[mesChaveParcela]?.comissaoGerada || 0), 0)
+          .reduce(
+            (acc, esp) => acc + (esp.projecaoMensal?.[mesChaveParcela]?.comissaoGerada || 0),
+            0
+          )
           .toFixed(2)
       );
       const empresaMaeEspelhoId = espelhosVinculados[0]?.empresaId;
       const temEspelhoMae = espelhosVinculados.length > 0 && comissaoEspelhoSistema > 0;
 
-      // Para empresas filhas (ex: Shazam), o PDF da administradora vem com o valor cheio (Tabela Master = Filha + Espelho da Mãe)
       const comissaoSistemaOriginal = Number(
         (comissaoFilhaSistema + comissaoEspelhoSistema).toFixed(2)
       );
@@ -654,15 +808,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       const dataVendaSistemaOriginal = vendaEncontrada.dataVenda || '';
       const jaRecebida = !!celula.recebida;
 
-      // Valores efetivos considerando os ajustes em rascunho (só salvos ao clicar em Receber Parcelas)
       const dataAjustadaISO = corrigirDatasDivergentesAutomaticamente
         ? item.dataVendaISO
         : ajustesPendentes.datasAjustadas?.[item.id];
       const dataVendaSistema = dataAjustadaISO || dataVendaSistemaOriginal;
       const dataAjustadaPendente =
-        !jaRecebida &&
-        !!dataAjustadaISO &&
-        dataAjustadaISO !== dataVendaSistemaOriginal;
+        !jaRecebida && !!dataAjustadaISO && dataAjustadaISO !== dataVendaSistemaOriginal;
 
       const comissaoAjustadaVal = atualizarComissaoParaValorPdf
         ? item.valorComissao
@@ -682,13 +833,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         baseAjustadaVal !== undefined &&
         Math.abs(baseAjustadaVal - valorBaseSistemaOriginal) > 0.05;
 
-      // Se a parcela já está marcada como recebida, não aponta divergências pendentes e bloqueia edição
       if (jaRecebida) {
         divergencias.push({
           tipo: 'PARCELA_JA_RECEBIDA',
           severidade: 'info',
-          titulo: '🔒 Recebido (Bloqueado p/ alteração)',
-          descricao: `Parcela já marcada como recebida${celula.numeroRelatorioRecebimento ? ` no Relatório nº ${celula.numeroRelatorioRecebimento}` : ''}${celula.dataRelatorioRecebimento ? ` em ${formatarData(celula.dataRelatorioRecebimento)}` : ''}.`,
+          titulo: 'Parcela já recebida',
+          descricao: `Recebida anteriormente${celula.numeroRelatorioRecebimento ? ` no Relatório nº ${celula.numeroRelatorioRecebimento}` : ''}${celula.dataRelatorioRecebimento ? ` em ${formatarData(celula.dataRelatorioRecebimento)}` : ''}.`,
           valorPdf: `Doc ${item.numDoc}`,
           valorSistema: celula.numeroRelatorioRecebimento
             ? `Doc ${celula.numeroRelatorioRecebimento}`
@@ -715,11 +865,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           dataVendaSistema: dataVendaSistemaOriginal,
           divergencias,
           statusConciliacao: 'JA_RECEBIDO',
+          badgeStatus: 'IDENTIFICADA',
           podeMarcarRecebido: false,
         };
       }
 
-      // 1. Verifica divergência de Valor da Comissão (se ainda não ajustada/aceita no rascunho)
+      // 1. Divergência de Valor da Comissão (bloqueante até "Usar valor PDF" ou "Manter sistema")
       const difComissao = Number((item.valorComissao - comissaoSistema).toFixed(2));
       const comissaoAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_COMISSAO`];
       if (Math.abs(difComissao) > 0.05 && !comissaoAceita) {
@@ -729,76 +880,72 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         divergencias.push({
           tipo: 'VALOR_COMISSAO_DIVERGENTE',
           severidade: 'warning',
-          titulo: 'Comissão divergente',
-          descricao: `Comissão no PDF (${formatarMoeda(item.valorComissao)}) difere do total no sistema (${formatarMoeda(comissaoSistemaOriginal)}${detalheComposicao}). Diferença: ${difComissao > 0 ? '+' : ''}${formatarMoeda(difComissao)}.`,
+          titulo: 'Valor de comissão divergente',
+          descricao: `PDF: ${formatarMoeda(item.valorComissao)} vs Sistema: ${formatarMoeda(comissaoSistemaOriginal)}${detalheComposicao} (${difComissao > 0 ? '+' : ''}${formatarMoeda(difComissao)}).`,
           valorPdf: formatarMoeda(item.valorComissao),
           valorSistema: formatarMoeda(comissaoSistemaOriginal),
           diferencaValor: difComissao,
         });
       }
 
-      // 2. Verifica divergência de Valor Base (Crédito da Cota)
+      // 2. Divergência de Valor Base (Crédito)
       const difBase = Number((item.valorBase - valorBaseSistema).toFixed(2));
       const baseAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_BASE`];
       if (Math.abs(difBase) > 0.05 && !baseAceita) {
         divergencias.push({
           tipo: 'VALOR_BASE_DIVERGENTE',
           severidade: 'warning',
-          titulo: 'Valor Base (Crédito) divergente',
-          descricao: `Valor Base no PDF (${formatarMoeda(item.valorBase)}) difere do Valor da Cota no sistema (${formatarMoeda(valorBaseSistemaOriginal)}). Diferença: ${difBase > 0 ? '+' : ''}${formatarMoeda(difBase)}.`,
+          titulo: 'Crédito (Valor Base) divergente',
+          descricao: `PDF: ${formatarMoeda(item.valorBase)} vs Sistema: ${formatarMoeda(valorBaseSistemaOriginal)} (${difBase > 0 ? '+' : ''}${formatarMoeda(difBase)}).`,
           valorPdf: formatarMoeda(item.valorBase),
           valorSistema: formatarMoeda(valorBaseSistemaOriginal),
           diferencaValor: difBase,
         });
       }
 
-      // 3. Verifica divergência de Data da Venda
+      // 3. Diferença de Data da Venda — APENAS AVISO VISUAL NÃO BLOQUEANTE
       const dataAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_DATA`];
-      if (
+      const avisoDataDivergente = Boolean(
         dataVendaSistema &&
-        item.dataVendaISO &&
-        dataVendaSistema !== item.dataVendaISO &&
-        !dataAceita
-      ) {
+          item.dataVendaISO &&
+          dataVendaSistema !== item.dataVendaISO &&
+          !dataAceita
+      );
+      if (avisoDataDivergente) {
         divergencias.push({
           tipo: 'DATA_VENDA_DIVERGENTE',
-          severidade: 'warning',
-          titulo: 'Data da Venda divergente',
-          descricao: `Data da venda no PDF (${item.dataVendaBr}) difere da cadastrada no sistema (${formatarData(dataVendaSistemaOriginal)}).`,
+          severidade: 'info',
+          titulo: 'Data de venda diferente (aviso)',
+          descricao: `PDF: ${item.dataVendaBr} vs Sistema: ${formatarData(dataVendaSistemaOriginal)}. Aviso informativo — não bloqueia a baixa.`,
           valorPdf: item.dataVendaBr,
           valorSistema: formatarData(dataVendaSistemaOriginal),
         });
       }
 
-      // 4. Verifica se o contrato ou parcela está Cancelado/Estornado
+      // 4. Contrato ou parcela cancelada/estornada
       const isCancelado =
         vendaEncontrada.statusCliente === 'Cancelado' ||
         statusEfetivo === 'Cancelada' ||
         statusEfetivo === 'Estornada';
       const canceladoAceito = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_CANCELADO`];
-
       if (isCancelado && !canceladoAceito) {
         divergencias.push({
           tipo: 'CONTRATO_CANCELADO',
           severidade: 'error',
-          titulo: 'Contrato/Parcela Cancelada',
-          descricao: `Esta parcela consta como "${statusEfetivo}" (Cliente: ${vendaEncontrada.statusCliente}) no sistema, mas está sendo paga no relatório.`,
+          titulo: 'Contrato/Parcela cancelada',
+          descricao: `No sistema consta como "${statusEfetivo}" (Cliente: ${vendaEncontrada.statusCliente}), mas há comissão no PDF.`,
           valorPdf: 'Comissão Ativa',
           valorSistema: statusEfetivo,
         });
       }
 
-      const temDivergenciaPendente = divergencias.some(
+      // Apenas divergências de valor ou cancelamento bloqueiam (data é NÃO bloqueante)
+      const temDivergenciaBloqueante = divergencias.some(
         (d) =>
           d.tipo === 'VALOR_COMISSAO_DIVERGENTE' ||
           d.tipo === 'VALOR_BASE_DIVERGENTE' ||
-          d.tipo === 'DATA_VENDA_DIVERGENTE' ||
           d.tipo === 'CONTRATO_CANCELADO'
       );
-
-      const statusConciliacao: ItemConciliacao['statusConciliacao'] = temDivergenciaPendente
-        ? 'DIVERGENTE'
-        : 'OK';
 
       return {
         itemPdf: item,
@@ -821,8 +968,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         dataAjustadaPendente,
         comissaoAjustadaPendente,
         baseAjustadaPendente,
+        avisoDataDivergente,
         divergencias,
-        statusConciliacao,
+        statusConciliacao: temDivergenciaBloqueante ? 'DIVERGENTE' : 'OK',
+        badgeStatus: temDivergenciaBloqueante ? 'DIVERGENTE' : 'IDENTIFICADA',
         podeMarcarRecebido: !isCancelado || canceladoAceito,
       };
     });
@@ -834,307 +983,25 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     ajustesPendentes,
     corrigirDatasDivergentesAutomaticamente,
     atualizarComissaoParaValorPdf,
+    obterNomeEmpresa,
   ]);
 
-  // Inicializa seleção padrão e cadastra/atualiza o relatório PDF na barra lateral
-  const aplicarDadosExtraidos = async (dados: DadosRelatorioPDF, origemNome: string) => {
-    const numDoc = dados.numeroDocumento || dados.itens[0]?.numDoc || 'S/N';
-    const dataRec =
-      dados.itens[0]?.dataRelatorioISO ||
-      dados.dataGeracaoISO ||
-      new Date().toISOString().split('T')[0];
+  // ──────────────────────────────────────────────────────────
+  // Resumo consolidado (Empresa + Vendedor + Pendências)
+  // ──────────────────────────────────────────────────────────
 
-    const existente = relatoriosSalvos.find(
-      (r) =>
-        (numDoc !== 'S/N' && r.numeroDocumento === numDoc) ||
-        (r.nomeArquivo === origemNome && Math.abs(r.totalLiquido - (dados.totalLiquido ?? 0)) < 0.05)
-    );
-
-    const vinculosIniciais = existente?.vinculosManuais || {};
-    const ajustesIniciais: AjustesPendentesRelatorioPDF = existente?.ajustesPendentes || {
-      datasAjustadas: {},
-      comissoesAjustadas: {},
-      valoresBaseAjustados: {},
-      divergenciasAceitas: {},
-    };
-    const nfInicial = existente?.notaFiscalInput || '';
-    const idRelatorio =
-      existente?.id ||
-      (numDoc !== 'S/N' ? `rel_pdf_${numDoc.replace(/\D/g, '')}` : `rel_pdf_${Date.now()}`);
-
-    setRelatorioAtivoId(idRelatorio);
-    setDadosPdf(dados);
-    setNomeArquivo(origemNome);
-    setNumeroRelatorioInput(numDoc);
-    setDataRelatorioInput(existente?.dataRecebimentoInput || dataRec);
-    setNotaFiscalInput(nfInicial);
-    setVinculosManuais(vinculosIniciais);
-    setAjustesPendentes(ajustesIniciais);
-    setFiltroAbas('TODOS');
-    setFiltroEmpresa('TODAS');
-    setBuscaDentroPdf('');
-    setMensagemSucessoLocal('');
-
-    const idsParaSelecionar = calcularSelecaoInicial(dados, vinculosIniciais);
-    setItensSelecionados(idsParaSelecionar);
-
-    const novoCadastro: RelatorioComissaoSalvo = {
-      id: idRelatorio,
-      nomeArquivo: origemNome,
-      numeroDocumento: numDoc,
-      codigoPN: dados.codigoPN,
-      nomePN: dados.nomePN,
-      cnpj: dados.cnpj,
-      dataGeracaoISO: dados.dataGeracaoISO,
-      dataGeracaoBr: dados.dataGeracaoBr,
-      dataRecebimentoInput: existente?.dataRecebimentoInput || dataRec,
-      notaFiscalInput: nfInicial,
-      totalValorBase:
-        dados.totalValorBase || dados.itens.reduce((acc, i) => acc + i.valorBase, 0),
-      totalLiquido:
-        dados.totalLiquido || dados.itens.reduce((acc, i) => acc + i.valorComissao, 0),
-      qtdItens: dados.itens.length,
-      dadosPdf: dados,
-      vinculosManuais: vinculosIniciais,
-      ajustesPendentes: ajustesIniciais,
-      processado: existente?.processado || false,
-      dataProcessamento: existente?.dataProcessamento,
-      createdAt: existente?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    const listaAtualizada = await salvarRelatorioPdfSupabase(novoCadastro);
-    setRelatoriosSalvos(listaAtualizada);
-  };
-
-  const handleExcluirRelatorioSalvo = async (id: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    const novaLista = await excluirRelatorioPdfSupabase(id);
-    setRelatoriosSalvos(novaLista);
-    if (relatorioAtivoId === id) {
-      if (novaLista.length > 0) {
-        selecionarRelatorioSalvo(novaLista[0]);
-      } else {
-        setRelatorioAtivoId(null);
-        setDadosPdf(null);
-        setNomeArquivo('');
-        setItensSelecionados([]);
-      }
-    }
-  };
-
-  const handleUploadArquivo = async (file: File) => {
-    setErroLeitura('');
-    setMensagemSucessoLocal('');
-    setCarregando(true);
-    try {
-      const dados = await extrairDadosRelatorioPDF(file);
-      if (dados.itens.length === 0) {
-        setErroLeitura(
-          'Não foi possível identificar linhas de contratos automaticamente neste PDF. Você pode colar o texto do relatório abaixo.'
-        );
-        setMostrarColarTexto(true);
-      } else {
-        await aplicarDadosExtraidos(dados, file.name);
-        setMostrarColarTexto(false);
-      }
-    } catch (err: any) {
-      console.error('Erro ao processar PDF:', err);
-      setErroLeitura('Erro ao ler o arquivo PDF. Tente novamente ou cole o conteúdo textual.');
-      setMostrarColarTexto(true);
-    } finally {
-      setCarregando(false);
-    }
-  };
-
-  const handleProcessarTextoManual = async () => {
-    if (!textoManualInput.trim()) return;
-    setErroLeitura('');
-    setMensagemSucessoLocal('');
-    const dados = analisarTextoRelatorioPDF(textoManualInput);
-    if (dados.itens.length === 0) {
-      setErroLeitura(
-        'Nenhuma linha no padrão do Relatório de Comissão foi encontrada no texto informado.'
-      );
-      return;
-    }
-    await aplicarDadosExtraidos(dados, 'Texto Colado Manualmente');
-    setMostrarColarTexto(false);
-  };
-
-  const handleVincularContratoManual = (itemId: string, venda: LancamentoVenda | null) => {
-    const itemAtual = itensConciliados.find((i) => i.itemPdf.id === itemId);
-    if (itemAtual?.jaRecebidaSistema) return;
-
-    setVinculosManuais((prev) => {
-      const copia = { ...prev };
-      if (venda) {
-        copia[itemId] = venda.id;
-      } else {
-        delete copia[itemId];
-      }
-      atualizarCadastroRelatorioAtivo({ vinculosManuais: copia });
-      return copia;
-    });
-
-    if (venda) {
-      const itemPdf = dadosPdf?.itens.find((it) => it.id === itemId);
-      const mesesAtivos = Object.keys(venda.projecaoMensal || {})
-        .filter((m) => (venda.projecaoMensal[m]?.valorVenda || 0) > 0)
-        .sort();
-      const mesChave = itemPdf ? mesesAtivos[itemPdf.parcela - 1] : undefined;
-      const jaRec = mesChave ? !!venda.projecaoMensal[mesChave]?.recebida : false;
-      if (!jaRec) {
-        setItensSelecionados((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
-      } else {
-        setItensSelecionados((prev) => prev.filter((id) => id !== itemId));
-      }
-    } else {
-      setItensSelecionados((prev) => prev.filter((id) => id !== itemId));
-    }
-  };
-
-  // Funções de ajuste em rascunho (NÃO alteram o banco até clicar em "Receber Parcelas")
-  const handleAjustarDataRascunho = (itemId: string, novaDataISO: string, jaRecebida?: boolean) => {
-    if (jaRecebida || !novaDataISO) return;
-    setAjustesPendentes((prev) => {
-      const novo: AjustesPendentesRelatorioPDF = {
-        ...prev,
-        datasAjustadas: { ...(prev.datasAjustadas || {}), [itemId]: novaDataISO },
-      };
-      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
-      return novo;
-    });
-  };
-
-  const handleAjustarComissaoRascunho = (
-    itemId: string,
-    novoValorComissao: number,
-    jaRecebida?: boolean
-  ) => {
-    if (jaRecebida) return;
-    setAjustesPendentes((prev) => {
-      const novo: AjustesPendentesRelatorioPDF = {
-        ...prev,
-        comissoesAjustadas: { ...(prev.comissoesAjustadas || {}), [itemId]: novoValorComissao },
-      };
-      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
-      return novo;
-    });
-  };
-
-  const handleAjustarValorBaseRascunho = (
-    itemId: string,
-    novoValorBase: number,
-    jaRecebida?: boolean
-  ) => {
-    if (jaRecebida) return;
-    setAjustesPendentes((prev) => {
-      const novo: AjustesPendentesRelatorioPDF = {
-        ...prev,
-        valoresBaseAjustados: { ...(prev.valoresBaseAjustados || {}), [itemId]: novoValorBase },
-      };
-      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
-      return novo;
-    });
-  };
-
-  const handleAceitarDivergenciaMantendoSistema = (
-    chaveDivergencia: string,
-    jaRecebida?: boolean
-  ) => {
-    if (jaRecebida) return;
-    setAjustesPendentes((prev) => {
-      const novo: AjustesPendentesRelatorioPDF = {
-        ...prev,
-        divergenciasAceitas: {
-          ...(prev.divergenciasAceitas || {}),
-          [chaveDivergencia]: true,
-        },
-      };
-      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
-      return novo;
-    });
-  };
-
-  // Resolve todas as divergências pendentes em rascunho (datas, comissões, valores base e vínculos sugeridos)
-  const handleResolverTodasDivergenciasRascunho = () => {
-    const novasDatas = { ...(ajustesPendentes.datasAjustadas || {}) };
-    const novasComissoes = { ...(ajustesPendentes.comissoesAjustadas || {}) };
-    const novasBases = { ...(ajustesPendentes.valoresBaseAjustados || {}) };
-    const novosAceites = { ...(ajustesPendentes.divergenciasAceitas || {}) };
-    const novosVinculos = { ...vinculosManuais };
-
-    for (const ic of itensConciliados) {
-      if (ic.jaRecebidaSistema) continue;
-      const id = ic.itemPdf.id;
-
-      if (!ic.vendaEncontrada && ic.vendaSugerida) {
-        novosVinculos[id] = ic.vendaSugerida.id;
-      }
-
-      for (const div of ic.divergencias) {
-        if (div.tipo === 'DATA_VENDA_DIVERGENTE' && ic.itemPdf.dataVendaISO) {
-          novasDatas[id] = ic.itemPdf.dataVendaISO;
-        } else if (div.tipo === 'VALOR_COMISSAO_DIVERGENTE') {
-          novasComissoes[id] = ic.itemPdf.valorComissao;
-        } else if (div.tipo === 'VALOR_BASE_DIVERGENTE') {
-          novasBases[id] = ic.itemPdf.valorBase;
-        } else if (div.tipo === 'CONTRATO_CANCELADO') {
-          novosAceites[`${id}_CANCELADO`] = true;
-        }
-      }
-    }
-
-    const novoAjustes: AjustesPendentesRelatorioPDF = {
-      datasAjustadas: novasDatas,
-      comissoesAjustadas: novasComissoes,
-      valoresBaseAjustados: novasBases,
-      divergenciasAceitas: novosAceites,
-    };
-
-    setVinculosManuais(novosVinculos);
-    setAjustesPendentes(novoAjustes);
-    atualizarCadastroRelatorioAtivo({
-      vinculosManuais: novosVinculos,
-      ajustesPendentes: novoAjustes,
-    });
-  };
-
-  // Resumo estatístico da conciliação e resumo por empresa dona dos contratos
   const resumo = useMemo(() => {
     const totalItens = itensConciliados.length;
     const totalValorPdf = itensConciliados.reduce((acc, i) => acc + i.itemPdf.valorComissao, 0);
     const totalBasePdf = itensConciliados.reduce((acc, i) => acc + i.itemPdf.valorBase, 0);
 
-    const qtdOk = itensConciliados.filter((i) => i.statusConciliacao === 'OK').length;
-    const qtdDivergente = itensConciliados.filter((i) => i.statusConciliacao === 'DIVERGENTE').length;
-    const qtdNaoEncontrado = itensConciliados.filter(
-      (i) => i.statusConciliacao === 'NAO_ENCONTRADO'
+    const qtdIdentificada = itensConciliados.filter((i) => i.badgeStatus === 'IDENTIFICADA').length;
+    const qtdDivergente = itensConciliados.filter((i) => i.badgeStatus === 'DIVERGENTE').length;
+    const qtdNaoEncontrada = itensConciliados.filter(
+      (i) => i.badgeStatus === 'NAO_ENCONTRADA'
     ).length;
-    const qtdJaRecebido = itensConciliados.filter(
-      (i) => i.statusConciliacao === 'JA_RECEBIDO'
-    ).length;
-    const totalPendencias = qtdDivergente + qtdNaoEncontrado;
-
-    const qtdDatasDivergentes = itensConciliados.filter(
-      (i) =>
-        !i.jaRecebidaSistema &&
-        i.divergencias.some((d) => d.tipo === 'DATA_VENDA_DIVERGENTE')
-    ).length;
-
-    const itensEncontrados = itensConciliados.filter((i) => i.vendaEncontrada && i.mesChaveParcela);
-    const somaComissaoSistemaEncontrados = itensEncontrados.reduce(
-      (acc, i) => acc + (i.comissaoSistema || 0),
-      0
-    );
-    const somaComissaoPdfEncontrados = itensEncontrados.reduce(
-      (acc, i) => acc + i.itemPdf.valorComissao,
-      0
-    );
-    const diferencaLiquidaComissao = Number(
-      (somaComissaoPdfEncontrados - somaComissaoSistemaEncontrados).toFixed(2)
-    );
+    const qtdJaRecebido = itensConciliados.filter((i) => i.jaRecebidaSistema).length;
+    const totalPendencias = qtdDivergente + qtdNaoEncontrada;
 
     const selecionadosValidos = itensConciliados.filter(
       (i) =>
@@ -1147,8 +1014,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       0
     );
 
-    // Resumo detalhado por empresa dona dos contratos (Vertex, Winvest, Shazam, etc.)
-    // Para empresas filhas com venda espelho (ex: Shazam), separa o valor da filha e o diferencial da empresa mãe
     const mapaEmpresas = new Map<
       string,
       {
@@ -1157,16 +1022,15 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         cor: string;
         qtd: number;
         qtdRecebidos: number;
-        valorComissaoPdf: number;
+        valorComissaoFilha: number;
+        valorDiferencialMae: number;
+        valorDiferencialRecebidoMae: number;
         valorComissaoPdfBruto: number;
-        valorComissaoSistema: number;
-        valorDiferencialRepassado: number;
-        valorDiferencialRecebido: number;
         valorBase: number;
       }
     >();
 
-    const obterOuCriarEmpResumo = (empId: string) => {
+    const obterOuCriarEmp = (empId: string) => {
       let item = mapaEmpresas.get(empId);
       if (!item) {
         item = {
@@ -1175,11 +1039,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           cor: obterCorEmpresa(empId),
           qtd: 0,
           qtdRecebidos: 0,
-          valorComissaoPdf: 0,
+          valorComissaoFilha: 0,
+          valorDiferencialMae: 0,
+          valorDiferencialRecebidoMae: 0,
           valorComissaoPdfBruto: 0,
-          valorComissaoSistema: 0,
-          valorDiferencialRepassado: 0,
-          valorDiferencialRecebido: 0,
           valorBase: 0,
         };
         mapaEmpresas.set(empId, item);
@@ -1187,205 +1050,116 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       return item;
     };
 
+    const mapaVendedores = new Map<
+      string,
+      {
+        chave: string;
+        vendedorNome: string;
+        empresaId: string;
+        empresaNome: string;
+        qtd: number;
+        comissaoFilha: number;
+        diferencialMae: number;
+        totalPdf: number;
+      }
+    >();
+
     for (const ic of itensConciliados) {
       const vendaRef = ic.vendaEncontrada || ic.vendaSugerida;
-      if (vendaRef) {
-        const empId = vendaRef.empresaId || 'emp_vertex';
-        const atual = obterOuCriarEmpResumo(empId);
-        const difMae =
-          ic.temEspelhoMae && ic.comissaoEspelhoSistema && ic.comissaoEspelhoSistema > 0
-            ? ic.comissaoEspelhoSistema
-            : 0;
-        const parteFilhaPdf = Number(Math.max(0, ic.itemPdf.valorComissao - difMae).toFixed(2));
-        const parteFilhaSistema =
-          ic.comissaoFilhaSistema !== undefined
-            ? ic.comissaoFilhaSistema
-            : Number(
-                Math.max(0, (ic.comissaoSistema ?? ic.itemPdf.valorComissao) - difMae).toFixed(2)
-              );
+      if (!vendaRef) continue;
 
-        atual.qtd += 1;
-        if (ic.jaRecebidaSistema) atual.qtdRecebidos += 1;
-        atual.valorComissaoPdf = Number((atual.valorComissaoPdf + parteFilhaPdf).toFixed(2));
-        atual.valorComissaoPdfBruto = Number(
-          (atual.valorComissaoPdfBruto + ic.itemPdf.valorComissao).toFixed(2)
-        );
-        atual.valorComissaoSistema = Number(
-          (atual.valorComissaoSistema + parteFilhaSistema).toFixed(2)
-        );
-        atual.valorDiferencialRepassado = Number(
-          (atual.valorDiferencialRepassado + difMae).toFixed(2)
-        );
-        atual.valorBase = Number((atual.valorBase + ic.itemPdf.valorBase).toFixed(2));
+      const empId = vendaRef.empresaId || 'emp_vertex';
+      const empNome = obterNomeEmpresa(empId);
+      const empResumo = obterOuCriarEmp(empId);
+      const difMae =
+        ic.temEspelhoMae && ic.comissaoEspelhoSistema && ic.comissaoEspelhoSistema > 0
+          ? ic.comissaoEspelhoSistema
+          : 0;
+      const parteFilha = Number(Math.max(0, ic.itemPdf.valorComissao - difMae).toFixed(2));
 
-        // Credita o diferencial da tabela Master no card da empresa mãe (ex: Vertex)
-        if (difMae > 0 && ic.empresaMaeEspelhoId && ic.empresaMaeEspelhoId !== empId) {
-          const mae = obterOuCriarEmpResumo(ic.empresaMaeEspelhoId);
-          mae.valorComissaoPdf = Number((mae.valorComissaoPdf + difMae).toFixed(2));
-          mae.valorComissaoPdfBruto = Number((mae.valorComissaoPdfBruto + difMae).toFixed(2));
-          mae.valorComissaoSistema = Number((mae.valorComissaoSistema + difMae).toFixed(2));
-          mae.valorDiferencialRecebido = Number((mae.valorDiferencialRecebido + difMae).toFixed(2));
-        }
+      empResumo.qtd += 1;
+      if (ic.jaRecebidaSistema) empResumo.qtdRecebidos += 1;
+      empResumo.valorComissaoFilha = Number((empResumo.valorComissaoFilha + parteFilha).toFixed(2));
+      empResumo.valorDiferencialMae = Number((empResumo.valorDiferencialMae + difMae).toFixed(2));
+      empResumo.valorComissaoPdfBruto = Number(
+        (empResumo.valorComissaoPdfBruto + ic.itemPdf.valorComissao).toFixed(2)
+      );
+      empResumo.valorBase = Number((empResumo.valorBase + ic.itemPdf.valorBase).toFixed(2));
+
+      if (difMae > 0 && ic.empresaMaeEspelhoId && ic.empresaMaeEspelhoId !== empId) {
+        const mae = obterOuCriarEmp(ic.empresaMaeEspelhoId);
+        mae.valorDiferencialRecebidoMae = Number(
+          (mae.valorDiferencialRecebidoMae + difMae).toFixed(2)
+        );
+      }
+
+      if (ic.vendaEncontrada) {
+        const vendNome = ic.vendaEncontrada.vendedorNome?.trim() || 'Sem vendedor';
+        const chaveVend = `${empId}__${vendNome}`;
+        const vAtual = mapaVendedores.get(chaveVend) || {
+          chave: chaveVend,
+          vendedorNome: vendNome,
+          empresaId: empId,
+          empresaNome: empNome,
+          qtd: 0,
+          comissaoFilha: 0,
+          diferencialMae: 0,
+          totalPdf: 0,
+        };
+        vAtual.qtd += 1;
+        vAtual.comissaoFilha = Number((vAtual.comissaoFilha + parteFilha).toFixed(2));
+        vAtual.diferencialMae = Number((vAtual.diferencialMae + difMae).toFixed(2));
+        vAtual.totalPdf = Number((vAtual.totalPdf + ic.itemPdf.valorComissao).toFixed(2));
+        mapaVendedores.set(chaveVend, vAtual);
       }
     }
+
     const porEmpresa = Array.from(mapaEmpresas.values()).sort(
-      (a, b) => b.valorComissaoPdf - a.valorComissaoPdf
+      (a, b) =>
+        b.valorComissaoFilha +
+        b.valorDiferencialRecebidoMae -
+        (a.valorComissaoFilha + a.valorDiferencialRecebidoMae)
+    );
+    const porVendedor = Array.from(mapaVendedores.values()).sort(
+      (a, b) => b.totalPdf - a.totalPdf
     );
 
     const isRelatorioProcessado =
-      !!relatorioAtivoObj?.processado ||
-      (totalItens > 0 && qtdJaRecebido === totalItens);
+      !!relatorioAtivoObj?.processado || (totalItens > 0 && qtdJaRecebido === totalItens);
 
     return {
       totalItens,
       totalValorPdf,
       totalBasePdf,
-      qtdOk,
+      qtdIdentificada,
       qtdDivergente,
-      qtdNaoEncontrado,
+      qtdNaoEncontrada,
       qtdJaRecebido,
       totalPendencias,
-      qtdDatasDivergentes,
-      somaComissaoSistemaEncontrados,
-      somaComissaoPdfEncontrados,
-      diferencaLiquidaComissao,
       qtdSelecionados: selecionadosValidos.length,
       valorSelecionado,
       porEmpresa,
+      porVendedor,
       isRelatorioProcessado,
     };
-  }, [itensConciliados, itensSelecionados, empresas, relatorioAtivoObj]);
+  }, [
+    itensConciliados,
+    itensSelecionados,
+    obterNomeEmpresa,
+    obterCorEmpresa,
+    relatorioAtivoObj,
+  ]);
 
-  // Mapas rápidos de vendas para cruzar PAC/ID com Cliente/Vendedor na busca global em todos os PDFs
-  const { vendasPorId, vendasPorPacNorm } = useMemo(() => {
-    const porId = new Map<string, LancamentoVenda>();
-    const porPac = new Map<string, LancamentoVenda>();
-    vendas.forEach((v) => {
-      if (v.isVendaEspelho) return;
-      porId.set(v.id, v);
-      const pacNorm = normalizarCodigoContrato(v.pac);
-      if (pacNorm && !porPac.has(pacNorm)) {
-        porPac.set(pacNorm, v);
-      }
-    });
-    return { vendasPorId: porId, vendasPorPacNorm: porPac };
-  }, [vendas]);
-
-  const relatoriosFiltradosGlobal = useMemo(() => {
-    const termoNorm = normalizarTextoBusca(buscaGlobalPdfs);
-    const termoDigitos = buscaGlobalPdfs.replace(/\D/g, '').replace(/^0+/, '');
-
-    if (!termoNorm) {
-      return relatoriosSalvos.map((rel) => ({
-        rel,
-        ocorrencias: [] as {
-          id: string;
-          contrato: string;
-          cliente: string;
-          parcela: number;
-          valorComissao: number;
-        }[],
-        matchMeta: false,
-      }));
-    }
-
-    const resultados: {
-      rel: RelatorioComissaoSalvo;
-      ocorrencias: {
-        id: string;
-        contrato: string;
-        cliente: string;
-        parcela: number;
-        valorComissao: number;
-      }[];
-      matchMeta: boolean;
-    }[] = [];
-
-    relatoriosSalvos.forEach((rel) => {
-      const metaTexto = normalizarTextoBusca(
-        [
-          rel.numeroDocumento,
-          rel.nomeArquivo,
-          rel.nomePN,
-          rel.notaFiscalInput,
-          rel.dataGeracaoBr,
-          rel.dataRecebimentoInput,
-        ]
-          .filter(Boolean)
-          .join(' ')
-      );
-      const matchMeta = metaTexto.includes(termoNorm);
-
-      const itensPdf: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
-      const ocorrencias: {
-        id: string;
-        contrato: string;
-        cliente: string;
-        parcela: number;
-        valorComissao: number;
-      }[] = [];
-
-      itensPdf.forEach((it) => {
-        const vinculoId = rel.vinculosManuais?.[it.id];
-        const vendaRef =
-          (vinculoId ? vendasPorId.get(vinculoId) : undefined) ||
-          vendasPorPacNorm.get(normalizarCodigoContrato(it.contrato));
-
-        const contratoNorm = normalizarCodigoContrato(it.contrato);
-        const pacVendaNorm = normalizarCodigoContrato(vendaRef?.pac);
-
-        const camposTexto = normalizarTextoBusca(
-          [
-            it.contrato,
-            vendaRef?.pac,
-            vendaRef?.cliente,
-            vendaRef?.vendedorNome,
-            vendaRef?.tabela,
-            vendaRef?.administradoraNome,
-            it.grupo,
-            it.cota,
-            it.grupo && it.cota ? `${it.grupo}/${it.cota}` : '',
-            it.descricao,
-            it.tipo,
-            it.repres,
-            it.numDoc,
-            `p${it.parcela}`,
-            String(it.parcela),
-          ]
-            .filter(Boolean)
-            .join(' ')
-        );
-
-        const bateTexto = camposTexto.includes(termoNorm);
-        const bateDigitos =
-          termoDigitos.length >= 3 &&
-          (contratoNorm.includes(termoDigitos) || pacVendaNorm.includes(termoDigitos));
-
-        if (bateTexto || bateDigitos) {
-          ocorrencias.push({
-            id: it.id,
-            contrato: it.contrato,
-            cliente: vendaRef?.cliente || it.descricao || 'Sem vínculo',
-            parcela: it.parcela,
-            valorComissao: it.valorComissao,
-          });
-        }
-      });
-
-      if (matchMeta || ocorrencias.length > 0) {
-        resultados.push({ rel, ocorrencias, matchMeta });
-      }
-    });
-
-    return resultados;
-  }, [relatoriosSalvos, buscaGlobalPdfs, vendasPorId, vendasPorPacNorm]);
+  // ──────────────────────────────────────────────────────────
+  // Filtros e agrupamentos do Passo 2
+  // ──────────────────────────────────────────────────────────
 
   const itensFiltrados = useMemo(() => {
     const termoNorm = normalizarTextoBusca(buscaDentroPdf);
     const termoDigitos = buscaDentroPdf.replace(/\D/g, '').replace(/^0+/, '');
 
     return itensConciliados.filter((i) => {
-      if (filtroAbas !== 'TODOS' && i.statusConciliacao !== filtroAbas) return false;
+      if (filtroBadge !== 'TODOS' && i.badgeStatus !== filtroBadge) return false;
       if (filtroEmpresa !== 'TODAS') {
         const vendaRef = i.vendaEncontrada || i.vendaSugerida;
         const empId = vendaRef ? vendaRef.empresaId || 'emp_vertex' : 'SEM_EMPRESA';
@@ -1408,12 +1182,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             i.itemPdf.cota,
             i.itemPdf.grupo && i.itemPdf.cota ? `${i.itemPdf.grupo}/${i.itemPdf.cota}` : '',
             i.itemPdf.descricao,
-            i.itemPdf.tipo,
-            i.itemPdf.repres,
             i.itemPdf.numDoc,
-            i.itemPdf.dataVendaBr,
             `p${i.itemPdf.parcela}`,
-            String(i.itemPdf.parcela),
           ]
             .filter(Boolean)
             .join(' ')
@@ -1423,12 +1193,526 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         const bateDigitos =
           termoDigitos.length >= 3 &&
           (contratoNorm.includes(termoDigitos) || pacVendaNorm.includes(termoDigitos));
-
         if (!bateTexto && !bateDigitos) return false;
       }
       return true;
     });
-  }, [itensConciliados, filtroAbas, filtroEmpresa, buscaDentroPdf]);
+  }, [itensConciliados, filtroBadge, filtroEmpresa, buscaDentroPdf]);
+
+  // Agrupamento hierárquico: Empresa -> Vendedor (PADRÃO)
+  const gruposEmpresaVendedor = useMemo(() => {
+    const naoEncontrados: ItemConciliacao[] = [];
+    const mapaEmp = new Map<
+      string,
+      {
+        empresaId: string;
+        empresaNome: string;
+        cor: string;
+        qtd: number;
+        qtdPendencias: number;
+        comissaoFilha: number;
+        diferencialMae: number;
+        totalPdf: number;
+        vendedoresMap: Map<
+          string,
+          {
+            vendedorNome: string;
+            qtd: number;
+            qtdPendencias: number;
+            comissaoFilha: number;
+            diferencialMae: number;
+            totalPdf: number;
+            itens: ItemConciliacao[];
+          }
+        >;
+      }
+    >();
+
+    for (const ic of itensFiltrados) {
+      if (!ic.vendaEncontrada) {
+        naoEncontrados.push(ic);
+        continue;
+      }
+      const empId = ic.vendaEncontrada.empresaId || 'emp_vertex';
+      const vendNome = ic.vendaEncontrada.vendedorNome?.trim() || 'Sem vendedor';
+      const difMae =
+        ic.temEspelhoMae && ic.comissaoEspelhoSistema && ic.comissaoEspelhoSistema > 0
+          ? ic.comissaoEspelhoSistema
+          : 0;
+      const parteFilha = Number(Math.max(0, ic.itemPdf.valorComissao - difMae).toFixed(2));
+      const isPend = ic.badgeStatus !== 'IDENTIFICADA';
+
+      let empGrupo = mapaEmp.get(empId);
+      if (!empGrupo) {
+        empGrupo = {
+          empresaId: empId,
+          empresaNome: obterNomeEmpresa(empId),
+          cor: obterCorEmpresa(empId),
+          qtd: 0,
+          qtdPendencias: 0,
+          comissaoFilha: 0,
+          diferencialMae: 0,
+          totalPdf: 0,
+          vendedoresMap: new Map(),
+        };
+        mapaEmp.set(empId, empGrupo);
+      }
+
+      empGrupo.qtd += 1;
+      if (isPend) empGrupo.qtdPendencias += 1;
+      empGrupo.comissaoFilha = Number((empGrupo.comissaoFilha + parteFilha).toFixed(2));
+      empGrupo.diferencialMae = Number((empGrupo.diferencialMae + difMae).toFixed(2));
+      empGrupo.totalPdf = Number((empGrupo.totalPdf + ic.itemPdf.valorComissao).toFixed(2));
+
+      let vendGrupo = empGrupo.vendedoresMap.get(vendNome);
+      if (!vendGrupo) {
+        vendGrupo = {
+          vendedorNome: vendNome,
+          qtd: 0,
+          qtdPendencias: 0,
+          comissaoFilha: 0,
+          diferencialMae: 0,
+          totalPdf: 0,
+          itens: [],
+        };
+        empGrupo.vendedoresMap.set(vendNome, vendGrupo);
+      }
+      vendGrupo.qtd += 1;
+      if (isPend) vendGrupo.qtdPendencias += 1;
+      vendGrupo.comissaoFilha = Number((vendGrupo.comissaoFilha + parteFilha).toFixed(2));
+      vendGrupo.diferencialMae = Number((vendGrupo.diferencialMae + difMae).toFixed(2));
+      vendGrupo.totalPdf = Number((vendGrupo.totalPdf + ic.itemPdf.valorComissao).toFixed(2));
+      vendGrupo.itens.push(ic);
+    }
+
+    const empresasList = Array.from(mapaEmp.values())
+      .map((emp) => ({
+        ...emp,
+        vendedores: Array.from(emp.vendedoresMap.values()).sort((a, b) => b.totalPdf - a.totalPdf),
+      }))
+      .sort((a, b) => b.totalPdf - a.totalPdf);
+
+    return { naoEncontrados, empresasList };
+  }, [itensFiltrados, obterNomeEmpresa, obterCorEmpresa]);
+
+  // Agrupamento: Por Vendedor
+  const gruposPorVendedor = useMemo(() => {
+    const naoEncontrados: ItemConciliacao[] = [];
+    const mapaVend = new Map<
+      string,
+      {
+        vendedorNome: string;
+        empresasNomes: Set<string>;
+        qtd: number;
+        qtdPendencias: number;
+        comissaoFilha: number;
+        diferencialMae: number;
+        totalPdf: number;
+        itens: ItemConciliacao[];
+      }
+    >();
+
+    for (const ic of itensFiltrados) {
+      if (!ic.vendaEncontrada) {
+        naoEncontrados.push(ic);
+        continue;
+      }
+      const vendNome = ic.vendaEncontrada.vendedorNome?.trim() || 'Sem vendedor';
+      const empNome = obterNomeEmpresa(ic.vendaEncontrada.empresaId);
+      const difMae =
+        ic.temEspelhoMae && ic.comissaoEspelhoSistema && ic.comissaoEspelhoSistema > 0
+          ? ic.comissaoEspelhoSistema
+          : 0;
+      const parteFilha = Number(Math.max(0, ic.itemPdf.valorComissao - difMae).toFixed(2));
+      const isPend = ic.badgeStatus !== 'IDENTIFICADA';
+
+      let g = mapaVend.get(vendNome);
+      if (!g) {
+        g = {
+          vendedorNome: vendNome,
+          empresasNomes: new Set<string>(),
+          qtd: 0,
+          qtdPendencias: 0,
+          comissaoFilha: 0,
+          diferencialMae: 0,
+          totalPdf: 0,
+          itens: [],
+        };
+        mapaVend.set(vendNome, g);
+      }
+      g.empresasNomes.add(empNome);
+      g.qtd += 1;
+      if (isPend) g.qtdPendencias += 1;
+      g.comissaoFilha = Number((g.comissaoFilha + parteFilha).toFixed(2));
+      g.diferencialMae = Number((g.diferencialMae + difMae).toFixed(2));
+      g.totalPdf = Number((g.totalPdf + ic.itemPdf.valorComissao).toFixed(2));
+      g.itens.push(ic);
+    }
+
+    const lista = Array.from(mapaVend.values())
+      .map((g) => ({ ...g, empresasLista: Array.from(g.empresasNomes) }))
+      .sort((a, b) => b.totalPdf - a.totalPdf);
+
+    return { naoEncontrados, lista };
+  }, [itensFiltrados, obterNomeEmpresa]);
+
+  // ──────────────────────────────────────────────────────────
+  // Upload de PDF, SHA-256 e Supabase Storage
+  // ──────────────────────────────────────────────────────────
+
+  const detectarAdministradoraPorNome = useCallback(
+    (nomePN?: string): string => {
+      if (!nomePN || administradorasAtivas.length === 0) return '';
+      const norm = normalizarTextoBusca(nomePN);
+      const match = administradorasAtivas.find((a) => {
+        const admNorm = normalizarTextoBusca(a.nome);
+        return admNorm && (norm.includes(admNorm) || admNorm.includes(norm));
+      });
+      return match?.id || '';
+    },
+    [administradorasAtivas]
+  );
+
+  const aplicarDadosExtraidos = async (
+    dados: DadosRelatorioPDF,
+    origemNome: string,
+    arquivoMeta?: {
+      hash?: string;
+      tamanhoBytes?: number;
+      storageBucket?: string;
+      storagePath?: string;
+    }
+  ) => {
+    const numDoc = dados.numeroDocumento || dados.itens[0]?.numDoc || 'S/N';
+    const dataRec =
+      dados.itens[0]?.dataRelatorioISO ||
+      dados.dataGeracaoISO ||
+      new Date().toISOString().split('T')[0];
+    const compDetectada = dataRec.slice(0, 7) || obterMesAtualYM();
+
+    const existente = relatoriosSalvos.find(
+      (r) =>
+        (arquivoMeta?.hash && r.arquivoHash === arquivoMeta.hash) ||
+        (numDoc !== 'S/N' && r.numeroDocumento === numDoc) ||
+        (r.nomeArquivo === origemNome && Math.abs(r.totalLiquido - (dados.totalLiquido ?? 0)) < 0.05)
+    );
+
+    const vinculosIniciais = existente?.vinculosManuais || {};
+    const ajustesIniciais: AjustesPendentesRelatorioPDF = existente?.ajustesPendentes || {
+      datasAjustadas: {},
+      comissoesAjustadas: {},
+      valoresBaseAjustados: {},
+      divergenciasAceitas: {},
+    };
+    const nfInicial = existente?.notaFiscalInput || '';
+    const admIdInicial =
+      administradoraIdInput ||
+      existente?.administradoraId ||
+      detectarAdministradoraPorNome(dados.nomePN);
+    const admNomeInicial = obterNomeAdministradora(
+      admIdInicial,
+      existente?.administradoraNome || dados.nomePN
+    );
+    const idRelatorio =
+      existente?.id ||
+      (numDoc !== 'S/N' ? `rel_pdf_${numDoc.replace(/\D/g, '')}` : `rel_pdf_${Date.now()}`);
+
+    setRelatorioAtivoId(idRelatorio);
+    setDadosPdf(dados);
+    setNomeArquivo(origemNome);
+    setNumeroRelatorioInput(numDoc);
+    setDataRelatorioInput(existente?.dataRecebimentoInput || dataRec);
+    setCompetenciaInput(existente?.competencia || compDetectada);
+    setAdministradoraIdInput(admIdInicial);
+    setNotaFiscalInput(nfInicial);
+    setVinculosManuais(vinculosIniciais);
+    setAjustesPendentes(ajustesIniciais);
+    setFiltroBadge('TODOS');
+    setFiltroEmpresa('TODAS');
+    setBuscaDentroPdf('');
+    setMensagemSucessoLocal('');
+
+    const idsParaSelecionar = calcularSelecaoInicial(dados, vinculosIniciais);
+    setItensSelecionados(idsParaSelecionar);
+
+    const novoCadastro: RelatorioComissaoPdfRegistro = {
+      id: idRelatorio,
+      nomeArquivo: origemNome,
+      numeroDocumento: numDoc,
+      codigoPN: dados.codigoPN,
+      nomePN: dados.nomePN,
+      cnpj: dados.cnpj,
+      dataGeracaoISO: dados.dataGeracaoISO,
+      dataGeracaoBr: dados.dataGeracaoBr,
+      dataRecebimentoInput: existente?.dataRecebimentoInput || dataRec,
+      notaFiscalInput: nfInicial,
+      totalValorBase:
+        dados.totalValorBase || dados.itens.reduce((acc, i) => acc + i.valorBase, 0),
+      totalLiquido:
+        dados.totalLiquido || dados.itens.reduce((acc, i) => acc + i.valorComissao, 0),
+      qtdItens: dados.itens.length,
+      dadosPdf: dados,
+      vinculosManuais: vinculosIniciais,
+      ajustesPendentes: ajustesIniciais,
+      processado: existente?.processado || false,
+      dataProcessamento: existente?.dataProcessamento,
+      empresaId: empresaAtivaId || usuarioLogado?.empresaId || existente?.empresaId,
+      administradoraId: admIdInicial || undefined,
+      administradoraNome: admNomeInicial !== 'Não informada' ? admNomeInicial : undefined,
+      competencia: existente?.competencia || compDetectada,
+      usuarioId: usuarioLogado?.id || existente?.usuarioId,
+      usuarioNome: usuarioLogado?.nome || existente?.usuarioNome,
+      arquivoHash: arquivoMeta?.hash || existente?.arquivoHash,
+      arquivoTamanhoBytes: arquivoMeta?.tamanhoBytes ?? existente?.arquivoTamanhoBytes,
+      storageBucket:
+        arquivoMeta?.storageBucket || existente?.storageBucket || STORAGE_BUCKET_RELATORIOS_PDF,
+      storagePath: arquivoMeta?.storagePath || existente?.storagePath,
+      statusConciliacao: existente?.processado ? 'conciliado' : 'pendente',
+      createdAt: existente?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const listaAtualizada = await salvarRelatorioPdfSupabase(novoCadastro);
+    setRelatoriosSalvos(listaAtualizada);
+    setPassoAtivo(2);
+  };
+
+  const handleUploadArquivo = async (file: File) => {
+    setErroLeitura('');
+    setMensagemSucessoLocal('');
+    setAlertaDuplicado(null);
+    setCarregando(true);
+    setStorageUpload({ status: 'uploading', tamanhoBytes: file.size });
+
+    try {
+      // 1. Calcula SHA-256 e alerta se já existe relatório com o mesmo hash
+      const hash = await calcularHashArquivoPdf(file);
+      const duplicado = relatoriosSalvos.find((r) => r.arquivoHash && r.arquivoHash === hash);
+      if (duplicado) {
+        setAlertaDuplicado(duplicado);
+      }
+
+      // 2. Extrai os itens do PDF
+      const dados = await extrairDadosRelatorioPDF(file);
+      if (dados.itens.length === 0) {
+        setStorageUpload({ status: 'idle', hash, tamanhoBytes: file.size });
+        setErroLeitura(
+          'Não foi possível identificar linhas de contratos automaticamente neste PDF. Você pode usar a opção "Colar texto do relatório" abaixo.'
+        );
+        setMostrarColarTexto(true);
+        return;
+      }
+
+      // 3. Envia o arquivo PDF original para o Supabase Storage
+      const dataRec =
+        dados.itens[0]?.dataRelatorioISO ||
+        dados.dataGeracaoISO ||
+        new Date().toISOString().split('T')[0];
+      const compUpload = competenciaInput || dataRec.slice(0, 7) || obterMesAtualYM();
+      const admIdUpload = administradoraIdInput || detectarAdministradoraPorNome(dados.nomePN);
+
+      const uploadRes = await uploadRelatorioPdfStorage(file, {
+        empresaId: empresaAtivaId || usuarioLogado?.empresaId || 'geral',
+        competencia: compUpload,
+        administradoraId: admIdUpload || undefined,
+        numeroDocumento: dados.numeroDocumento || dados.itens[0]?.numDoc,
+        hash,
+      });
+
+      setStorageUpload({
+        status: uploadRes.ok ? 'ok' : 'erro',
+        bucket: uploadRes.bucket,
+        path: uploadRes.ok ? uploadRes.path : undefined,
+        hash,
+        tamanhoBytes: file.size,
+        erro: uploadRes.ok ? undefined : uploadRes.erro,
+      });
+
+      await aplicarDadosExtraidos(dados, file.name, {
+        hash,
+        tamanhoBytes: file.size,
+        storageBucket: uploadRes.bucket,
+        storagePath: uploadRes.ok ? uploadRes.path : undefined,
+      });
+      setMostrarColarTexto(false);
+    } catch (err: any) {
+      console.error('Erro ao processar PDF:', err);
+      setStorageUpload({ status: 'erro', erro: err?.message });
+      setErroLeitura('Erro ao ler o arquivo PDF. Tente novamente ou use "Colar texto do relatório".');
+      setMostrarColarTexto(true);
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const handleProcessarTextoManual = async () => {
+    if (!textoManualInput.trim()) return;
+    setErroLeitura('');
+    setMensagemSucessoLocal('');
+    setAlertaDuplicado(null);
+    const dados = analisarTextoRelatorioPDF(textoManualInput);
+    if (dados.itens.length === 0) {
+      setErroLeitura(
+        'Nenhuma linha no padrão do Relatório de Comissão foi encontrada no texto informado.'
+      );
+      return;
+    }
+    setStorageUpload({ status: 'idle' });
+    await aplicarDadosExtraidos(dados, 'Texto Colado Manualmente');
+    setMostrarColarTexto(false);
+  };
+
+  // ──────────────────────────────────────────────────────────
+  // Ações de conciliação (vínculo, ajuste 1-clique, próxima pendência)
+  // ──────────────────────────────────────────────────────────
+
+  const handleVincularContratoManual = (itemId: string, venda: LancamentoVenda | null) => {
+    const itemAtual = itensConciliados.find((i) => i.itemPdf.id === itemId);
+    if (itemAtual?.jaRecebidaSistema) return;
+
+    setVinculosManuais((prev) => {
+      const copia = { ...prev };
+      if (venda) copia[itemId] = venda.id;
+      else delete copia[itemId];
+      atualizarCadastroRelatorioAtivo({ vinculosManuais: copia });
+      return copia;
+    });
+
+    if (venda) {
+      const itemPdf = dadosPdf?.itens.find((it) => it.id === itemId);
+      const mesesAtivos = Object.keys(venda.projecaoMensal || {})
+        .filter((m) => (venda.projecaoMensal[m]?.valorVenda || 0) > 0)
+        .sort();
+      const mesChave = itemPdf ? mesesAtivos[itemPdf.parcela - 1] : undefined;
+      const jaRec = mesChave ? !!venda.projecaoMensal[mesChave]?.recebida : false;
+      if (!jaRec) {
+        setItensSelecionados((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
+      } else {
+        setItensSelecionados((prev) => prev.filter((id) => id !== itemId));
+      }
+    } else {
+      setItensSelecionados((prev) => prev.filter((id) => id !== itemId));
+    }
+  };
+
+  const handleUsarValorPdfItem = (ic: ItemConciliacao) => {
+    if (ic.jaRecebidaSistema || resumo.isRelatorioProcessado) return;
+    const id = ic.itemPdf.id;
+    const temDivComissao = ic.divergencias.some((d) => d.tipo === 'VALOR_COMISSAO_DIVERGENTE');
+    const temDivBase = ic.divergencias.some((d) => d.tipo === 'VALOR_BASE_DIVERGENTE');
+
+    setAjustesPendentes((prev) => {
+      const novo: AjustesPendentesRelatorioPDF = {
+        ...prev,
+        comissoesAjustadas: temDivComissao
+          ? { ...(prev.comissoesAjustadas || {}), [id]: ic.itemPdf.valorComissao }
+          : prev.comissoesAjustadas,
+        valoresBaseAjustados: temDivBase
+          ? { ...(prev.valoresBaseAjustados || {}), [id]: ic.itemPdf.valorBase }
+          : prev.valoresBaseAjustados,
+      };
+      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
+      return novo;
+    });
+  };
+
+  const handleManterSistemaItem = (ic: ItemConciliacao) => {
+    if (ic.jaRecebidaSistema || resumo.isRelatorioProcessado) return;
+    const id = ic.itemPdf.id;
+    const novosAceites = { ...(ajustesPendentes.divergenciasAceitas || {}) };
+    for (const d of ic.divergencias) {
+      if (d.tipo === 'VALOR_COMISSAO_DIVERGENTE') novosAceites[`${id}_COMISSAO`] = true;
+      if (d.tipo === 'VALOR_BASE_DIVERGENTE') novosAceites[`${id}_BASE`] = true;
+      if (d.tipo === 'CONTRATO_CANCELADO') novosAceites[`${id}_CANCELADO`] = true;
+    }
+    setAjustesPendentes((prev) => {
+      const novo: AjustesPendentesRelatorioPDF = {
+        ...prev,
+        divergenciasAceitas: novosAceites,
+      };
+      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
+      return novo;
+    });
+  };
+
+  const handleAjustarDataRascunho = (itemId: string, novaDataISO: string, jaRecebida?: boolean) => {
+    if (jaRecebida || !novaDataISO || resumo.isRelatorioProcessado) return;
+    setAjustesPendentes((prev) => {
+      const novo: AjustesPendentesRelatorioPDF = {
+        ...prev,
+        datasAjustadas: { ...(prev.datasAjustadas || {}), [itemId]: novaDataISO },
+      };
+      atualizarCadastroRelatorioAtivo({ ajustesPendentes: novo });
+      return novo;
+    });
+  };
+
+  const handleResolverTodasDivergenciasValor = () => {
+    const novasComissoes = { ...(ajustesPendentes.comissoesAjustadas || {}) };
+    const novasBases = { ...(ajustesPendentes.valoresBaseAjustados || {}) };
+    const novosAceites = { ...(ajustesPendentes.divergenciasAceitas || {}) };
+    const novosVinculos = { ...vinculosManuais };
+
+    for (const ic of itensConciliados) {
+      if (ic.jaRecebidaSistema) continue;
+      const id = ic.itemPdf.id;
+      if (!ic.vendaEncontrada && ic.vendaSugerida) {
+        novosVinculos[id] = ic.vendaSugerida.id;
+      }
+      for (const div of ic.divergencias) {
+        if (div.tipo === 'VALOR_COMISSAO_DIVERGENTE') {
+          novasComissoes[id] = ic.itemPdf.valorComissao;
+        } else if (div.tipo === 'VALOR_BASE_DIVERGENTE') {
+          novasBases[id] = ic.itemPdf.valorBase;
+        } else if (div.tipo === 'CONTRATO_CANCELADO') {
+          novosAceites[`${id}_CANCELADO`] = true;
+        }
+      }
+    }
+
+    const novoAjustes: AjustesPendentesRelatorioPDF = {
+      ...ajustesPendentes,
+      comissoesAjustadas: novasComissoes,
+      valoresBaseAjustados: novasBases,
+      divergenciasAceitas: novosAceites,
+    };
+
+    setVinculosManuais(novosVinculos);
+    setAjustesPendentes(novoAjustes);
+    atualizarCadastroRelatorioAtivo({
+      vinculosManuais: novosVinculos,
+      ajustesPendentes: novoAjustes,
+    });
+    setAnchorOpcoesAvancadas(null);
+  };
+
+  const handleIrParaProximaPendencia = () => {
+    const primeiraPendencia =
+      itensConciliados.find((i) => i.badgeStatus === 'NAO_ENCONTRADA') ||
+      itensConciliados.find((i) => i.badgeStatus === 'DIVERGENTE');
+    if (!primeiraPendencia) return;
+
+    setAbaPrincipal('conferencia');
+    setPassoAtivo(2);
+    setBuscaDentroPdf('');
+    setFiltroEmpresa('TODAS');
+    setFiltroBadge(primeiraPendencia.badgeStatus);
+    setGruposRecolhidos({});
+
+    const targetId = primeiraPendencia.itemPdf.id;
+    setItemDestacadoId(targetId);
+
+    setTimeout(() => {
+      const el = rowRefs.current[targetId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+
+    setTimeout(() => {
+      setItemDestacadoId((prev) => (prev === targetId ? null : prev));
+    }, 2600);
+  };
 
   const handleToggleItem = (id: string) => {
     const item = itensConciliados.find((i) => i.itemPdf.id === id);
@@ -1438,19 +1722,23 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     );
   };
 
-  const handleToggleTodosVisiveis = (marcar: boolean) => {
-    const idsVisiveisValidos = itensFiltrados
+  const handleToggleTodosGrupo = (itensGrupo: ItemConciliacao[], marcar: boolean) => {
+    const idsValidos = itensGrupo
       .filter((i) => i.podeMarcarRecebido && !i.jaRecebidaSistema)
       .map((i) => i.itemPdf.id);
     if (marcar) {
-      setItensSelecionados((prev) => Array.from(new Set([...prev, ...idsVisiveisValidos])));
+      setItensSelecionados((prev) => Array.from(new Set([...prev, ...idsValidos])));
     } else {
-      setItensSelecionados((prev) => prev.filter((id) => !idsVisiveisValidos.includes(id)));
+      setItensSelecionados((prev) => prev.filter((id) => !idsValidos.includes(id)));
     }
   };
 
-  // Efetiva TODAS as alterações e ajustes de divergências + baixa das parcelas no banco (somente com 0 divergências)
+  // ──────────────────────────────────────────────────────────
+  // Confirmação de Baixa em Lote + Atualização da Venda Espelho da Mãe + Arquivamento
+  // ──────────────────────────────────────────────────────────
+
   const handleConfirmarBaixaEmLote = async () => {
+    // Regra 100% vinculação: bloqueado enquanto houver contratos não encontrados ou divergentes
     if (resumo.totalPendencias > 0) return;
 
     const selecionados = itensConciliados.filter(
@@ -1467,35 +1755,31 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     setSalvando(true);
     setErroLeitura('');
     try {
-      const mapaVendasParaAtualizar = new Map<string, LancamentoVenda>();
+      const mapaPrincipais = new Map<string, LancamentoVenda>();
+      const mapaEspelhos = new Map<string, LancamentoVenda>();
+
+      const numRelatorioFinal =
+        numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento || 'S/N';
+      const dataRelatorioFinal =
+        dataRelatorioInput ||
+        dadosPdf?.itens?.[0]?.dataRelatorioISO ||
+        new Date().toISOString().split('T')[0];
 
       for (const itemConc of selecionados) {
         const vendaBase =
-          mapaVendasParaAtualizar.get(itemConc.vendaEncontrada!.id) ||
-          itemConc.vendaEncontrada!;
+          mapaPrincipais.get(itemConc.vendaEncontrada!.id) || itemConc.vendaEncontrada!;
 
         const mesChave = itemConc.mesChaveParcela!;
         const celulaAtual = vendaBase.projecaoMensal[mesChave];
-        // Jamais altera uma parcela que já consta como recebida
         if (!celulaAtual || celulaAtual.recebida) continue;
 
         const idItem = itemConc.itemPdf.id;
-        const numRelatorioFinal =
-          numeroRelatorioInput.trim() || itemConc.itemPdf.numDoc || 'S/N';
-        const dataRelatorioFinal =
-          dataRelatorioInput ||
-          itemConc.itemPdf.dataRelatorioISO ||
-          new Date().toISOString().split('T')[0];
-
         const novoStatusParcela: StatusParcela =
           marcarParcelaPagaAutomaticamente &&
           (celulaAtual.status === 'A vencer' || celulaAtual.status === 'Vencida')
             ? 'Paga'
             : celulaAtual.status;
 
-        // Aplica comissão ajustada no rascunho ou pelo switch global.
-        // Para empresas filhas com venda espelho (ex: Shazam), NUNCA sobrescreve com o valor cheio do PDF:
-        // desconta o diferencial da empresa mãe para preservar a comissão menor definida nas tabelas da filha.
         const comissaoAjustadaItem = ajustesPendentes.comissoesAjustadas?.[idItem];
         const difEspelhoItem =
           itemConc.temEspelhoMae && itemConc.comissaoEspelhoSistema
@@ -1512,7 +1796,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             ? Number(Math.max(0, valorAlvoTotal - difEspelhoItem).toFixed(2))
             : celulaAtual.comissaoGerada;
 
-        // Aplica valor base ajustado no rascunho (se houver)
         const baseAjustadaItem = ajustesPendentes.valoresBaseAjustados?.[idItem];
         const novoValorVenda =
           baseAjustadaItem !== undefined ? baseAjustadaItem : vendaBase.valorVenda;
@@ -1522,6 +1805,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           valorVenda: novoValorVenda,
           status: novoStatusParcela,
           recebida: true,
+          dataRecebimento: dataRelatorioFinal,
           comissaoGerada: novaComissao,
           numeroRelatorioRecebimento: numRelatorioFinal,
           dataRelatorioRecebimento: dataRelatorioFinal,
@@ -1536,7 +1820,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           [mesChave]: novaCelula,
         };
 
-        // Recalcula totalComissoes e totalVendas
         let totalComissoes = vendaBase.totalComissoes;
         let totalVendas = novoValorVenda;
         const teveAjusteComissao =
@@ -1570,12 +1853,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           totalComissoes = calc.totalComissoes;
         }
 
-        // Se foi vinculado manualmente, atualiza o PAC para o contrato do PDF
-        const novoPac = itemConc.vinculoManual
-          ? itemConc.itemPdf.contrato
-          : vendaBase.pac;
-
-        // Aplica data de venda ajustada no rascunho ou pelo switch global
+        const novoPac = itemConc.vinculoManual ? itemConc.itemPdf.contrato : vendaBase.pac;
         const dataAjustadaItem = ajustesPendentes.datasAjustadas?.[idItem];
         const novaDataVenda =
           dataAjustadaItem ||
@@ -1595,33 +1873,144 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           totalComissoes,
         };
 
-        mapaVendasParaAtualizar.set(vendaAtualizada.id, vendaAtualizada);
+        mapaPrincipais.set(vendaAtualizada.id, vendaAtualizada);
+
+        // CORREÇÃO DE BUG CRÍTICO: atualizar TAMBÉM a parcela correspondente na venda espelho da empresa mãe
+        const espelhosDaVenda = vendasEspelhoPorOrigemId.get(vendaBase.id) || [];
+        for (const espelhoOriginal of espelhosDaVenda) {
+          const espelhoBase = mapaEspelhos.get(espelhoOriginal.id) || espelhoOriginal;
+          const celEspAtual = espelhoBase.projecaoMensal?.[mesChave];
+          if (!celEspAtual || celEspAtual.recebida) continue;
+
+          const novaCelulaEspelho = {
+            ...celEspAtual,
+            status: novoStatusParcela,
+            recebida: true,
+            dataRecebimento: dataRelatorioFinal,
+            numeroRelatorioRecebimento: numRelatorioFinal,
+            dataRelatorioRecebimento: dataRelatorioFinal,
+            notaFiscalRecebimento: notaFiscalInput.trim() || celEspAtual.notaFiscalRecebimento,
+            dataPagamentoCliente:
+              celEspAtual.dataPagamentoCliente ||
+              (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
+          };
+
+          const espelhoAtualizado: LancamentoVenda = {
+            ...espelhoBase,
+            pac: novoPac,
+            dataVenda: novaDataVenda,
+            valorVenda: novoValorVenda,
+            numeroRelatorio: numRelatorioFinal,
+            dataRelatorio: dataRelatorioFinal,
+            projecaoMensal: {
+              ...espelhoBase.projecaoMensal,
+              [mesChave]: novaCelulaEspelho,
+            },
+          };
+
+          mapaEspelhos.set(espelhoAtualizado.id, espelhoAtualizado);
+        }
       }
 
-      // Persiste todas as vendas atualizadas no Supabase e no estado global + sessão
-      const vendasAtualizadasLista = Array.from(mapaVendasParaAtualizar.values());
+      // Persiste vendas principais e, em seguida, as vendas espelho correspondentes
+      const principaisLista = Array.from(mapaPrincipais.values());
+      const espelhosLista = Array.from(mapaEspelhos.values());
       const novoMapaSessao: Record<string, LancamentoVenda> = {};
-      for (const vendaUpd of vendasAtualizadasLista) {
+
+      for (const vendaUpd of principaisLista) {
         novoMapaSessao[vendaUpd.id] = vendaUpd;
         await salvarVendaSupabase(vendaUpd);
         onAtualizarVenda(vendaUpd);
       }
 
+      for (const espelhoUpd of espelhosLista) {
+        novoMapaSessao[espelhoUpd.id] = espelhoUpd;
+        await salvarVendaSupabase(espelhoUpd);
+        onAtualizarVenda(espelhoUpd);
+      }
+
       setVendasAtualizadasSessao((prev) => ({ ...prev, ...novoMapaSessao }));
       setItensSelecionados([]);
 
-      // Marca o relatório como PROCESSADO de forma permanente
-      atualizarCadastroRelatorioAtivo({
-        numeroDocumento: numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento || 'S/N',
-        dataRecebimentoInput: dataRelatorioInput,
+      // Monta resumo estruturado (por empresa e por vendedor) e arquiva no Supabase
+      const resumoConciliacaoPayload: RelatorioComissaoPdfResumo = {
+        totalItens: resumo.totalItens,
+        conciliados: resumo.totalItens,
+        pendentes: 0,
+        divergentes: 0,
+        valorConciliado: Number(resumo.totalValorPdf.toFixed(2)),
+        valorDivergente: 0,
+        porEmpresa: resumo.porEmpresa.map((e) => ({
+          id: e.id,
+          nome: e.nome,
+          qtd: e.qtd,
+          comissaoFilha: e.valorComissaoFilha,
+          diferencialMae: e.valorDiferencialMae,
+          diferencialRecebidoMae: e.valorDiferencialRecebidoMae,
+          totalPdf: e.valorComissaoPdfBruto,
+        })),
+        porVendedor: resumo.porVendedor.map((v) => ({
+          vendedor: v.vendedorNome,
+          empresaId: v.empresaId,
+          empresaNome: v.empresaNome,
+          qtd: v.qtd,
+          comissaoFilha: v.comissaoFilha,
+          diferencialMae: v.diferencialMae,
+          totalPdf: v.totalPdf,
+        })),
+      };
+
+      const admNomeFinal = obterNomeAdministradora(
+        administradoraIdInput,
+        dadosPdf?.nomePN
+      );
+
+      const registroFinal: RelatorioComissaoPdfRegistro = {
+        ...(relatorioAtivoObj || {
+          id: relatorioAtivoId || `rel_pdf_${Date.now()}`,
+          nomeArquivo: nomeArquivo || `Relatorio_${numRelatorioFinal}.pdf`,
+          numeroDocumento: numRelatorioFinal,
+          totalValorBase: resumo.totalBasePdf,
+          totalLiquido: resumo.totalValorPdf,
+          qtdItens: resumo.totalItens,
+          dadosPdf,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }),
+        numeroDocumento: numRelatorioFinal,
+        dataRecebimentoInput: dataRelatorioFinal,
         notaFiscalInput: notaFiscalInput.trim(),
         vinculosManuais,
         ajustesPendentes,
         processado: true,
         dataProcessamento: new Date().toISOString(),
-      });
+        empresaId: empresaAtivaId || usuarioLogado?.empresaId || relatorioAtivoObj?.empresaId,
+        administradoraId: administradoraIdInput || undefined,
+        administradoraNome: admNomeFinal !== 'Não informada' ? admNomeFinal : undefined,
+        competencia: competenciaInput || dataRelatorioFinal.slice(0, 7),
+        usuarioId: usuarioLogado?.id || relatorioAtivoObj?.usuarioId,
+        usuarioNome: usuarioLogado?.nome || relatorioAtivoObj?.usuarioNome,
+        storageBucket:
+          storageUpload.bucket ||
+          relatorioAtivoObj?.storageBucket ||
+          STORAGE_BUCKET_RELATORIOS_PDF,
+        storagePath: storageUpload.path || relatorioAtivoObj?.storagePath,
+        arquivoHash: storageUpload.hash || relatorioAtivoObj?.arquivoHash,
+        arquivoTamanhoBytes: storageUpload.tamanhoBytes ?? relatorioAtivoObj?.arquivoTamanhoBytes,
+        statusConciliacao: 'conciliado',
+        resumoConciliacao: resumoConciliacaoPayload,
+        updatedAt: new Date().toISOString(),
+      };
 
-      const msg = `✅ Relatório nº ${numeroRelatorioInput || dadosPdf?.numeroDocumento || ''} PROCESSADO! ${selecionados.length} parcela(s) de ${vendasAtualizadasLista.length} contrato(s) marcada(s) como Recebida(s) e bloqueada(s).`;
+      const listaAtualizada = await salvarRelatorioPdfSupabase(registroFinal);
+      setRelatoriosSalvos(listaAtualizada);
+      setRelatorioAtivoId(registroFinal.id);
+
+      const sufixoEspelhos =
+        espelhosLista.length > 0
+          ? ` (+ ${espelhosLista.length} espelho(s) da empresa mãe sincronizado(s))`
+          : '';
+      const msg = `Relatório nº ${numRelatorioFinal} concluído! ${selecionados.length} parcela(s) baixada(s) em ${principaisLista.length} contrato(s)${sufixoEspelhos}.`;
       setMensagemSucessoLocal(msg);
       onSucesso?.(msg);
     } catch (err: any) {
@@ -1634,112 +2023,900 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     }
   };
 
-  // Exporta PDF de Auditoria
-  const handleExportarRelatorioDivergenciasPDF = () => {
+  // ──────────────────────────────────────────────────────────
+  // Ações da Aba 2 (Download PDF original + Excluir + Exportar Auditoria)
+  // ──────────────────────────────────────────────────────────
+
+  const handleBaixarPdfOriginal = async (rel: RelatorioComissaoPdfRegistro) => {
+    if (!rel.storagePath) return;
+    setBaixandoPdfId(rel.id);
+    setErroLeitura('');
+    try {
+      const url = await obterUrlDownloadRelatorioPdf(
+        rel.storageBucket || STORAGE_BUCKET_RELATORIOS_PDF,
+        rel.storagePath
+      );
+      if (!url) {
+        setErroLeitura(
+          'Não foi possível gerar o link de download do PDF original. Verifique se o bucket "relatorios-adm-pdfs" está configurado no Supabase.'
+        );
+        return;
+      }
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      setErroLeitura('Erro ao obter link de download do PDF original.');
+    } finally {
+      setBaixandoPdfId(null);
+    }
+  };
+
+  const handleExcluirRelatorioSalvo = async (rel: RelatorioComissaoPdfRegistro) => {
+    if (
+      !window.confirm(
+        `Remover o relatório nº ${rel.numeroDocumento || 'S/N'} (${rel.nomeArquivo}) da biblioteca de PDFs arquivados?`
+      )
+    ) {
+      return;
+    }
+    const novaLista = await excluirRelatorioPdfSupabase(rel.id);
+    setRelatoriosSalvos(novaLista);
+    if (relatorioAtivoId === rel.id) {
+      iniciarNovaConferencia();
+    }
+  };
+
+  const handleExportarAuditoriaPDF = () => {
     if (!dadosPdf) return;
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(16);
-    doc.setTextColor(99, 102, 241);
+    doc.setFontSize(15);
+    doc.setTextColor(37, 99, 235);
     doc.text(
-      `APEX - Auditoria e Conciliação de Relatório de Comissão (Doc nº ${numeroRelatorioInput || dadosPdf.numeroDocumento || '—'})`,
+      `APEX - Conferência de Relatório de Comissão (Doc nº ${numeroRelatorioInput || dadosPdf.numeroDocumento || '—'})`,
       14,
       15
     );
-
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);
     doc.text(
-      `Parceiro: ${dadosPdf.nomePN || 'Vertex Soluções Financeiras'} | Status: ${resumo.isRelatorioProcessado ? 'PROCESSADO' : 'NÃO PROCESSADO'} | Data: ${formatarData(dataRelatorioInput)} | Total PDF: ${formatarMoeda(resumo.totalValorPdf)}`,
+      `Administradora: ${obterNomeAdministradora(administradoraIdInput, dadosPdf.nomePN)} | Competência: ${formatarCompetencia(competenciaInput)} | Data: ${formatarData(dataRelatorioInput)} | Total PDF: ${formatarMoeda(resumo.totalValorPdf)}`,
       14,
-      22
+      21.5
     );
 
     const headers = [
       'Contrato (PAC)',
       'Empresa',
-      'Cliente no Sistema',
-      'Parcela',
-      'Venda (PDF / Sist.)',
-      'Valor Base (PDF / Sist.)',
+      'Vendedor',
+      'Cliente',
+      'Parc.',
       'Comissão PDF',
-      'Comissão Sistema',
-      'Diferença',
-      'Status / Divergências',
+      'Filha / Dif. Mãe',
+      'Status',
     ];
 
     const rows = itensConciliados.map((ic) => {
-      const dif =
-        ic.comissaoSistema !== undefined
-          ? ic.itemPdf.valorComissao - ic.comissaoSistema
-          : 0;
-      const textosDiv =
-        ic.divergencias.length > 0
-          ? ic.divergencias.map((d) => `• ${d.titulo}: ${d.descricao}`).join('\n')
-          : 'OK - Conciliado sem divergências';
-
+      const difMae = ic.temEspelhoMae ? ic.comissaoEspelhoSistema || 0 : 0;
+      const filha = ic.comissaoFilhaSistema ?? ic.comissaoSistema ?? 0;
       return [
-        `${ic.itemPdf.contrato}\n(Gr: ${ic.itemPdf.grupo} / Cota: ${ic.itemPdf.cota})`,
-        ic.vendaEncontrada
-          ? obterNomeEmpresa(ic.vendaEncontrada.empresaId)
-          : ic.vendaSugerida
-          ? `Sug.: ${obterNomeEmpresa(ic.vendaSugerida.empresaId)}`
-          : '—',
-        ic.vendaEncontrada ? ic.vendaEncontrada.cliente : 'NÃO ENCONTRADO',
+        ic.itemPdf.contrato,
+        ic.vendaEncontrada ? obterNomeEmpresa(ic.vendaEncontrada.empresaId) : '—',
+        ic.vendaEncontrada?.vendedorNome || '—',
+        ic.vendaEncontrada ? ic.vendaEncontrada.cliente : 'Não encontrado',
         `${ic.itemPdf.parcela}${ic.vendaEncontrada ? `/${ic.vendaEncontrada.qtdParcelas}` : ''}`,
-        `${ic.itemPdf.dataVendaBr}\nSist: ${ic.dataVendaSistema ? formatarData(ic.dataVendaSistema) : '—'}`,
-        `${formatarMoeda(ic.itemPdf.valorBase)}\nSist: ${ic.valorBaseSistema !== undefined ? formatarMoeda(ic.valorBaseSistema) : '—'}`,
         formatarMoeda(ic.itemPdf.valorComissao),
-        ic.comissaoSistema !== undefined
-          ? ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0 && ic.vendaEncontrada
-            ? `${formatarMoeda(ic.comissaoSistema)}\n(${obterNomeEmpresa(ic.vendaEncontrada.empresaId)}: ${formatarMoeda(ic.comissaoFilhaSistema || 0)} + Dif.: ${formatarMoeda(ic.comissaoEspelhoSistema || 0)})`
-            : formatarMoeda(ic.comissaoSistema)
+        ic.vendaEncontrada
+          ? difMae > 0
+            ? `${formatarMoeda(filha)} + Dif: ${formatarMoeda(difMae)}`
+            : formatarMoeda(filha)
           : '—',
-        ic.comissaoSistema !== undefined
-          ? `${dif > 0 ? '+' : ''}${formatarMoeda(dif)}`
-          : '—',
-        textosDiv,
+        ic.badgeStatus === 'IDENTIFICADA'
+          ? ic.jaRecebidaSistema
+            ? 'Identificada (Já recebida)'
+            : 'Identificada'
+          : ic.badgeStatus === 'DIVERGENTE'
+          ? 'Divergente'
+          : 'Não encontrada',
       ];
     });
 
     autoTable(doc, {
-      startY: 28,
+      startY: 27,
       head: [headers],
       body: rows,
       theme: 'grid',
-      headStyles: {
-        fillColor: [99, 102, 241],
-        textColor: [255, 255, 255],
-        fontSize: 8,
-        fontStyle: 'bold',
-      },
-      bodyStyles: {
-        fontSize: 7.5,
-        valign: 'middle',
-      },
-      columnStyles: {
-        0: { cellWidth: 26 },
-        1: { cellWidth: 20, halign: 'center' },
-        2: { cellWidth: 32 },
-        3: { cellWidth: 13, halign: 'center' },
-        4: { cellWidth: 24, halign: 'center' },
-        5: { cellWidth: 29, halign: 'right' },
-        6: { cellWidth: 22, halign: 'right' },
-        7: { cellWidth: 22, halign: 'right' },
-        8: { cellWidth: 20, halign: 'right' },
-        9: { cellWidth: 60 },
-      },
+      headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontSize: 8 },
+      bodyStyles: { fontSize: 7.5 },
       margin: { left: 14, right: 14 },
     });
-
-    doc.save(`conciliacao_relatorio_${numeroRelatorioInput || 'comissao'}.pdf`);
+    doc.save(`conferencia_pdf_${numeroRelatorioInput || 'comissao'}.pdf`);
+    setAnchorOpcoesAvancadas(null);
   };
 
-  const conteudoModal = (
-    <>
-      {/* Input oculto para Upload de PDF */}
+  // Relatórios filtrados na Aba 2 (PDFs Arquivados)
+  const relatoriosArquivadosFiltrados = useMemo(() => {
+    const termoNorm = normalizarTextoBusca(buscaArquivados);
+    return relatoriosSalvos.filter((rel) => {
+      const statusInfo = obterStatusRelatorioSalvo(rel);
+      if (filtroStatusArquivados === 'CONCLUIDO' && !statusInfo.isProcessado) return false;
+      if (filtroStatusArquivados === 'PENDENTE' && statusInfo.isProcessado) return false;
+      if (filtroAdmArquivados !== 'TODAS' && (rel.administradoraId || '') !== filtroAdmArquivados) {
+        return false;
+      }
+      if (!termoNorm) return true;
+
+      const textoBusca = normalizarTextoBusca(
+        [
+          rel.numeroDocumento,
+          rel.nomeArquivo,
+          rel.administradoraNome,
+          rel.nomePN,
+          rel.competencia,
+          formatarCompetencia(rel.competencia),
+          rel.notaFiscalInput,
+          rel.usuarioNome,
+          rel.dataRecebimentoInput,
+          rel.dataGeracaoBr,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      );
+      if (textoBusca.includes(termoNorm)) return true;
+
+      // Também busca por PAC dentro dos itens do PDF
+      const itens: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
+      return itens.some((it) => normalizarTextoBusca(it.contrato).includes(termoNorm));
+    });
+  }, [
+    relatoriosSalvos,
+    buscaArquivados,
+    filtroStatusArquivados,
+    filtroAdmArquivados,
+    obterStatusRelatorioSalvo,
+  ]);
+
+  // ──────────────────────────────────────────────────────────
+  // Renderização de tabela de parcelas reutilizável (todos os 3 modos)
+  // ──────────────────────────────────────────────────────────
+
+  const toggleGrupo = (chave: string) => {
+    setGruposRecolhidos((prev) => ({ ...prev, [chave]: !prev[chave] }));
+  };
+
+  const renderBadgeStatus = (ic: ItemConciliacao) => {
+    if (ic.badgeStatus === 'IDENTIFICADA') {
+      return (
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <Chip
+            size="small"
+            icon={<CheckCircleIcon sx={{ fontSize: '14px !important' }} />}
+            label="Identificada"
+            sx={{
+              borderRadius: '6px',
+              fontWeight: 700,
+              fontSize: '0.72rem',
+              bgcolor: alpha(theme.palette.success.main, 0.14),
+              color: theme.palette.success.main,
+              border: `1px solid ${alpha(theme.palette.success.main, 0.35)}`,
+            }}
+          />
+          {ic.jaRecebidaSistema && (
+            <Tooltip title="Parcela já marcada como recebida anteriormente">
+              <Chip
+                size="small"
+                icon={<LockIcon sx={{ fontSize: '12px !important' }} />}
+                label="Já recebida"
+                variant="outlined"
+                sx={{
+                  borderRadius: '6px',
+                  height: 22,
+                  fontSize: '0.66rem',
+                  fontWeight: 600,
+                  color: 'text.secondary',
+                  borderColor: theme.palette.divider,
+                }}
+              />
+            </Tooltip>
+          )}
+        </Stack>
+      );
+    }
+
+    if (ic.badgeStatus === 'DIVERGENTE') {
+      const temDivValor = ic.divergencias.some(
+        (d) => d.tipo === 'VALOR_COMISSAO_DIVERGENTE' || d.tipo === 'VALOR_BASE_DIVERGENTE'
+      );
+      const temCancelado = ic.divergencias.some((d) => d.tipo === 'CONTRATO_CANCELADO');
+      const descricaoTooltip = ic.divergencias
+        .filter((d) => d.tipo !== 'DATA_VENDA_DIVERGENTE')
+        .map((d) => `${d.titulo}: ${d.descricao}`)
+        .join(' | ');
+
+      return (
+        <Stack spacing={0.6} sx={{ alignItems: 'flex-start' }}>
+          <Tooltip title={descricaoTooltip} arrow placement="left">
+            <Chip
+              size="small"
+              icon={<WarningAmberIcon sx={{ fontSize: '14px !important' }} />}
+              label="Divergente"
+              sx={{
+                borderRadius: '6px',
+                fontWeight: 700,
+                fontSize: '0.72rem',
+                bgcolor: alpha(theme.palette.warning.main, 0.16),
+                color: theme.palette.warning.dark,
+                border: `1px solid ${alpha(theme.palette.warning.main, 0.4)}`,
+              }}
+            />
+          </Tooltip>
+          {!ic.jaRecebidaSistema && !resumo.isRelatorioProcessado && (
+            <Stack direction="row" spacing={0.6} sx={{ flexWrap: 'wrap' }}>
+              {temDivValor && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="warning"
+                  onClick={() => handleUsarValorPdfItem(ic)}
+                  sx={{
+                    borderRadius: '6px',
+                    py: 0.2,
+                    px: 1,
+                    minHeight: 24,
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    textTransform: 'none',
+                  }}
+                >
+                  Usar valor PDF
+                </Button>
+              )}
+              {(temDivValor || temCancelado) && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => handleManterSistemaItem(ic)}
+                  sx={{
+                    borderRadius: '6px',
+                    py: 0.2,
+                    px: 1,
+                    minHeight: 24,
+                    fontSize: '0.68rem',
+                    fontWeight: 600,
+                    textTransform: 'none',
+                    borderColor: theme.palette.divider,
+                  }}
+                >
+                  Manter sistema
+                </Button>
+              )}
+            </Stack>
+          )}
+        </Stack>
+      );
+    }
+
+    // NAO_ENCONTRADA
+    return (
+      <Stack spacing={0.6} sx={{ alignItems: 'flex-start' }}>
+        <Chip
+          size="small"
+          icon={<CancelIcon sx={{ fontSize: '14px !important' }} />}
+          label="Não encontrada"
+          sx={{
+            borderRadius: '6px',
+            fontWeight: 700,
+            fontSize: '0.72rem',
+            bgcolor: alpha(theme.palette.error.main, 0.14),
+            color: theme.palette.error.main,
+            border: `1px solid ${alpha(theme.palette.error.main, 0.35)}`,
+          }}
+        />
+        {ic.vendaSugerida && !resumo.isRelatorioProcessado && (
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            startIcon={<LinkIcon sx={{ fontSize: '14px !important' }} />}
+            onClick={() => handleVincularContratoManual(ic.itemPdf.id, ic.vendaSugerida)}
+            sx={{
+              borderRadius: '6px',
+              py: 0.25,
+              px: 1,
+              minHeight: 24,
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              textTransform: 'none',
+            }}
+          >
+            Vincular contrato
+          </Button>
+        )}
+      </Stack>
+    );
+  };
+
+  const renderTabelaParcelas = (
+    itensTabela: ItemConciliacao[],
+    mostrarColunaEmpresaVendedor: boolean
+  ) => {
+    const elegiveis = itensTabela.filter((i) => i.podeMarcarRecebido && !i.jaRecebidaSistema);
+    const todosMarcados =
+      elegiveis.length > 0 && elegiveis.every((i) => itensSelecionados.includes(i.itemPdf.id));
+    const algumMarcado =
+      elegiveis.some((i) => itensSelecionados.includes(i.itemPdf.id)) && !todosMarcados;
+
+    return (
+      <TableContainer>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell
+                padding="checkbox"
+                sx={{ bgcolor: alpha(theme.palette.action.hover, 0.45), width: 42 }}
+              >
+                <Checkbox
+                  size="small"
+                  disabled={resumo.isRelatorioProcessado || elegiveis.length === 0}
+                  checked={todosMarcados}
+                  indeterminate={algumMarcado}
+                  onChange={(e) => handleToggleTodosGrupo(itensTabela, e.target.checked)}
+                />
+              </TableCell>
+              <TableCell
+                sx={{
+                  bgcolor: alpha(theme.palette.action.hover, 0.45),
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                }}
+              >
+                Contrato / Cota
+              </TableCell>
+              {mostrarColunaEmpresaVendedor && (
+                <TableCell
+                  sx={{
+                    bgcolor: alpha(theme.palette.action.hover, 0.45),
+                    fontWeight: 700,
+                    fontSize: '0.7rem',
+                    textTransform: 'uppercase',
+                    color: 'text.secondary',
+                  }}
+                >
+                  Empresa / Vendedor
+                </TableCell>
+              )}
+              <TableCell
+                sx={{
+                  bgcolor: alpha(theme.palette.action.hover, 0.45),
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                }}
+              >
+                Cliente no Sistema
+              </TableCell>
+              <TableCell
+                align="center"
+                sx={{
+                  bgcolor: alpha(theme.palette.action.hover, 0.45),
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                }}
+              >
+                Parcela / Data
+              </TableCell>
+              <TableCell
+                align="right"
+                sx={{
+                  bgcolor: alpha(theme.palette.action.hover, 0.45),
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                }}
+              >
+                Comissão PDF
+              </TableCell>
+              <TableCell
+                align="right"
+                sx={{
+                  bgcolor: alpha(theme.palette.action.hover, 0.45),
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                }}
+              >
+                Sistema (Filha + Mãe)
+              </TableCell>
+              <TableCell
+                sx={{
+                  bgcolor: alpha(theme.palette.action.hover, 0.45),
+                  fontWeight: 700,
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                  minWidth: 210,
+                }}
+              >
+                Status & Ação
+              </TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {itensTabela.map((ic) => {
+              const { itemPdf, vendaEncontrada, vendaSugerida } = ic;
+              const isChecked = itensSelecionados.includes(itemPdf.id);
+              const destacado = itemDestacadoId === itemPdf.id;
+              const difComissao =
+                ic.comissaoSistema !== undefined
+                  ? Number((itemPdf.valorComissao - ic.comissaoSistema).toFixed(2))
+                  : 0;
+              const temDifValor =
+                ic.badgeStatus === 'DIVERGENTE' && Math.abs(difComissao) > 0.05;
+              const temDifBase = ic.divergencias.some((d) => d.tipo === 'VALOR_BASE_DIVERGENTE');
+
+              const bgRow = destacado
+                ? alpha(theme.palette.warning.main, 0.22)
+                : ic.badgeStatus === 'NAO_ENCONTRADA'
+                ? alpha(theme.palette.error.main, 0.05)
+                : ic.badgeStatus === 'DIVERGENTE'
+                ? alpha(theme.palette.warning.main, 0.05)
+                : ic.jaRecebidaSistema
+                ? alpha(theme.palette.success.main, 0.04)
+                : 'transparent';
+
+              return (
+                <TableRow
+                  key={itemPdf.id}
+                  ref={(el) => {
+                    rowRefs.current[itemPdf.id] = el;
+                  }}
+                  hover
+                  sx={{
+                    bgcolor: bgRow,
+                    transition: 'background-color 0.25s ease',
+                  }}
+                >
+                  <TableCell padding="checkbox">
+                    {ic.jaRecebidaSistema ? (
+                      <Tooltip title="Parcela já recebida">
+                        <Box sx={{ display: 'inline-flex', p: 0.75, color: 'success.main' }}>
+                          <LockIcon sx={{ fontSize: 16 }} />
+                        </Box>
+                      </Tooltip>
+                    ) : (
+                      <Checkbox
+                        size="small"
+                        disabled={!ic.podeMarcarRecebido || resumo.isRelatorioProcessado}
+                        checked={isChecked}
+                        onChange={() => handleToggleItem(itemPdf.id)}
+                      />
+                    )}
+                  </TableCell>
+
+                  {/* Contrato / Cota */}
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.8rem' }}>
+                      {itemPdf.contrato}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      Gr {itemPdf.grupo || '—'} · Cota {itemPdf.cota || '—'}
+                    </Typography>
+                  </TableCell>
+
+                  {/* Empresa / Vendedor (apenas quando pedido) */}
+                  {mostrarColunaEmpresaVendedor && (
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      {vendaEncontrada ? (
+                        <Box>
+                          <Chip
+                            size="small"
+                            label={obterNomeEmpresa(vendaEncontrada.empresaId)}
+                            sx={{
+                              borderRadius: '6px',
+                              height: 20,
+                              fontWeight: 700,
+                              fontSize: '0.68rem',
+                              bgcolor: alpha(obterCorEmpresa(vendaEncontrada.empresaId), 0.14),
+                              color: obterCorEmpresa(vendaEncontrada.empresaId),
+                            }}
+                          />
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ display: 'block', mt: 0.25 }}
+                          >
+                            {vendaEncontrada.vendedorNome || 'Sem vendedor'}
+                          </Typography>
+                        </Box>
+                      ) : (
+                        <Typography variant="caption" color="text.disabled">
+                          Não vinculada
+                        </Typography>
+                      )}
+                    </TableCell>
+                  )}
+
+                  {/* Cliente no Sistema */}
+                  <TableCell sx={{ minWidth: 230 }}>
+                    {vendaEncontrada && (ic.jaRecebidaSistema || !ic.vinculoManual) ? (
+                      <Box>
+                        <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.8rem' }}>
+                          {vendaEncontrada.cliente}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {vendaEncontrada.tabela} · Crédito {formatarMoeda(ic.valorBaseSistema ?? vendaEncontrada.valorVenda)}
+                        </Typography>
+                        {temDifBase && (
+                          <Typography
+                            variant="caption"
+                            sx={{ display: 'block', color: 'warning.main', fontWeight: 700 }}
+                          >
+                            Crédito PDF: {formatarMoeda(itemPdf.valorBase)}
+                          </Typography>
+                        )}
+                      </Box>
+                    ) : (
+                      <Stack spacing={0.5}>
+                        <Autocomplete
+                          size="small"
+                          disabled={!!ic.jaRecebidaSistema || resumo.isRelatorioProcessado}
+                          options={vendasPrincipais}
+                          value={vendaEncontrada}
+                          getOptionLabel={(opt) =>
+                            `[${obterNomeEmpresa(opt.empresaId)}] ${opt.cliente} ${opt.pac ? `(PAC ${opt.pac})` : '(Sem PAC)'} · ${formatarMoeda(opt.valorVenda)}`
+                          }
+                          onChange={(_, novaVenda) =>
+                            handleVincularContratoManual(itemPdf.id, novaVenda)
+                          }
+                          renderInput={(params) => (
+                            <TextField
+                              {...params}
+                              placeholder="Selecionar contrato no sistema..."
+                              size="small"
+                              sx={{ '& .MuiInputBase-root': { fontSize: '0.75rem', borderRadius: '6px' } }}
+                            />
+                          )}
+                        />
+                        {!vendaEncontrada && vendaSugerida && (
+                          <Typography variant="caption" color="primary.main" sx={{ fontWeight: 600 }}>
+                            Sugestão: {vendaSugerida.cliente} ({obterNomeEmpresa(vendaSugerida.empresaId)} ·{' '}
+                            {formatarMoeda(vendaSugerida.valorVenda)})
+                          </Typography>
+                        )}
+                      </Stack>
+                    )}
+                  </TableCell>
+
+                  {/* Parcela & Aviso visual não bloqueante de Data */}
+                  <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
+                    <Chip
+                      size="small"
+                      label={
+                        vendaEncontrada
+                          ? `${itemPdf.parcela}/${vendaEncontrada.qtdParcelas}`
+                          : `${itemPdf.parcela}ª`
+                      }
+                      sx={{
+                        borderRadius: '6px',
+                        height: 22,
+                        fontWeight: 700,
+                        fontSize: '0.72rem',
+                        bgcolor: alpha(theme.palette.primary.main, 0.12),
+                        color: theme.palette.primary.main,
+                      }}
+                    />
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: 'block', mt: 0.25 }}
+                    >
+                      {itemPdf.dataVendaBr}
+                    </Typography>
+                    {ic.avisoDataDivergente && (
+                      <Tooltip
+                        title={`Aviso informativo (não bloqueante): data da venda no sistema é ${formatarData(ic.dataVendaSistemaOriginal)} e no PDF é ${itemPdf.dataVendaBr}. Clique para alinhar se desejar.`}
+                        arrow
+                      >
+                        <Box
+                          onClick={() =>
+                            handleAjustarDataRascunho(
+                              itemPdf.id,
+                              itemPdf.dataVendaISO,
+                              ic.jaRecebidaSistema
+                            )
+                          }
+                          sx={{
+                            mt: 0.3,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 0.3,
+                            px: 0.6,
+                            py: 0.1,
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                            bgcolor: alpha(theme.palette.info.main, 0.12),
+                            color: theme.palette.info.main,
+                            fontSize: '0.64rem',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <InfoOutlinedIcon sx={{ fontSize: 12 }} />
+                          Sist: {formatarData(ic.dataVendaSistemaOriginal)}
+                        </Box>
+                      </Tooltip>
+                    )}
+                  </TableCell>
+
+                  {/* Comissão PDF */}
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    <Typography
+                      variant="body2"
+                      sx={{ fontWeight: 800, fontSize: '0.82rem', color: 'primary.main' }}
+                    >
+                      {formatarMoeda(itemPdf.valorComissao)}
+                    </Typography>
+                  </TableCell>
+
+                  {/* Comissão Sistema (Filha vs Diferencial Mãe) */}
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {ic.comissaoSistema !== undefined ? (
+                      <Box>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 800,
+                            fontSize: '0.82rem',
+                            color: temDifValor ? 'warning.main' : 'success.main',
+                          }}
+                        >
+                          {formatarMoeda(ic.comissaoSistema)}
+                        </Typography>
+                        {ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0 && vendaEncontrada && (
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ display: 'block', fontSize: '0.66rem' }}
+                          >
+                            Filha {formatarMoeda(ic.comissaoFilhaSistema || 0)} + Mãe{' '}
+                            {formatarMoeda(ic.comissaoEspelhoSistema || 0)}
+                          </Typography>
+                        )}
+                        {temDifValor && (
+                          <Typography
+                            variant="caption"
+                            sx={{ display: 'block', color: 'error.main', fontWeight: 700 }}
+                          >
+                            Dif: {difComissao > 0 ? '+' : ''}
+                            {formatarMoeda(difComissao)}
+                          </Typography>
+                        )}
+                        {ic.comissaoAjustadaPendente && (
+                          <Typography
+                            variant="caption"
+                            sx={{ display: 'block', color: 'success.main', fontWeight: 700 }}
+                          >
+                            Ajustado p/ PDF
+                          </Typography>
+                        )}
+                      </Box>
+                    ) : (
+                      <Typography variant="caption" color="text.disabled">
+                        —
+                      </Typography>
+                    )}
+                  </TableCell>
+
+                  {/* Status & Ações */}
+                  <TableCell>{renderBadgeStatus(ic)}</TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    );
+  };
+
+  // ──────────────────────────────────────────────────────────
+  // Metadados compactos (usado no Passo 1 após selecionar e no topo do Passo 2)
+  // ──────────────────────────────────────────────────────────
+
+  const renderBarraMetadados = () => (
+    <Paper
+      elevation={0}
+      sx={{
+        p: 1.75,
+        borderRadius: '10px',
+        border: `1px solid ${theme.palette.divider}`,
+        bgcolor: theme.palette.background.paper,
+      }}
+    >
+      <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <FormControl fullWidth size="small" disabled={resumo.isRelatorioProcessado}>
+            <InputLabel>Administradora</InputLabel>
+            <Select
+              label="Administradora"
+              value={administradoraIdInput}
+              onChange={(e) => {
+                const admId = e.target.value;
+                setAdministradoraIdInput(admId);
+                const admNome = obterNomeAdministradora(admId, dadosPdf?.nomePN);
+                atualizarCadastroRelatorioAtivo({
+                  administradoraId: admId || undefined,
+                  administradoraNome: admNome !== 'Não informada' ? admNome : undefined,
+                });
+              }}
+              sx={{ borderRadius: '8px' }}
+            >
+              <MenuItem value="">
+                <em>Não informada</em>
+              </MenuItem>
+              {administradorasAtivas.map((adm) => (
+                <MenuItem key={adm.id} value={adm.id}>
+                  {adm.nome}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Grid>
+
+        <Grid size={{ xs: 6, sm: 3, md: 2 }}>
+          <TextField
+            label="Competência"
+            type="month"
+            size="small"
+            fullWidth
+            disabled={resumo.isRelatorioProcessado}
+            value={competenciaInput}
+            onChange={(e) => {
+              setCompetenciaInput(e.target.value);
+              atualizarCadastroRelatorioAtivo({ competencia: e.target.value });
+            }}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' } }}
+          />
+        </Grid>
+
+        <Grid size={{ xs: 6, sm: 3, md: 2.5 }}>
+          <TextField
+            label="Nº Relatório"
+            size="small"
+            fullWidth
+            required
+            disabled={resumo.isRelatorioProcessado}
+            value={numeroRelatorioInput}
+            onChange={(e) => {
+              setNumeroRelatorioInput(e.target.value);
+              atualizarCadastroRelatorioAtivo({ numeroDocumento: e.target.value });
+            }}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' } }}
+          />
+        </Grid>
+
+        <Grid size={{ xs: 6, sm: 6, md: 2.25 }}>
+          <TextField
+            label="Data Relatório"
+            type="date"
+            size="small"
+            fullWidth
+            required
+            disabled={resumo.isRelatorioProcessado}
+            value={dataRelatorioInput}
+            onChange={(e) => {
+              setDataRelatorioInput(e.target.value);
+              atualizarCadastroRelatorioAtivo({ dataRecebimentoInput: e.target.value });
+            }}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' } }}
+          />
+        </Grid>
+
+        <Grid size={{ xs: 6, sm: 6, md: 2.25 }}>
+          <TextField
+            label="NF (opcional)"
+            size="small"
+            fullWidth
+            placeholder="Ex: NF 1042"
+            disabled={resumo.isRelatorioProcessado}
+            value={notaFiscalInput}
+            onChange={(e) => {
+              setNotaFiscalInput(e.target.value);
+              atualizarCadastroRelatorioAtivo({ notaFiscalInput: e.target.value });
+            }}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' } }}
+          />
+        </Grid>
+      </Grid>
+
+      {dadosPdf && (
+        <Stack
+          direction="row"
+          spacing={1}
+          useFlexGap
+          sx={{ mt: 1.25, pt: 1.25, borderTop: `1px solid ${theme.palette.divider}`, alignItems: 'center', flexWrap: 'wrap' }}
+        >
+          <Chip
+            size="small"
+            icon={<PictureAsPdfIcon sx={{ fontSize: '15px !important' }} />}
+            label={nomeArquivo || `Relatório ${numeroRelatorioInput}`}
+            variant="outlined"
+            sx={{ borderRadius: '6px', fontWeight: 600 }}
+          />
+          {storageUpload.status === 'ok' && (
+            <Chip
+              size="small"
+              icon={<CloudDoneIcon sx={{ fontSize: '14px !important' }} />}
+              label="PDF original arquivado no Storage"
+              sx={{
+                borderRadius: '6px',
+                fontWeight: 600,
+                fontSize: '0.72rem',
+                bgcolor: alpha(theme.palette.success.main, 0.12),
+                color: theme.palette.success.main,
+              }}
+            />
+          )}
+          {storageUpload.status === 'erro' && (
+            <Tooltip title={storageUpload.erro || 'Não foi possível enviar ao Storage'}>
+              <Chip
+                size="small"
+                icon={<CloudOffIcon sx={{ fontSize: '14px !important' }} />}
+                label="Storage indisponível (salvo localmente)"
+                sx={{
+                  borderRadius: '6px',
+                  fontWeight: 600,
+                  fontSize: '0.72rem',
+                  bgcolor: alpha(theme.palette.warning.main, 0.14),
+                  color: theme.palette.warning.dark,
+                }}
+              />
+            </Tooltip>
+          )}
+          {dadosPdf.nomePN && (
+            <Typography variant="caption" color="text.secondary">
+              PN: <strong>{dadosPdf.nomePN}</strong>
+              {dadosPdf.cnpj ? ` · CNPJ ${dadosPdf.cnpj}` : ''}
+            </Typography>
+          )}
+          <Box sx={{ flex: 1 }} />
+          <Button
+            size="small"
+            variant="text"
+            startIcon={<UploadFileIcon />}
+            onClick={() => fileInputRef.current?.click()}
+            sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '6px' }}
+          >
+            Trocar PDF
+          </Button>
+        </Stack>
+      )}
+    </Paper>
+  );
+
+  // ──────────────────────────────────────────────────────────
+  // Conteúdo Principal (2 Abas)
+  // ──────────────────────────────────────────────────────────
+
+  const conteudoPrincipal = (
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        minHeight: 0,
+        bgcolor: theme.palette.background.default,
+      }}
+    >
+      {/* Input oculto para seleção de PDF */}
       <input
         ref={fileInputRef}
         type="file"
@@ -1752,774 +2929,796 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         }}
       />
 
-      {/* Header */}
+      {/* Cabeçalho + Navegação de 2 Abas */}
       <Box
         sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          px: 2.5,
-          py: 1.25,
-          borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-          bgcolor: isDark ? '#111827' : '#f8fafc',
+          px: { xs: 2, md: 3 },
+          pt: 2,
+          pb: 0,
+          bgcolor: theme.palette.background.paper,
+          borderBottom: `1px solid ${theme.palette.divider}`,
           flexShrink: 0,
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          <Box
-            sx={{
-              p: 1,
-              borderRadius: 2,
-              background: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%)',
-              color: '#fff',
-              display: 'flex',
-            }}
-          >
-            <FactCheckIcon />
-          </Box>
-          <Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2 }}>
-              <Typography
-                variant="h6"
-                sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 800, lineHeight: 1.2 }}
-              >
-                Central de Relatórios de Comissão (PDF)
-              </Typography>
-              {dadosPdf && (
-                <Chip
-                  size="small"
-                  icon={
-                    resumo.isRelatorioProcessado ? (
-                      <CheckCircleIcon sx={{ fontSize: '14px !important' }} />
-                    ) : (
-                      <HourglassEmptyIcon sx={{ fontSize: '14px !important' }} />
-                    )
-                  }
-                  label={resumo.isRelatorioProcessado ? 'Processado' : 'Não Processado'}
-                  sx={{
-                    fontWeight: 800,
-                    fontSize: '0.72rem',
-                    bgcolor: resumo.isRelatorioProcessado
-                      ? 'rgba(16, 185, 129, 0.16)'
-                      : 'rgba(245, 158, 11, 0.16)',
-                    color: resumo.isRelatorioProcessado ? '#10b981' : '#f59e0b',
-                    border: `1px solid ${
-                      resumo.isRelatorioProcessado
-                        ? 'rgba(16, 185, 129, 0.4)'
-                        : 'rgba(245, 158, 11, 0.4)'
-                    }`,
-                  }}
-                />
-              )}
-            </Box>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 500 }}>
-              Selecione um relatório na barra lateral, resolva as divergências pendentes e clique em "Receber Parcelas"
-            </Typography>
-          </Box>
-        </Box>
-
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2 }}>
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<UploadFileIcon />}
-            onClick={() => fileInputRef.current?.click()}
-            sx={{
-              borderRadius: 2,
-              fontWeight: 700,
-              textTransform: 'none',
-              background: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%)',
-            }}
-          >
-            Carregar PDF
-          </Button>
-          {embedded ? (
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={onClose}
-              disabled={salvando}
-              sx={{
-                borderRadius: 2,
-                fontWeight: 600,
-                textTransform: 'none',
-                borderColor: isDark ? '#334155' : '#cbd5e1',
-                color: 'text.secondary',
-                '&:hover': {
-                  borderColor: '#0ea5e9',
-                  color: '#0ea5e9',
-                  bgcolor: 'rgba(14, 165, 233, 0.08)',
-                },
-              }}
-            >
-              Voltar ao Dashboard
-            </Button>
-          ) : (
-            <IconButton onClick={onClose} disabled={salvando} size="small">
-              <CloseIcon />
-            </IconButton>
-          )}
-        </Box>
-      </Box>
-
-      {/* Corpo com Barra Lateral Esquerda + Painel Principal Direito */}
-      <Box
-        sx={{
-          p: 0,
-          display: 'flex',
-          flexDirection: { xs: 'column', md: 'row' },
-          overflow: 'hidden',
-          flex: 1,
-          minHeight: 0,
-        }}
-      >
-        {/* BARRA LATERAL ESQUERDA: Lista de todos os PDFs Carregados (recolhível para maximizar espaço) */}
-        <Box
-          sx={{
-            width: { xs: '100%', md: barraLateralPdfRecolhida ? 48 : 260 },
-            flexShrink: 0,
-            borderRight: { md: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}` },
-            borderBottom: { xs: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`, md: 'none' },
-            bgcolor: isDark ? '#0b0f19' : '#f8fafc',
-            display: 'flex',
-            flexDirection: 'column',
-            maxHeight: { xs: barraLateralPdfRecolhida ? 48 : 220, md: '100%' },
-            transition: 'width 0.2s ease',
-            overflow: 'hidden',
-          }}
+        <Stack
+          direction="row"
+          spacing={2}
+          sx={{ mb: 1.5, alignItems: 'center', justifyContent: 'space-between' }}
         >
-          {/* Cabeçalho da Barra Lateral */}
-          <Box
-            sx={{
-              p: barraLateralPdfRecolhida ? 1 : 1.5,
-              borderBottom: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: barraLateralPdfRecolhida ? 'center' : 'stretch',
-              gap: 1,
-            }}
-          >
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <Box
               sx={{
+                width: 40,
+                height: 40,
+                borderRadius: '10px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: barraLateralPdfRecolhida ? 'center' : 'space-between',
-                width: '100%',
+                justifyContent: 'center',
+                bgcolor: alpha(theme.palette.primary.main, 0.12),
+                color: theme.palette.primary.main,
               }}
             >
-              {!barraLateralPdfRecolhida && (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, minWidth: 0 }}>
-                  <FolderSpecialIcon sx={{ color: '#0ea5e9', fontSize: 18 }} />
-                  <Typography
-                    variant="subtitle2"
-                    noWrap
-                    sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 800, fontSize: '0.8rem' }}
-                  >
-                    PDFs Carregados ({relatoriosSalvos.length})
-                  </Typography>
-                </Box>
-              )}
-              <Tooltip
-                title={
-                  barraLateralPdfRecolhida
-                    ? 'Expandir lista de PDFs'
-                    : 'Recolher lista para ampliar a tabela'
-                }
-                placement="right"
+              <FactCheckIcon />
+            </Box>
+            <Box>
+              <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.2 }}>
+                Conciliação de Relatórios PDF
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Confira de quem são as parcelas, valide divergências e arquive o PDF original da administradora
+              </Typography>
+            </Box>
+          </Stack>
+
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            {abaPrincipal === 'conferencia' && dadosPdf && (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<UploadFileIcon />}
+                onClick={iniciarNovaConferencia}
+                sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
               >
-                <IconButton
-                  size="small"
-                  onClick={() => setBarraLateralPdfRecolhida((prev) => !prev)}
-                  sx={{
-                    p: 0.4,
-                    color: 'text.secondary',
-                    bgcolor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)',
-                    '&:hover': { color: '#0ea5e9', bgcolor: 'rgba(14,165,233,0.1)' },
-                  }}
-                >
-                  {barraLateralPdfRecolhida ? (
-                    <ChevronRightIcon sx={{ fontSize: 18 }} />
-                  ) : (
-                    <ChevronLeftIcon sx={{ fontSize: 18 }} />
-                  )}
-                </IconButton>
-              </Tooltip>
-            </Box>
-
-            {!barraLateralPdfRecolhida && (
-              <>
-                <Button
-                  fullWidth
-                  variant="contained"
-                  size="small"
-                  startIcon={<UploadFileIcon />}
-                  onClick={() => fileInputRef.current?.click()}
-                  sx={{
-                    borderRadius: 2,
-                    fontWeight: 700,
-                    py: 0.7,
-                    textTransform: 'none',
-                    background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
-                  }}
-                >
-                  + Carregar Novo PDF
-                </Button>
-
-                {/* Busca global em TODOS os PDFs carregados */}
-                {relatoriosSalvos.length > 0 && (
-                  <Box sx={{ mt: 1 }}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      value={buscaGlobalPdfs}
-                      onChange={(e) => setBuscaGlobalPdfs(e.target.value)}
-                      placeholder="Buscar PAC ou cliente em todos os PDFs..."
-                      slotProps={{
-                        input: {
-                          startAdornment: (
-                            <InputAdornment position="start">
-                              <SearchIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-                            </InputAdornment>
-                          ),
-                          endAdornment: buscaGlobalPdfs ? (
-                            <InputAdornment position="end">
-                              <IconButton
-                                size="small"
-                                onClick={() => setBuscaGlobalPdfs('')}
-                                sx={{ p: 0.25 }}
-                              >
-                                <CloseIcon sx={{ fontSize: 14 }} />
-                              </IconButton>
-                            </InputAdornment>
-                          ) : undefined,
-                          sx: {
-                            fontSize: '0.74rem',
-                            borderRadius: 2,
-                            bgcolor: isDark ? '#111827' : '#ffffff',
-                          },
-                        },
-                      }}
-                    />
-                    {buscaGlobalPdfs.trim() && (
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          display: 'block',
-                          mt: 0.5,
-                          fontSize: '0.67rem',
-                          fontWeight: 700,
-                          color: relatoriosFiltradosGlobal.length > 0 ? '#0ea5e9' : '#ef4444',
-                        }}
-                      >
-                        {relatoriosFiltradosGlobal.length} de {relatoriosSalvos.length} PDF(s) com ocorrência
-                      </Typography>
-                    )}
-                  </Box>
-                )}
-              </>
+                Novo PDF
+              </Button>
             )}
-          </Box>
-
-          {/* Lista de Relatórios PDF na Barra Lateral */}
-          {!barraLateralPdfRecolhida && (
-          <Box
-            sx={{
-              flex: 1,
-              overflowY: 'auto',
-              p: 1.25,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 1,
-            }}
-          >
-            {relatoriosSalvos.length === 0 ? (
-              <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>
-                <PictureAsPdfIcon sx={{ fontSize: 36, color: 'text.disabled', mb: 1 }} />
-                <Typography variant="caption" sx={{ display: 'block', fontWeight: 600 }}>
-                  Nenhum relatório PDF carregado ainda.
-                </Typography>
-                <Typography variant="caption" sx={{ color: 'text.disabled', fontSize: '0.68rem' }}>
-                  Clique em "+ Carregar Novo PDF" acima para importar.
-                </Typography>
-              </Box>
-            ) : relatoriosFiltradosGlobal.length === 0 ? (
-              <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>
-                <SearchIcon sx={{ fontSize: 32, color: 'text.disabled', mb: 0.8 }} />
-                <Typography variant="caption" sx={{ display: 'block', fontWeight: 700 }}>
-                  Nenhum PDF encontrado para "{buscaGlobalPdfs}"
-                </Typography>
-                <Button
-                  size="small"
-                  onClick={() => setBuscaGlobalPdfs('')}
-                  sx={{ mt: 0.8, textTransform: 'none', fontSize: '0.72rem', fontWeight: 700 }}
-                >
-                  Limpar busca
-                </Button>
-              </Box>
-            ) : (
-              relatoriosFiltradosGlobal.map(({ rel, ocorrencias }) => {
-                const isSelecionado = rel.id === relatorioAtivoId;
-                const statusInfo = obterStatusRelatorioSalvo(rel);
-
-                return (
-                  <Paper
-                    key={rel.id}
-                    elevation={0}
-                    onClick={() => selecionarRelatorioSalvo(rel)}
-                    sx={{
-                      p: 1.5,
-                      borderRadius: 2,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                      border: isSelecionado
-                        ? '2px solid #0ea5e9'
-                        : `1px solid ${isDark ? '#1e293b' : '#cbd5e1'}`,
-                      bgcolor: isSelecionado
-                        ? isDark
-                          ? 'rgba(14, 165, 233, 0.12)'
-                          : 'rgba(14, 165, 233, 0.08)'
-                        : isDark
-                        ? '#111827'
-                        : '#ffffff',
-                      '&:hover': {
-                        borderColor: '#0ea5e9',
-                      },
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        justifyContent: 'space-between',
-                        gap: 0.8,
-                        mb: 0.6,
-                      }}
-                    >
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, minWidth: 0 }}>
-                        <PictureAsPdfIcon
-                          sx={{
-                            color: statusInfo.isProcessado
-                              ? '#10b981'
-                              : isSelecionado
-                              ? '#0ea5e9'
-                              : 'text.secondary',
-                            fontSize: 20,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            fontWeight: 800,
-                            fontSize: '0.82rem',
-                            fontFamily: 'Outfit, sans-serif',
-                            color: isSelecionado ? '#0ea5e9' : 'text.primary',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          Doc nº {rel.numeroDocumento || 'S/N'}
-                        </Typography>
-                      </Box>
-
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.3 }}>
-                        <Chip
-                          size="small"
-                          label={statusInfo.isProcessado ? 'Processado' : 'Não Processado'}
-                          sx={{
-                            height: 20,
-                            fontSize: '0.62rem',
-                            fontWeight: 800,
-                            bgcolor: statusInfo.isProcessado
-                              ? 'rgba(16, 185, 129, 0.16)'
-                              : 'rgba(245, 158, 11, 0.15)',
-                            color: statusInfo.isProcessado ? '#10b981' : '#f59e0b',
-                          }}
-                        />
-                        <Tooltip title="Remover relatório da lista">
-                          <IconButton
-                            size="small"
-                            onClick={(e) => handleExcluirRelatorioSalvo(rel.id, e)}
-                            sx={{
-                              p: 0.3,
-                              color: 'text.disabled',
-                              '&:hover': { color: '#ef4444', bgcolor: 'rgba(239,68,68,0.08)' },
-                            }}
-                          >
-                            <DeleteIcon sx={{ fontSize: 15 }} />
-                          </IconButton>
-                        </Tooltip>
-                      </Box>
-                    </Box>
-
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        color: 'text.secondary',
-                        fontSize: '0.68rem',
-                        display: 'block',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        mb: 0.4,
-                      }}
-                    >
-                      {rel.nomeArquivo}
-                    </Typography>
-
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        mt: 0.5,
-                        pt: 0.5,
-                        borderTop: `1px dashed ${isDark ? '#1e293b' : '#e2e8f0'}`,
-                      }}
-                    >
-                      <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.68rem' }}>
-                        {rel.dataGeracaoBr || formatarData(rel.dataRecebimentoInput)} ·{' '}
-                        {statusInfo.recebidosCount}/{statusInfo.totalItens} rec.
-                      </Typography>
-                      <Typography
-                        variant="caption"
-                        sx={{ fontWeight: 800, fontSize: '0.73rem', color: '#0ea5e9' }}
-                      >
-                        {formatarMoeda(rel.totalLiquido)}
-                      </Typography>
-                    </Box>
-
-                    {/* Prévia das ocorrências quando há busca global ativa */}
-                    {buscaGlobalPdfs.trim() && ocorrencias.length > 0 && (
-                      <Box
-                        sx={{
-                          mt: 0.8,
-                          pt: 0.7,
-                          borderTop: `1px solid ${isDark ? 'rgba(14,165,233,0.22)' : 'rgba(14,165,233,0.2)'}`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 0.4,
-                        }}
-                      >
-                        <Typography
-                          variant="caption"
-                          sx={{
-                            fontSize: '0.64rem',
-                            fontWeight: 800,
-                            color: '#0ea5e9',
-                            letterSpacing: 0.2,
-                          }}
-                        >
-                          {ocorrencias.length} {ocorrencias.length === 1 ? 'ocorrência encontrada' : 'ocorrências encontradas'}:
-                        </Typography>
-                        {ocorrencias.slice(0, 3).map((oc) => (
-                          <Box
-                            key={oc.id}
-                            sx={{
-                              px: 0.7,
-                              py: 0.35,
-                              borderRadius: 1,
-                              bgcolor: isDark ? 'rgba(14,165,233,0.1)' : 'rgba(14,165,233,0.07)',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 0.5,
-                            }}
-                          >
-                            <Box sx={{ minWidth: 0 }}>
-                              <Typography
-                                variant="caption"
-                                noWrap
-                                sx={{
-                                  display: 'block',
-                                  fontWeight: 700,
-                                  fontSize: '0.67rem',
-                                  color: 'text.primary',
-                                  lineHeight: 1.2,
-                                }}
-                              >
-                                {oc.cliente}
-                              </Typography>
-                              <Typography
-                                variant="caption"
-                                noWrap
-                                sx={{
-                                  display: 'block',
-                                  fontSize: '0.62rem',
-                                  color: 'text.secondary',
-                                  lineHeight: 1.2,
-                                }}
-                              >
-                                PAC {oc.contrato} · P{oc.parcela}
-                              </Typography>
-                            </Box>
-                            <Typography
-                              variant="caption"
-                              sx={{
-                                fontWeight: 800,
-                                fontSize: '0.66rem',
-                                color: '#10b981',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {formatarMoeda(oc.valorComissao)}
-                            </Typography>
-                          </Box>
-                        ))}
-                        {ocorrencias.length > 3 && (
-                          <Typography
-                            variant="caption"
-                            sx={{ fontSize: '0.63rem', color: 'text.secondary', fontWeight: 600 }}
-                          >
-                            +{ocorrencias.length - 3} outra(s) ocorrência(s) neste PDF
-                          </Typography>
-                        )}
-                      </Box>
-                    )}
-                  </Paper>
-                );
-              })
-            )}
-          </Box>
-          )}
-        </Box>
-
-        {/* PAINEL PRINCIPAL DIREITO: Detalhes do Relatório Selecionado */}
-        <Box
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            p: 1.75,
-            overflowY: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 1.5,
-          }}
-        >
-          {!dadosPdf ? (
-            <Box
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) handleUploadArquivo(f);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              sx={{
-                border: `2px dashed ${isDark ? '#334155' : '#94a3b8'}`,
-                borderRadius: 3,
-                p: 6,
-                my: 'auto',
-                textAlign: 'center',
-                cursor: 'pointer',
-                bgcolor: isDark ? 'rgba(30, 41, 59, 0.4)' : 'rgba(248, 250, 252, 0.8)',
-                transition: 'all 0.2s ease',
-                '&:hover': {
-                  borderColor: '#0ea5e9',
-                  bgcolor: isDark ? 'rgba(14, 165, 233, 0.06)' : 'rgba(14, 165, 233, 0.04)',
-                },
-              }}
-            >
-              {carregando ? (
-                <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5 }}>
-                  <CircularProgress size={42} sx={{ color: '#0ea5e9' }} />
-                  <Typography variant="subtitle1" sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif' }}>
-                    Lendo e analisando os contratos do PDF...
-                  </Typography>
-                </Box>
-              ) : (
-                <>
-                  <PictureAsPdfIcon sx={{ fontSize: 54, color: '#0ea5e9', mb: 1 }} />
-                  <Typography variant="h6" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 800, mb: 0.5 }}>
-                    Clique para carregar ou arraste o PDF do Relatório de Comissão
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2.5 }}>
-                    Todos os PDFs carregados ficam disponíveis na barra lateral esquerda com status Processado / Não Processado
-                  </Typography>
-                  <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-                    <Button
-                      variant="contained"
-                      startIcon={<UploadFileIcon />}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        fileInputRef.current?.click();
-                      }}
-                      sx={{
-                        borderRadius: 2,
-                        fontWeight: 700,
-                        background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
-                      }}
-                    >
-                      Carregar PDF
-                    </Button>
-                    <Button
-                      variant="outlined"
-                      startIcon={<ContentPasteIcon />}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMostrarColarTexto((prev) => !prev);
-                      }}
-                      sx={{ borderRadius: 2, fontWeight: 600 }}
-                    >
-                      Colar Texto do Relatório
-                    </Button>
-                  </Box>
-                </>
-              )}
-            </Box>
-          ) : (
-            <>
-              {/* Barra de Informações do Documento e Configurações do Recebimento */}
-              <Paper
-                elevation={0}
+            {isPageMode ? (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={onClose}
+                disabled={salvando}
                 sx={{
-                  p: 2,
-                  borderRadius: 2.5,
-                  border: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-                  bgcolor: isDark ? '#111827' : '#f8fafc',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 1.5,
+                  borderRadius: '8px',
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  borderColor: theme.palette.divider,
                 }}
               >
-                <Box
+                Voltar
+              </Button>
+            ) : (
+              <IconButton onClick={onClose} disabled={salvando} size="small">
+                <CloseIcon />
+              </IconButton>
+            )}
+          </Stack>
+        </Stack>
+
+        <Tabs
+          value={abaPrincipal}
+          onChange={(_, v) => setAbaPrincipal(v)}
+          sx={{
+            minHeight: 42,
+            '& .MuiTab-root': {
+              minHeight: 42,
+              textTransform: 'none',
+              fontWeight: 700,
+              fontSize: '0.86rem',
+            },
+          }}
+        >
+          <Tab
+            value="conferencia"
+            icon={<FactCheckIcon sx={{ fontSize: 18 }} />}
+            iconPosition="start"
+            label={
+              dadosPdf
+                ? `Nova Conferência (Doc ${numeroRelatorioInput || 'S/N'})`
+                : 'Nova Conferência'
+            }
+          />
+          <Tab
+            value="arquivados"
+            icon={<FolderOpenIcon sx={{ fontSize: 18 }} />}
+            iconPosition="start"
+            label={`PDFs Arquivados (${relatoriosSalvos.length})`}
+          />
+        </Tabs>
+      </Box>
+
+      {/* Corpo com scroll */}
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          p: { xs: 2, md: 3 },
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+        }}
+      >
+        {/* Alertas globais */}
+        {alertaDuplicado && (
+          <Alert
+            severity="warning"
+            onClose={() => setAlertaDuplicado(null)}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                sx={{ fontWeight: 700, textTransform: 'none' }}
+                onClick={() => reabrirRelatorioSalvo(alertaDuplicado)}
+              >
+                Abrir existente
+              </Button>
+            }
+            sx={{ borderRadius: '8px' }}
+          >
+            Este arquivo PDF (mesmo SHA-256) já foi importado anteriormente como{' '}
+            <strong>Doc nº {alertaDuplicado.numeroDocumento}</strong> (
+            {alertaDuplicado.nomeArquivo}) — Status:{' '}
+            <strong>
+              {obterStatusRelatorioSalvo(alertaDuplicado).isProcessado
+                ? 'Concluído'
+                : 'Pendente'}
+            </strong>
+            .
+          </Alert>
+        )}
+
+        {erroLeitura && (
+          <Alert severity="error" onClose={() => setErroLeitura('')} sx={{ borderRadius: '8px' }}>
+            {erroLeitura}
+          </Alert>
+        )}
+
+        {mensagemSucessoLocal && (
+          <Alert
+            severity="success"
+            onClose={() => setMensagemSucessoLocal('')}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                sx={{ fontWeight: 700, textTransform: 'none' }}
+                onClick={() => setAbaPrincipal('arquivados')}
+              >
+                Ver PDFs Arquivados
+              </Button>
+            }
+            sx={{ borderRadius: '8px', fontWeight: 600 }}
+          >
+            {mensagemSucessoLocal}
+          </Alert>
+        )}
+
+        {/* ================================================================ */}
+        {/* ABA 1: NOVA CONFERÊNCIA (Fluxo guiado em 3 Passos)               */}
+        {/* ================================================================ */}
+        {abaPrincipal === 'conferencia' && (
+          <>
+            {/* Barra de 3 Passos */}
+            <Paper
+              elevation={0}
+              sx={{
+                p: 1,
+                borderRadius: '10px',
+                border: `1px solid ${theme.palette.divider}`,
+                bgcolor: theme.palette.background.paper,
+              }}
+            >
+              <Grid container spacing={1}>
+                {(
+                  [
+                    {
+                      num: 1 as const,
+                      titulo: '1. Enviar PDF',
+                      sub: dadosPdf ? nomeArquivo || 'PDF carregado' : 'Selecione o arquivo da ADM',
+                      habilitado: true,
+                    },
+                    {
+                      num: 2 as const,
+                      titulo: '2. Conferir Parcelas',
+                      sub: dadosPdf
+                        ? resumo.totalPendencias > 0
+                          ? `${resumo.totalPendencias} pendência(s)`
+                          : '100% vinculadas'
+                        : 'De quem são as parcelas',
+                      habilitado: Boolean(dadosPdf),
+                    },
+                    {
+                      num: 3 as const,
+                      titulo: '3. Confirmar Baixa & Arquivar',
+                      sub: dadosPdf
+                        ? resumo.isRelatorioProcessado
+                          ? 'Baixa concluída'
+                          : `${resumo.qtdSelecionados} parcela(s) · ${formatarMoeda(resumo.valorSelecionado)}`
+                        : 'Baixar e salvar no Storage',
+                      habilitado: Boolean(dadosPdf),
+                    },
+                  ] as const
+                ).map((step) => {
+                  const ativo = passoAtivo === step.num;
+                  const concluido =
+                    (step.num === 1 && Boolean(dadosPdf)) ||
+                    (step.num === 2 && Boolean(dadosPdf) && resumo.totalPendencias === 0) ||
+                    (step.num === 3 && resumo.isRelatorioProcessado);
+
+                  return (
+                    <Grid key={step.num} size={{ xs: 12, md: 4 }}>
+                      <Box
+                        onClick={() => step.habilitado && setPassoAtivo(step.num)}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: '8px',
+                          cursor: step.habilitado ? 'pointer' : 'not-allowed',
+                          opacity: step.habilitado ? 1 : 0.55,
+                          border: ativo
+                            ? `1.5px solid ${theme.palette.primary.main}`
+                            : `1px solid transparent`,
+                          bgcolor: ativo
+                            ? alpha(theme.palette.primary.main, 0.08)
+                            : 'transparent',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 1.25,
+                          transition: 'all 0.15s ease',
+                          '&:hover': step.habilitado
+                            ? { bgcolor: alpha(theme.palette.primary.main, 0.06) }
+                            : undefined,
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: '8px',
+                            flexShrink: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: '0.78rem',
+                            bgcolor: concluido
+                              ? alpha(theme.palette.success.main, 0.16)
+                              : ativo
+                              ? theme.palette.primary.main
+                              : alpha(theme.palette.text.secondary, 0.12),
+                            color: concluido
+                              ? theme.palette.success.main
+                              : ativo
+                              ? theme.palette.primary.contrastText
+                              : theme.palette.text.secondary,
+                          }}
+                        >
+                          {concluido ? <CheckCircleIcon sx={{ fontSize: 16 }} /> : step.num}
+                        </Box>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography
+                            variant="body2"
+                            noWrap
+                            sx={{
+                              fontWeight: ativo ? 800 : 700,
+                              color: ativo ? 'primary.main' : 'text.primary',
+                              fontSize: '0.82rem',
+                            }}
+                          >
+                            {step.titulo}
+                          </Typography>
+                          <Typography
+                            variant="caption"
+                            noWrap
+                            sx={{ display: 'block', color: 'text.secondary' }}
+                          >
+                            {step.sub}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    </Grid>
+                  );
+                })}
+              </Grid>
+            </Paper>
+
+            {/* ── PASSO 1: ENVIAR PDF ── */}
+            {passoAtivo === 1 && (
+              <Stack spacing={2}>
+                {renderBarraMetadados()}
+
+                <Paper
+                  elevation={0}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) handleUploadArquivo(f);
+                  }}
+                  onClick={() => !carregando && fileInputRef.current?.click()}
                   sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 1.5,
+                    p: { xs: 4, md: 6 },
+                    borderRadius: '10px',
+                    border: `2px dashed ${alpha(theme.palette.primary.main, 0.4)}`,
+                    bgcolor: alpha(theme.palette.primary.main, 0.03),
+                    textAlign: 'center',
+                    cursor: carregando ? 'wait' : 'pointer',
+                    transition: 'all 0.2s ease',
+                    '&:hover': {
+                      borderColor: theme.palette.primary.main,
+                      bgcolor: alpha(theme.palette.primary.main, 0.06),
+                    },
                   }}
                 >
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, flexWrap: 'wrap' }}>
-                    <Chip
-                      icon={<PictureAsPdfIcon />}
-                      label={nomeArquivo || `Relatório ${numeroRelatorioInput}`}
-                      color="info"
-                      variant="outlined"
-                      sx={{ fontWeight: 700 }}
-                    />
-                    <Chip
-                      size="small"
-                      icon={
-                        resumo.isRelatorioProcessado ? (
-                          <CheckCircleIcon sx={{ fontSize: '14px !important' }} />
-                        ) : (
-                          <HourglassEmptyIcon sx={{ fontSize: '14px !important' }} />
-                        )
-                      }
-                      label={
-                        resumo.isRelatorioProcessado
-                          ? 'Status: Processado'
-                          : 'Status: Não Processado'
-                      }
-                      sx={{
-                        fontWeight: 800,
-                        fontSize: '0.72rem',
-                        bgcolor: resumo.isRelatorioProcessado
-                          ? 'rgba(16, 185, 129, 0.16)'
-                          : 'rgba(245, 158, 11, 0.16)',
-                        color: resumo.isRelatorioProcessado ? '#10b981' : '#f59e0b',
-                      }}
-                    />
-                    {dadosPdf.nomePN && (
-                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {dadosPdf.codigoPN ? `${dadosPdf.codigoPN} · ` : ''}
-                        {dadosPdf.nomePN}
+                  {carregando ? (
+                    <Stack spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <CircularProgress size={40} />
+                      <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                        Calculando hash SHA-256, lendo parcelas e enviando ao Storage...
                       </Typography>
-                    )}
-                    {dadosPdf.cnpj && (
-                      <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                        CNPJ: {dadosPdf.cnpj}
+                    </Stack>
+                  ) : (
+                    <Stack spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <Box
+                        sx={{
+                          width: 56,
+                          height: 56,
+                          borderRadius: '10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          bgcolor: alpha(theme.palette.primary.main, 0.12),
+                          color: theme.palette.primary.main,
+                        }}
+                      >
+                        <PictureAsPdfIcon sx={{ fontSize: 32 }} />
+                      </Box>
+                      <Typography variant="h6" sx={{ fontWeight: 800 }}>
+                        Arraste o relatório PDF da administradora ou clique para selecionar
                       </Typography>
-                    )}
-                  </Box>
+                      <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 520 }}>
+                        O arquivo original é verificado contra duplicidades (SHA-256), arquivado com
+                        segurança no Supabase Storage e cruzado automaticamente com suas vendas.
+                      </Typography>
+                      <Stack direction="row" spacing={1.5} sx={{ pt: 1, justifyContent: 'center', flexWrap: 'wrap' }}>
+                        <Button
+                          variant="contained"
+                          startIcon={<UploadFileIcon />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            fileInputRef.current?.click();
+                          }}
+                          sx={{ borderRadius: '8px', fontWeight: 700, textTransform: 'none', px: 2.5 }}
+                        >
+                          Selecionar PDF
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          color="inherit"
+                          startIcon={<ContentPasteIcon />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMostrarColarTexto((prev) => !prev);
+                          }}
+                          sx={{
+                            borderRadius: '8px',
+                            fontWeight: 600,
+                            textTransform: 'none',
+                            borderColor: theme.palette.divider,
+                          }}
+                        >
+                          Colar texto (fallback)
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  )}
+                </Paper>
 
-                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                    {resumo.totalPendencias > 0 && !resumo.isRelatorioProcessado && (
+                <Collapse in={mostrarColarTexto}>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 2,
+                      borderRadius: '10px',
+                      border: `1px solid ${theme.palette.divider}`,
+                      bgcolor: theme.palette.background.paper,
+                    }}
+                  >
+                    <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
+                      Colar conteúdo textual do relatório
+                    </Typography>
+                    <TextField
+                      multiline
+                      minRows={4}
+                      maxRows={8}
+                      fullWidth
+                      placeholder="Cole aqui o texto copiado do PDF da administradora..."
+                      value={textoManualInput}
+                      onChange={(e) => setTextoManualInput(e.target.value)}
+                      sx={{ '& .MuiInputBase-input': { fontSize: '0.8rem', fontFamily: 'monospace' } }}
+                    />
+                    <Stack direction="row" spacing={1} sx={{ mt: 1.5, justifyContent: 'flex-end' }}>
+                      <Button
+                        size="small"
+                        onClick={() => setMostrarColarTexto(false)}
+                        sx={{ textTransform: 'none' }}
+                      >
+                        Fechar
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        disabled={!textoManualInput.trim()}
+                        onClick={handleProcessarTextoManual}
+                        sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
+                      >
+                        Analisar texto
+                      </Button>
+                    </Stack>
+                  </Paper>
+                </Collapse>
+
+                {dadosPdf && (
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <Button
+                      variant="contained"
+                      endIcon={<ArrowForwardIcon />}
+                      onClick={() => setPassoAtivo(2)}
+                      sx={{ borderRadius: '8px', fontWeight: 700, textTransform: 'none' }}
+                    >
+                      Ir para Passo 2 — Conferir Parcelas
+                    </Button>
+                  </Box>
+                )}
+              </Stack>
+            )}
+
+            {/* ── PASSO 2: CONFERIR "DE QUEM SÃO AS PARCELAS" ── */}
+            {passoAtivo === 2 && dadosPdf && (
+              <Stack spacing={2}>
+                {renderBarraMetadados()}
+
+                {/* Banner objetivo de status / próxima pendência */}
+                {resumo.isRelatorioProcessado ? (
+                  <Alert
+                    severity="success"
+                    icon={<LockIcon />}
+                    sx={{ borderRadius: '8px', fontWeight: 600 }}
+                  >
+                    Relatório já concluído e arquivado ({resumo.qtdJaRecebido}/{resumo.totalItens}{' '}
+                    parcelas recebidas).
+                  </Alert>
+                ) : resumo.totalPendencias > 0 ? (
+                  <Alert
+                    severity="warning"
+                    sx={{ borderRadius: '8px' }}
+                    action={
                       <Button
                         size="small"
                         variant="contained"
                         color="warning"
-                        startIcon={<AutoFixHighIcon />}
-                        onClick={handleResolverTodasDivergenciasRascunho}
+                        endIcon={<NavigateNextIcon />}
+                        onClick={handleIrParaProximaPendencia}
+                        sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
+                      >
+                        Ir para próxima pendência
+                      </Button>
+                    }
+                  >
+                    Faltam <strong>{resumo.totalPendencias} pendência(s)</strong> para concluir a
+                    baixa ({resumo.qtdNaoEncontrada} não encontrada(s) · {resumo.qtdDivergente}{' '}
+                    divergente(s) de valor). Diferenças de data são apenas avisos informativos.
+                  </Alert>
+                ) : (
+                  <Alert
+                    severity="success"
+                    sx={{ borderRadius: '8px' }}
+                    action={
+                      <Button
+                        size="small"
+                        variant="contained"
+                        color="success"
+                        endIcon={<ArrowForwardIcon />}
+                        onClick={() => setPassoAtivo(3)}
+                        sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
+                      >
+                        Avançar para Confirmação
+                      </Button>
+                    }
+                  >
+                    <strong>100% dos contratos vinculados e validados!</strong>{' '}
+                    {resumo.qtdSelecionados} parcela(s) pronta(s) para baixa ({formatarMoeda(resumo.valorSelecionado)}).
+                  </Alert>
+                )}
+
+                {/* Cards de resumo por empresa (Comissão Filha vs Diferencial Mãe) */}
+                {resumo.porEmpresa.length > 0 && (
+                  <Grid container spacing={1.5}>
+                    {resumo.porEmpresa.map((emp) => {
+                      const ativo = filtroEmpresa === emp.id;
+                      const totalEmpresaComMae = Number(
+                        (emp.valorComissaoFilha + emp.valorDiferencialRecebidoMae).toFixed(2)
+                      );
+                      return (
+                        <Grid key={emp.id} size={{ xs: 12, sm: 6, md: 3 }}>
+                          <Paper
+                            elevation={0}
+                            onClick={() => setFiltroEmpresa(ativo ? 'TODAS' : emp.id)}
+                            sx={{
+                              p: 1.5,
+                              borderRadius: '10px',
+                              cursor: 'pointer',
+                              border: ativo
+                                ? `2px solid ${emp.cor}`
+                                : `1px solid ${theme.palette.divider}`,
+                              bgcolor: ativo
+                                ? alpha(emp.cor, 0.08)
+                                : theme.palette.background.paper,
+                              transition: 'all 0.15s ease',
+                              '&:hover': { borderColor: emp.cor },
+                            }}
+                          >
+                            <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                              <Chip
+                                size="small"
+                                label={emp.nome}
+                                sx={{
+                                  borderRadius: '6px',
+                                  height: 22,
+                                  fontWeight: 800,
+                                  fontSize: '0.72rem',
+                                  bgcolor: alpha(emp.cor, 0.14),
+                                  color: emp.cor,
+                                }}
+                              />
+                              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                                {emp.qtd} parc.
+                              </Typography>
+                            </Stack>
+                            <Typography
+                              variant="h6"
+                              sx={{ fontWeight: 800, color: emp.cor, mt: 0.75, lineHeight: 1.2 }}
+                            >
+                              {formatarMoeda(totalEmpresaComMae)}
+                            </Typography>
+                            {emp.valorDiferencialMae > 0 && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ display: 'block', mt: 0.25 }}
+                              >
+                                Filha: <strong>{formatarMoeda(emp.valorComissaoFilha)}</strong> · Dif. Mãe:{' '}
+                                <strong>{formatarMoeda(emp.valorDiferencialMae)}</strong>
+                              </Typography>
+                            )}
+                            {emp.valorDiferencialRecebidoMae > 0 && (
+                              <Typography
+                                variant="caption"
+                                sx={{ display: 'block', mt: 0.25, color: 'success.main', fontWeight: 700 }}
+                              >
+                                Inclui +{formatarMoeda(emp.valorDiferencialRecebidoMae)} dif. filhas
+                              </Typography>
+                            )}
+                          </Paper>
+                        </Grid>
+                      );
+                    })}
+
+                    {/* Total Geral do PDF */}
+                    <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                      <Paper
+                        elevation={0}
+                        onClick={() => setFiltroEmpresa('TODAS')}
                         sx={{
-                          borderRadius: 2,
-                          fontWeight: 800,
-                          fontSize: '0.75rem',
-                          textTransform: 'none',
+                          p: 1.5,
+                          borderRadius: '10px',
+                          cursor: 'pointer',
+                          border: `1px dashed ${theme.palette.divider}`,
+                          bgcolor: theme.palette.background.paper,
                         }}
                       >
-                        Ajustar Todas as Divergências ({resumo.totalPendencias})
-                      </Button>
-                    )}
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<DownloadIcon />}
-                      onClick={handleExportarRelatorioDivergenciasPDF}
-                      sx={{ borderRadius: 2, fontWeight: 700, fontSize: '0.75rem', textTransform: 'none' }}
-                    >
-                      Exportar Auditoria PDF
-                    </Button>
-                  </Box>
-                </Box>
+                        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Typography
+                            variant="caption"
+                            sx={{ fontWeight: 800, textTransform: 'uppercase', color: 'text.secondary' }}
+                          >
+                            Total Geral PDF
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                            {resumo.totalItens} parc.
+                          </Typography>
+                        </Stack>
+                        <Typography
+                          variant="h6"
+                          sx={{ fontWeight: 800, color: 'success.main', mt: 0.75, lineHeight: 1.2 }}
+                        >
+                          {formatarMoeda(resumo.totalValorPdf)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+                          Crédito base: {formatarMoeda(resumo.totalBasePdf)}
+                        </Typography>
+                      </Paper>
+                    </Grid>
+                  </Grid>
+                )}
 
-                <Divider />
-
-                {/* Inputs de Metadados do Recebimento e Switches de Ajuste */}
-                <Box
+                {/* Toolbar: Seletor de visualização + Busca + 3 Badges + Opções Avançadas */}
+                <Paper
+                  elevation={0}
                   sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 1.5,
+                    p: 1.5,
+                    borderRadius: '10px',
+                    border: `1px solid ${theme.palette.divider}`,
+                    bgcolor: theme.palette.background.paper,
                   }}
                 >
-                  <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <TextField
-                      label="Nº do Documento / Relatório"
+                  <Stack
+                    direction={{ xs: 'column', lg: 'row' }}
+                    spacing={1.5}
+                   sx={{ alignItems: { xs: 'stretch', lg: 'center' }, justifyContent: 'space-between' }}>
+                    {/* Seletor de visualização */}
+                    <ToggleButtonGroup
                       size="small"
-                      required
-                      disabled={resumo.isRelatorioProcessado}
-                      value={numeroRelatorioInput}
-                      onChange={(e) => {
-                        setNumeroRelatorioInput(e.target.value);
-                        atualizarCadastroRelatorioAtivo({ numeroDocumento: e.target.value });
+                      exclusive
+                      value={modoVisualizacao}
+                      onChange={(_, val) => val && setModoVisualizacao(val)}
+                      sx={{
+                        '& .MuiToggleButton-root': {
+                          textTransform: 'none',
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          borderRadius: '8px',
+                          px: 1.5,
+                          gap: 0.6,
+                        },
                       }}
-                      sx={{ width: 190 }}
-                    />
-                    <TextField
-                      label="Data do Recebimento"
-                      type="date"
-                      size="small"
-                      required
-                      disabled={resumo.isRelatorioProcessado}
-                      value={dataRelatorioInput}
-                      onChange={(e) => {
-                        setDataRelatorioInput(e.target.value);
-                        atualizarCadastroRelatorioAtivo({ dataRecebimentoInput: e.target.value });
-                      }}
-                      slotProps={{ inputLabel: { shrink: true } }}
-                      sx={{ width: 165 }}
-                    />
-                    <TextField
-                      label="Nota Fiscal (Opcional)"
-                      size="small"
-                      disabled={resumo.isRelatorioProcessado}
-                      placeholder="Ex: NF 1042"
-                      value={notaFiscalInput}
-                      onChange={(e) => {
-                        setNotaFiscalInput(e.target.value);
-                        atualizarCadastroRelatorioAtivo({ notaFiscalInput: e.target.value });
-                      }}
-                      sx={{ width: 165 }}
-                    />
-                  </Box>
+                    >
+                      <ToggleButton value="empresa_vendedor">
+                        <AccountTreeIcon sx={{ fontSize: 16 }} />
+                        Por Empresa → Vendedor
+                      </ToggleButton>
+                      <ToggleButton value="vendedor">
+                        <PersonIcon sx={{ fontSize: 16 }} />
+                        Por Vendedor
+                      </ToggleButton>
+                      <ToggleButton value="lista">
+                        <ViewListIcon sx={{ fontSize: 16 }} />
+                        Lista Plana
+                      </ToggleButton>
+                    </ToggleButtonGroup>
 
-                  <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {/* Busca + 3 badges objetivos + Opções avançadas */}
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                      useFlexGap
+                     sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                      <TextField
+                        size="small"
+                        value={buscaDentroPdf}
+                        onChange={(e) => setBuscaDentroPdf(e.target.value)}
+                        placeholder="Buscar cliente, PAC, vendedor..."
+                        sx={{
+                          minWidth: 220,
+                          '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: '0.8rem' },
+                        }}
+                        slotProps={{
+                          input: {
+                            startAdornment: (
+                              <InputAdornment position="start">
+                                <SearchIcon sx={{ fontSize: 17, color: 'text.secondary' }} />
+                              </InputAdornment>
+                            ),
+                            endAdornment: buscaDentroPdf ? (
+                              <InputAdornment position="end">
+                                <IconButton size="small" onClick={() => setBuscaDentroPdf('')}>
+                                  <CloseIcon sx={{ fontSize: 14 }} />
+                                </IconButton>
+                              </InputAdornment>
+                            ) : undefined,
+                          },
+                        }}
+                      />
+
+                      {/* Apenas 3 badges objetivos + Todos */}
+                      {(
+                        [
+                          {
+                            id: 'TODOS' as const,
+                            label: `Todos (${resumo.totalItens})`,
+                            color: theme.palette.primary.main,
+                          },
+                          {
+                            id: 'IDENTIFICADA' as const,
+                            label: `Identificada (${resumo.qtdIdentificada})`,
+                            color: theme.palette.success.main,
+                          },
+                          {
+                            id: 'DIVERGENTE' as const,
+                            label: `Divergente (${resumo.qtdDivergente})`,
+                            color: theme.palette.warning.main,
+                          },
+                          {
+                            id: 'NAO_ENCONTRADA' as const,
+                            label: `Não encontrada (${resumo.qtdNaoEncontrada})`,
+                            color: theme.palette.error.main,
+                          },
+                        ] as const
+                      ).map((b) => {
+                        const ativo = filtroBadge === b.id;
+                        return (
+                          <Chip
+                            key={b.id}
+                            size="small"
+                            label={b.label}
+                            onClick={() => setFiltroBadge(b.id)}
+                            variant={ativo ? 'filled' : 'outlined'}
+                            sx={{
+                              borderRadius: '6px',
+                              fontWeight: 700,
+                              fontSize: '0.73rem',
+                              cursor: 'pointer',
+                              bgcolor: ativo ? b.color : 'transparent',
+                              color: ativo ? '#fff' : b.color,
+                              borderColor: ativo ? b.color : alpha(b.color, 0.45),
+                            }}
+                          />
+                        );
+                      })}
+
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="inherit"
+                        startIcon={<TuneIcon sx={{ fontSize: 16 }} />}
+                        onClick={(e) => setAnchorOpcoesAvancadas(e.currentTarget)}
+                        sx={{
+                          borderRadius: '8px',
+                          textTransform: 'none',
+                          fontWeight: 700,
+                          fontSize: '0.76rem',
+                          borderColor: theme.palette.divider,
+                        }}
+                      >
+                        Opções avançadas
+                      </Button>
+                    </Stack>
+                  </Stack>
+                </Paper>
+
+                {/* Popover de Opções Avançadas (3 switches movidos da área principal) */}
+                <Popover
+                  open={Boolean(anchorOpcoesAvancadas)}
+                  anchorEl={anchorOpcoesAvancadas}
+                  onClose={() => setAnchorOpcoesAvancadas(null)}
+                  anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                  transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+                  slotProps={{
+                    paper: {
+                      sx: {
+                        p: 2,
+                        width: 320,
+                        borderRadius: '10px',
+                        border: `1px solid ${theme.palette.divider}`,
+                      },
+                    },
+                  }}
+                >
+                  <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1 }}>
+                    Opções avançadas da baixa
+                  </Typography>
+                  <Stack spacing={0.5}>
                     <FormControlLabel
                       control={
                         <Switch
@@ -2531,11 +3730,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                       }
                       label={
                         <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                          Marcar parcela como "Paga"
+                          Marcar parcela como &quot;Paga&quot; automaticamente
                         </Typography>
                       }
                     />
-
                     <FormControlLabel
                       control={
                         <Switch
@@ -2548,11 +3746,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                       }
                       label={
                         <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                          Ajustar comissões p/ PDF
+                          Usar valor do PDF em todas as comissões
                         </Typography>
                       }
                     />
-
                     <FormControlLabel
                       control={
                         <Switch
@@ -2567,425 +3764,823 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                       }
                       label={
                         <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                          Ajustar datas divergentes p/ PDF
+                          Alinhar datas de venda divergentes p/ PDF
                         </Typography>
                       }
                     />
-                  </Box>
-                </Box>
-              </Paper>
+                  </Stack>
 
-              {/* RESUMO POR EMPRESA DONA DOS CONTRATOS */}
-              {resumo.porEmpresa.length > 0 && (
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 1.8,
-                    borderRadius: 2.5,
-                    border: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-                    bgcolor: isDark ? 'rgba(15, 23, 42, 0.7)' : '#ffffff',
-                  }}
-                >
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      mb: 1.2,
-                      flexWrap: 'wrap',
-                      gap: 1,
-                    }}
-                  >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}>
-                      <BusinessIcon sx={{ fontSize: 18, color: '#6366f1' }} />
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          fontWeight: 800,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.5px',
-                          color: 'text.secondary',
-                        }}
-                      >
-                        Resumo por Empresa Dona dos Contratos no Relatório
-                      </Typography>
-                    </Box>
-                    {filtroEmpresa !== 'TODAS' && (
+                  <Divider sx={{ my: 1.5 }} />
+
+                  <Stack spacing={1}>
+                    {resumo.totalPendencias > 0 && !resumo.isRelatorioProcessado && (
                       <Button
                         size="small"
-                        onClick={() => setFiltroEmpresa('TODAS')}
-                        sx={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'none', py: 0 }}
+                        fullWidth
+                        variant="outlined"
+                        color="warning"
+                        startIcon={<AutoFixHighIcon />}
+                        onClick={handleResolverTodasDivergenciasValor}
+                        sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
                       >
-                        Mostrar Todas as Empresas ({resumo.totalItens})
+                        Aplicar valores do PDF nas divergências
                       </Button>
                     )}
-                  </Box>
+                    <Button
+                      size="small"
+                      fullWidth
+                      variant="outlined"
+                      startIcon={<DownloadIcon />}
+                      onClick={handleExportarAuditoriaPDF}
+                      sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
+                    >
+                      Exportar auditoria em PDF
+                    </Button>
+                  </Stack>
+                </Popover>
 
-                  <Box
+                {/* ── CONTEÚDO PRINCIPAL DO PASSO 2 CONFORME VISUALIZAÇÃO ── */}
+                {itensFiltrados.length === 0 ? (
+                  <Paper
+                    elevation={0}
                     sx={{
-                      display: 'grid',
-                      gridTemplateColumns: {
-                        xs: '1fr',
-                        sm: 'repeat(2, 1fr)',
-                        md: `repeat(${Math.min(resumo.porEmpresa.length + 1, 4)}, 1fr)`,
-                      },
-                      gap: 1.2,
+                      p: 4,
+                      borderRadius: '10px',
+                      border: `1px solid ${theme.palette.divider}`,
+                      textAlign: 'center',
                     }}
                   >
-                    {resumo.porEmpresa.map((emp) => {
-                      const ativo = filtroEmpresa === emp.id;
-                      const percValor =
-                        resumo.totalValorPdf > 0
-                          ? ((emp.valorComissaoPdf / resumo.totalValorPdf) * 100).toFixed(1)
-                          : '0.0';
-                      return (
-                        <Paper
-                          key={emp.id}
-                          elevation={0}
-                          onClick={() => setFiltroEmpresa(ativo ? 'TODAS' : emp.id)}
+                    <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
+                      Nenhuma parcela encontrada com os filtros atuais.
+                    </Typography>
+                    <Button
+                      size="small"
+                      sx={{ mt: 1, textTransform: 'none', fontWeight: 700 }}
+                      onClick={() => {
+                        setFiltroBadge('TODOS');
+                        setFiltroEmpresa('TODAS');
+                        setBuscaDentroPdf('');
+                      }}
+                    >
+                      Limpar filtros
+                    </Button>
+                  </Paper>
+                ) : modoVisualizacao === 'empresa_vendedor' ? (
+                  <Stack spacing={2}>
+                    {/* Bloco destacado para Contratos Não Encontrados */}
+                    {gruposEmpresaVendedor.naoEncontrados.length > 0 && (
+                      <Paper
+                        elevation={0}
+                        sx={{
+                          borderRadius: '10px',
+                          overflow: 'hidden',
+                          border: `1.5px solid ${alpha(theme.palette.error.main, 0.45)}`,
+                          bgcolor: theme.palette.background.paper,
+                        }}
+                      >
+                        <Box
                           sx={{
-                            p: 1.4,
-                            borderRadius: 2,
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                            border: ativo
-                              ? `2px solid ${emp.cor}`
-                              : `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-                            bgcolor: ativo
-                              ? `${emp.cor}18`
-                              : isDark
-                              ? '#111827'
-                              : '#f8fafc',
-                            '&:hover': {
-                              borderColor: emp.cor,
-                            },
+                            px: 2,
+                            py: 1.25,
+                            bgcolor: alpha(theme.palette.error.main, 0.08),
+                            borderBottom: `1px solid ${alpha(theme.palette.error.main, 0.2)}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 1,
                           }}
                         >
+                          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                            <CancelIcon sx={{ color: 'error.main', fontSize: 20 }} />
+                            <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'error.main' }}>
+                              Contratos Não Encontrados ({gruposEmpresaVendedor.naoEncontrados.length})
+                            </Typography>
+                          </Stack>
+                          <Typography variant="caption" color="error.main" sx={{ fontWeight: 700 }}>
+                            Vincule cada contrato para liberar a baixa
+                          </Typography>
+                        </Box>
+                        {renderTabelaParcelas(gruposEmpresaVendedor.naoEncontrados, false)}
+                      </Paper>
+                    )}
+
+                    {/* Grupos por Empresa -> Vendedor aninhado */}
+                    {gruposEmpresaVendedor.empresasList.map((emp) => {
+                      const chaveEmp = `emp_${emp.empresaId}`;
+                      const recolhidoEmp = !!gruposRecolhidos[chaveEmp];
+                      return (
+                        <Paper
+                          key={emp.empresaId}
+                          elevation={0}
+                          sx={{
+                            borderRadius: '10px',
+                            overflow: 'hidden',
+                            border: `1px solid ${theme.palette.divider}`,
+                            bgcolor: theme.palette.background.paper,
+                          }}
+                        >
+                          {/* Cabeçalho da Empresa */}
                           <Box
+                            onClick={() => toggleGrupo(chaveEmp)}
                             sx={{
+                              px: 2,
+                              py: 1.4,
+                              cursor: 'pointer',
+                              bgcolor: alpha(emp.cor, 0.08),
+                              borderBottom: recolhidoEmp
+                                ? 'none'
+                                : `1px solid ${theme.palette.divider}`,
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'space-between',
-                              mb: 0.5,
+                              flexWrap: 'wrap',
+                              gap: 1.5,
                             }}
                           >
-                            <Chip
-                              size="small"
-                              label={emp.nome}
-                              sx={{
-                                height: 20,
-                                fontWeight: 800,
-                                fontSize: '0.7rem',
-                                bgcolor: `${emp.cor}22`,
-                                color: emp.cor,
-                              }}
-                            />
-                            <Typography
-                              variant="caption"
-                              sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.68rem' }}
-                            >
-                              {emp.qtd} cota(s) ({percValor}%)
-                            </Typography>
+                            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                              <IconButton size="small" sx={{ p: 0.25 }}>
+                                {recolhidoEmp ? (
+                                  <KeyboardArrowRightIcon fontSize="small" />
+                                ) : (
+                                  <KeyboardArrowDownIcon fontSize="small" />
+                                )}
+                              </IconButton>
+                              <BusinessIcon sx={{ color: emp.cor, fontSize: 20 }} />
+                              <Typography variant="subtitle1" sx={{ fontWeight: 800, color: emp.cor }}>
+                                {emp.empresaNome}
+                              </Typography>
+                              <Chip
+                                size="small"
+                                label={`${emp.qtd} parcela(s) · ${emp.vendedores.length} vendedor(es)`}
+                                sx={{
+                                  borderRadius: '6px',
+                                  height: 22,
+                                  fontWeight: 700,
+                                  fontSize: '0.7rem',
+                                  bgcolor: alpha(emp.cor, 0.14),
+                                  color: emp.cor,
+                                }}
+                              />
+                              {emp.qtdPendencias > 0 && (
+                                <Chip
+                                  size="small"
+                                  label={`${emp.qtdPendencias} divergente(s)`}
+                                  sx={{
+                                    borderRadius: '6px',
+                                    height: 22,
+                                    fontWeight: 700,
+                                    fontSize: '0.7rem',
+                                    bgcolor: alpha(theme.palette.warning.main, 0.16),
+                                    color: theme.palette.warning.dark,
+                                  }}
+                                />
+                              )}
+                            </Stack>
+
+                            <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                              <Box sx={{ textAlign: 'right' }}>
+                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.1 }}>
+                                  Comissão {emp.diferencialMae > 0 ? 'Filha' : 'Empresa'}
+                                </Typography>
+                                <Typography variant="body2" sx={{ fontWeight: 800, color: 'success.main' }}>
+                                  {formatarMoeda(emp.comissaoFilha)}
+                                </Typography>
+                              </Box>
+                              {emp.diferencialMae > 0 && (
+                                <Box sx={{ textAlign: 'right' }}>
+                                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.1 }}>
+                                    Diferencial Mãe
+                                  </Typography>
+                                  <Typography variant="body2" sx={{ fontWeight: 800, color: 'primary.main' }}>
+                                    {formatarMoeda(emp.diferencialMae)}
+                                  </Typography>
+                                </Box>
+                              )}
+                              <Box sx={{ textAlign: 'right' }}>
+                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.1 }}>
+                                  Total PDF
+                                </Typography>
+                                <Typography variant="body2" sx={{ fontWeight: 800 }}>
+                                  {formatarMoeda(emp.totalPdf)}
+                                </Typography>
+                              </Box>
+                            </Stack>
                           </Box>
 
-                          <Typography
-                            variant="subtitle1"
-                            sx={{
-                              fontWeight: 800,
-                              color: emp.cor,
-                              fontFamily: 'Outfit, sans-serif',
-                              lineHeight: 1.2,
-                            }}
-                          >
-                            {formatarMoeda(emp.valorComissaoPdf)}
-                          </Typography>
+                          {/* Vendedores aninhados */}
+                          <Collapse in={!recolhidoEmp} unmountOnExit>
+                            <Stack divider={<Divider />}>
+                              {emp.vendedores.map((vend) => {
+                                const chaveVend = `emp_${emp.empresaId}_vend_${vend.vendedorNome}`;
+                                const recolhidoVend = !!gruposRecolhidos[chaveVend];
+                                return (
+                                  <Box key={chaveVend}>
+                                    <Box
+                                      onClick={() => toggleGrupo(chaveVend)}
+                                      sx={{
+                                        px: 2.5,
+                                        py: 1,
+                                        cursor: 'pointer',
+                                        bgcolor: alpha(theme.palette.action.hover, 0.35),
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: 1,
+                                      }}
+                                    >
+                                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                                        <IconButton size="small" sx={{ p: 0.2 }}>
+                                          {recolhidoVend ? (
+                                            <KeyboardArrowRightIcon sx={{ fontSize: 16 }} />
+                                          ) : (
+                                            <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
+                                          )}
+                                        </IconButton>
+                                        <PersonIcon sx={{ fontSize: 17, color: 'text.secondary' }} />
+                                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                          {vend.vendedorNome}
+                                        </Typography>
+                                        <Chip
+                                          size="small"
+                                          label={`${vend.qtd} parc.`}
+                                          variant="outlined"
+                                          sx={{ borderRadius: '6px', height: 20, fontSize: '0.68rem', fontWeight: 700 }}
+                                        />
+                                        {vend.qtdPendencias > 0 && (
+                                          <Chip
+                                            size="small"
+                                            label={`${vend.qtdPendencias} pend.`}
+                                            sx={{
+                                              borderRadius: '6px',
+                                              height: 20,
+                                              fontSize: '0.68rem',
+                                              fontWeight: 700,
+                                              bgcolor: alpha(theme.palette.warning.main, 0.16),
+                                              color: theme.palette.warning.dark,
+                                            }}
+                                          />
+                                        )}
+                                      </Stack>
 
-                          {emp.valorDiferencialRepassado > 0 && (
-                            <Typography
-                              variant="caption"
-                              sx={{
-                                display: 'block',
-                                color: 'text.secondary',
-                                fontSize: '0.63rem',
-                                fontWeight: 600,
-                                mt: 0.2,
-                              }}
-                            >
-                              PDF cheio: {formatarMoeda(emp.valorComissaoPdfBruto)} · Dif. Mãe:{' '}
-                              {formatarMoeda(emp.valorDiferencialRepassado)}
-                            </Typography>
-                          )}
-
-                          {emp.valorDiferencialRecebido > 0 && (
-                            <Typography
-                              variant="caption"
-                              sx={{
-                                display: 'block',
-                                color: '#10b981',
-                                fontSize: '0.63rem',
-                                fontWeight: 700,
-                                mt: 0.2,
-                              }}
-                            >
-                              Inclui +{formatarMoeda(emp.valorDiferencialRecebido)} dif. filhas
-                            </Typography>
-                          )}
-
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              mt: 0.4,
-                              color: 'text.secondary',
-                              fontSize: '0.66rem',
-                            }}
-                          >
-                            <span>Base: {formatarMoeda(emp.valorBase)}</span>
-                            <span>
-                              {emp.qtdRecebidos}/{emp.qtd} receb.
-                            </span>
-                          </Box>
+                                      <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+                                        <Typography variant="caption" color="text.secondary">
+                                          {vend.diferencialMae > 0 ? 'Filha: ' : 'Comissão: '}
+                                          <strong style={{ color: theme.palette.success.main }}>
+                                            {formatarMoeda(vend.comissaoFilha)}
+                                          </strong>
+                                        </Typography>
+                                        {vend.diferencialMae > 0 && (
+                                          <Typography variant="caption" color="text.secondary">
+                                            Dif. Mãe:{' '}
+                                            <strong style={{ color: theme.palette.primary.main }}>
+                                              {formatarMoeda(vend.diferencialMae)}
+                                            </strong>
+                                          </Typography>
+                                        )}
+                                        <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                                          PDF: {formatarMoeda(vend.totalPdf)}
+                                        </Typography>
+                                      </Stack>
+                                    </Box>
+                                    <Collapse in={!recolhidoVend} unmountOnExit>
+                                      {renderTabelaParcelas(vend.itens, false)}
+                                    </Collapse>
+                                  </Box>
+                                );
+                              })}
+                            </Stack>
+                          </Collapse>
                         </Paper>
                       );
                     })}
+                  </Stack>
+                ) : modoVisualizacao === 'vendedor' ? (
+                  <Stack spacing={2}>
+                    {gruposPorVendedor.naoEncontrados.length > 0 && (
+                      <Paper
+                        elevation={0}
+                        sx={{
+                          borderRadius: '10px',
+                          overflow: 'hidden',
+                          border: `1.5px solid ${alpha(theme.palette.error.main, 0.45)}`,
+                          bgcolor: theme.palette.background.paper,
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            px: 2,
+                            py: 1.25,
+                            bgcolor: alpha(theme.palette.error.main, 0.08),
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 1,
+                          }}
+                        >
+                          <CancelIcon sx={{ color: 'error.main', fontSize: 20 }} />
+                          <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'error.main' }}>
+                            Contratos Não Encontrados ({gruposPorVendedor.naoEncontrados.length})
+                          </Typography>
+                        </Box>
+                        {renderTabelaParcelas(gruposPorVendedor.naoEncontrados, false)}
+                      </Paper>
+                    )}
 
-                    {/* Card Total Consolidado */}
+                    {gruposPorVendedor.lista.map((vend) => {
+                      const chave = `flat_vend_${vend.vendedorNome}`;
+                      const recolhido = !!gruposRecolhidos[chave];
+                      return (
+                        <Paper
+                          key={chave}
+                          elevation={0}
+                          sx={{
+                            borderRadius: '10px',
+                            overflow: 'hidden',
+                            border: `1px solid ${theme.palette.divider}`,
+                            bgcolor: theme.palette.background.paper,
+                          }}
+                        >
+                          <Box
+                            onClick={() => toggleGrupo(chave)}
+                            sx={{
+                              px: 2,
+                              py: 1.25,
+                              cursor: 'pointer',
+                              bgcolor: alpha(theme.palette.primary.main, 0.06),
+                              borderBottom: recolhido ? 'none' : `1px solid ${theme.palette.divider}`,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 1,
+                            }}
+                          >
+                            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                              <IconButton size="small" sx={{ p: 0.25 }}>
+                                {recolhido ? (
+                                  <KeyboardArrowRightIcon fontSize="small" />
+                                ) : (
+                                  <KeyboardArrowDownIcon fontSize="small" />
+                                )}
+                              </IconButton>
+                              <PersonIcon sx={{ color: 'primary.main', fontSize: 20 }} />
+                              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                                {vend.vendedorNome}
+                              </Typography>
+                              {vend.empresasLista.map((empN) => (
+                                <Chip
+                                  key={empN}
+                                  size="small"
+                                  label={empN}
+                                  variant="outlined"
+                                  sx={{ borderRadius: '6px', height: 20, fontSize: '0.68rem', fontWeight: 700 }}
+                                />
+                              ))}
+                              <Chip
+                                size="small"
+                                label={`${vend.qtd} parcela(s)`}
+                                sx={{ borderRadius: '6px', height: 20, fontSize: '0.68rem', fontWeight: 700 }}
+                              />
+                            </Stack>
+
+                            <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+                              <Typography variant="caption" color="text.secondary">
+                                {vend.diferencialMae > 0 ? 'Filha: ' : 'Comissão: '}
+                                <strong style={{ color: theme.palette.success.main }}>
+                                  {formatarMoeda(vend.comissaoFilha)}
+                                </strong>
+                              </Typography>
+                              {vend.diferencialMae > 0 && (
+                                <Typography variant="caption" color="text.secondary">
+                                  Dif. Mãe:{' '}
+                                  <strong style={{ color: theme.palette.primary.main }}>
+                                    {formatarMoeda(vend.diferencialMae)}
+                                  </strong>
+                                </Typography>
+                              )}
+                              <Typography variant="body2" sx={{ fontWeight: 800 }}>
+                                {formatarMoeda(vend.totalPdf)}
+                              </Typography>
+                            </Stack>
+                          </Box>
+                          <Collapse in={!recolhido} unmountOnExit>
+                            {renderTabelaParcelas(vend.itens, true)}
+                          </Collapse>
+                        </Paper>
+                      );
+                    })}
+                  </Stack>
+                ) : (
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                      border: `1px solid ${theme.palette.divider}`,
+                      bgcolor: theme.palette.background.paper,
+                    }}
+                  >
+                    {renderTabelaParcelas(itensFiltrados, true)}
+                  </Paper>
+                )}
+              </Stack>
+            )}
+
+            {/* ── PASSO 3: CONFIRMAR BAIXA & ARQUIVAR ── */}
+            {passoAtivo === 3 && dadosPdf && (
+              <Stack spacing={2}>
+                {resumo.totalPendencias > 0 && !resumo.isRelatorioProcessado && (
+                  <Alert
+                    severity="error"
+                    sx={{ borderRadius: '10px' }}
+                    action={
+                      <Button
+                        size="small"
+                        variant="contained"
+                        color="error"
+                        endIcon={<NavigateNextIcon />}
+                        onClick={handleIrParaProximaPendencia}
+                        sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
+                      >
+                        Ir para próxima pendência
+                      </Button>
+                    }
+                  >
+                    <strong>Baixa bloqueada:</strong> ainda existem{' '}
+                    <strong>{resumo.totalPendencias} pendência(s)</strong> ({resumo.qtdNaoEncontrada}{' '}
+                    contrato(s) não encontrado(s) e {resumo.qtdDivergente} divergência(s) de valor).
+                    Todos os contratos do relatório precisam estar 100% vinculados e validados antes
+                    de confirmar a baixa.
+                  </Alert>
+                )}
+
+                {/* KPIs finais */}
+                <Grid container spacing={1.5}>
+                  <Grid size={{ xs: 12, sm: 6, md: 3 }}>
                     <Paper
                       elevation={0}
-                      onClick={() => setFiltroEmpresa('TODAS')}
                       sx={{
-                        p: 1.4,
-                        borderRadius: 2,
-                        cursor: 'pointer',
-                        border: `1px dashed ${isDark ? '#334155' : '#cbd5e1'}`,
-                        bgcolor: isDark ? 'rgba(15, 23, 42, 0.5)' : '#ffffff',
+                        p: 2,
+                        borderRadius: '10px',
+                        border: `1px solid ${theme.palette.divider}`,
+                        bgcolor: theme.palette.background.paper,
                       }}
                     >
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          mb: 0.5,
-                        }}
-                      >
-                        <Typography
-                          variant="caption"
-                          sx={{ fontWeight: 800, color: 'text.secondary', textTransform: 'uppercase' }}
-                        >
-                          Total Geral PDF
-                        </Typography>
-                        <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>
-                          {resumo.totalItens} cotas
-                        </Typography>
-                      </Box>
-                      <Typography
-                        variant="subtitle1"
-                        sx={{
-                          fontWeight: 800,
-                          color: '#10b981',
-                          fontFamily: 'Outfit, sans-serif',
-                          lineHeight: 1.2,
-                        }}
-                      >
-                        {formatarMoeda(resumo.totalValorPdf)}
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                        PARCELAS A BAIXAR AGORA
                       </Typography>
-                      <Typography
-                        variant="caption"
-                        sx={{ color: 'text.secondary', fontSize: '0.66rem', display: 'block', mt: 0.4 }}
-                      >
-                        Base Total: {formatarMoeda(resumo.totalBasePdf)}
+                      <Typography variant="h5" sx={{ fontWeight: 800, color: 'primary.main', mt: 0.5 }}>
+                        {resumo.qtdSelecionados} / {resumo.totalItens}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {resumo.qtdJaRecebido} já recebida(s) antes
                       </Typography>
                     </Paper>
-                  </Box>
-                </Paper>
-              )}
+                  </Grid>
 
-              {/* Filtros de Status de Conciliação + Busca dentro do PDF */}
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 1.2,
-                }}
-              >
-                <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        borderRadius: '10px',
+                        border: `1px solid ${theme.palette.divider}`,
+                        bgcolor: theme.palette.background.paper,
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                        VALOR DA BAIXA
+                      </Typography>
+                      <Typography variant="h5" sx={{ fontWeight: 800, color: 'success.main', mt: 0.5 }}>
+                        {formatarMoeda(resumo.valorSelecionado)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Total PDF: {formatarMoeda(resumo.totalValorPdf)}
+                      </Typography>
+                    </Paper>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        borderRadius: '10px',
+                        border: `1px solid ${theme.palette.divider}`,
+                        bgcolor: theme.palette.background.paper,
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                        METADADOS DO ARQUIVO
+                      </Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 800, mt: 0.6 }} noWrap>
+                        Doc nº {numeroRelatorioInput || 'S/N'} · {formatarCompetencia(competenciaInput)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                        {obterNomeAdministradora(administradoraIdInput, dadosPdf.nomePN)} ·{' '}
+                        {formatarData(dataRelatorioInput)}
+                      </Typography>
+                    </Paper>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        borderRadius: '10px',
+                        border: `1px solid ${theme.palette.divider}`,
+                        bgcolor: theme.palette.background.paper,
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                        ARQUIVAMENTO STORAGE
+                      </Typography>
+                      <Stack direction="row" spacing={0.75} sx={{ mt: 0.75, alignItems: 'center' }}>
+                        {storageUpload.status === 'ok' ? (
+                          <CloudDoneIcon sx={{ color: 'success.main', fontSize: 20 }} />
+                        ) : (
+                          <CloudOffIcon sx={{ color: 'warning.main', fontSize: 20 }} />
+                        )}
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                          {storageUpload.status === 'ok'
+                            ? 'PDF original salvo'
+                            : 'Somente dados/local'}
+                        </Typography>
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                        {usuarioLogado?.nome ? `Por ${usuarioLogado.nome}` : nomeArquivo}
+                      </Typography>
+                    </Paper>
+                  </Grid>
+                </Grid>
+
+                {/* Tabelas resumo: Por Empresa e Por Vendedor */}
+                <Grid container spacing={2}>
+                  <Grid size={{ xs: 12, lg: 6 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        border: `1px solid ${theme.palette.divider}`,
+                        bgcolor: theme.palette.background.paper,
+                      }}
+                    >
+                      <Box sx={{ px: 2, py: 1.25, borderBottom: `1px solid ${theme.palette.divider}` }}>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                          Rateio por Empresa (Filha vs Diferencial Mãe)
+                        </Typography>
+                      </Box>
+                      <TableContainer>
+                        <Table size="small">
+                          <TableHead>
+                            <TableRow>
+                              <TableCell sx={{ fontWeight: 700, fontSize: '0.72rem' }}>Empresa</TableCell>
+                              <TableCell align="center" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                                Parc.
+                              </TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                                Comissão Filha
+                              </TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                                Dif. Mãe
+                              </TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                                Total PDF
+                              </TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {resumo.porEmpresa.map((e) => (
+                              <TableRow key={e.id}>
+                                <TableCell sx={{ fontWeight: 700 }}>{e.nome}</TableCell>
+                                <TableCell align="center">{e.qtd}</TableCell>
+                                <TableCell align="right" sx={{ fontWeight: 700, color: 'success.main' }}>
+                                  {formatarMoeda(e.valorComissaoFilha)}
+                                </TableCell>
+                                <TableCell align="right" sx={{ fontWeight: 700, color: 'primary.main' }}>
+                                  {e.valorDiferencialMae > 0
+                                    ? formatarMoeda(e.valorDiferencialMae)
+                                    : e.valorDiferencialRecebidoMae > 0
+                                    ? `+${formatarMoeda(e.valorDiferencialRecebidoMae)}`
+                                    : '—'}
+                                </TableCell>
+                                <TableCell align="right" sx={{ fontWeight: 800 }}>
+                                  {formatarMoeda(e.valorComissaoPdfBruto)}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </Paper>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, lg: 6 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        border: `1px solid ${theme.palette.divider}`,
+                        bgcolor: theme.palette.background.paper,
+                      }}
+                    >
+                      <Box sx={{ px: 2, py: 1.25, borderBottom: `1px solid ${theme.palette.divider}` }}>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                          Rateio por Vendedor
+                        </Typography>
+                      </Box>
+                      <TableContainer sx={{ maxHeight: 320 }}>
+                        <Table size="small" stickyHeader>
+                          <TableHead>
+                            <TableRow>
+                              <TableCell sx={{ fontWeight: 700, fontSize: '0.72rem' }}>Vendedor</TableCell>
+                              <TableCell sx={{ fontWeight: 700, fontSize: '0.72rem' }}>Empresa</TableCell>
+                              <TableCell align="center" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                                Parc.
+                              </TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                                Total PDF
+                              </TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {resumo.porVendedor.map((v) => (
+                              <TableRow key={v.chave}>
+                                <TableCell sx={{ fontWeight: 700 }}>{v.vendedorNome}</TableCell>
+                                <TableCell>{v.empresaNome}</TableCell>
+                                <TableCell align="center">{v.qtd}</TableCell>
+                                <TableCell align="right" sx={{ fontWeight: 800 }}>
+                                  {formatarMoeda(v.totalPdf)}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </Paper>
+                  </Grid>
+                </Grid>
+              </Stack>
+            )}
+          </>
+        )}
+
+        {/* ================================================================ */}
+        {/* ABA 2: PDFs ARQUIVADOS                                           */}
+        {/* ================================================================ */}
+        {abaPrincipal === 'arquivados' && (
+          <Stack spacing={2}>
+            {/* Filtros da biblioteca */}
+            <Paper
+              elevation={0}
+              sx={{
+                p: 1.75,
+                borderRadius: '10px',
+                border: `1px solid ${theme.palette.divider}`,
+                bgcolor: theme.palette.background.paper,
+              }}
+            >
+              <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+                <Grid size={{ xs: 12, md: 5 }}>
                   <TextField
+                    fullWidth
                     size="small"
-                    value={buscaDentroPdf}
-                    onChange={(e) => setBuscaDentroPdf(e.target.value)}
-                    placeholder="Buscar cliente, PAC, grupo/cota, vendedor..."
-                    sx={{ minWidth: 260, maxWidth: 340 }}
+                    value={buscaArquivados}
+                    onChange={(e) => setBuscaArquivados(e.target.value)}
+                    placeholder="Buscar por competência, administradora, nº relatório, arquivo ou PAC..."
+                    sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' } }}
                     slotProps={{
                       input: {
                         startAdornment: (
                           <InputAdornment position="start">
-                            <SearchIcon sx={{ fontSize: 17, color: 'text.secondary' }} />
+                            <SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
                           </InputAdornment>
                         ),
-                        endAdornment: buscaDentroPdf ? (
+                        endAdornment: buscaArquivados ? (
                           <InputAdornment position="end">
-                            <IconButton
-                              size="small"
-                              onClick={() => setBuscaDentroPdf('')}
-                              sx={{ p: 0.25 }}
-                            >
+                            <IconButton size="small" onClick={() => setBuscaArquivados('')}>
                               <CloseIcon sx={{ fontSize: 15 }} />
                             </IconButton>
                           </InputAdornment>
                         ) : undefined,
-                        sx: {
-                          fontSize: '0.78rem',
-                          borderRadius: 2,
-                          bgcolor: isDark ? '#0f172a' : '#ffffff',
-                        },
                       },
                     }}
                   />
-                  {buscaDentroPdf.trim() && (
-                    <Chip
-                      size="small"
-                      label={`${itensFiltrados.length} de ${resumo.totalItens} item(ns)`}
-                      sx={{
-                        height: 24,
-                        fontSize: '0.7rem',
-                        fontWeight: 800,
-                        bgcolor: 'rgba(14,165,233,0.14)',
-                        color: '#0ea5e9',
-                      }}
-                    />
-                  )}
-                </Box>
+                </Grid>
 
-                <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Typography
-                    variant="caption"
-                    sx={{ fontWeight: 700, color: 'text.secondary', mr: 0.5 }}
-                  >
-                    FILTRAR VISÃO:
-                  </Typography>
-                  {[
-                    { id: 'TODOS' as const, label: `Todos (${resumo.totalItens})`, color: '#6366f1' },
-                    {
-                      id: 'OK' as const,
-                      label: `Prontos / Ajustados (${resumo.qtdOk})`,
-                      color: '#10b981',
-                    },
-                    {
-                      id: 'DIVERGENTE' as const,
-                      label: `Divergências Pendentes (${resumo.qtdDivergente})`,
-                      color: '#f59e0b',
-                    },
-                    {
-                      id: 'NAO_ENCONTRADO' as const,
-                      label: `Não Encontrados (${resumo.qtdNaoEncontrado})`,
-                      color: '#ef4444',
-                    },
-                    {
-                      id: 'JA_RECEBIDO' as const,
-                      label: `Já Recebidos (${resumo.qtdJaRecebido})`,
-                      color: '#0ea5e9',
-                    },
-                  ].map((tab) => {
-                    const ativo = filtroAbas === tab.id;
-                    return (
+                <Grid size={{ xs: 6, md: 3 }}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Administradora</InputLabel>
+                    <Select
+                      label="Administradora"
+                      value={filtroAdmArquivados}
+                      onChange={(e) => setFiltroAdmArquivados(e.target.value)}
+                      sx={{ borderRadius: '8px' }}
+                    >
+                      <MenuItem value="TODAS">Todas</MenuItem>
+                      {administradorasAtivas.map((adm) => (
+                        <MenuItem key={adm.id} value={adm.id}>
+                          {adm.nome}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Grid>
+
+                <Grid size={{ xs: 6, md: 4 }}>
+                  <Stack direction="row" spacing={0.75} sx={{ justifyContent: { xs: 'flex-start', md: 'flex-end' }, flexWrap: 'wrap' }}>
+                    {(
+                      [
+                        { id: 'TODOS' as const, label: 'Todos' },
+                        { id: 'CONCLUIDO' as const, label: 'Concluídos' },
+                        { id: 'PENDENTE' as const, label: 'Pendentes' },
+                      ] as const
+                    ).map((st) => (
                       <Chip
-                        key={tab.id}
-                        label={tab.label}
+                        key={st.id}
                         size="small"
-                        onClick={() => setFiltroAbas(tab.id)}
-                        variant={ativo ? 'filled' : 'outlined'}
-                        sx={{
-                          fontWeight: 700,
-                          fontSize: '0.72rem',
-                          cursor: 'pointer',
-                          bgcolor: ativo ? tab.color : 'transparent',
-                          color: ativo ? '#fff' : 'text.secondary',
-                          borderColor: ativo ? tab.color : isDark ? '#334155' : '#cbd5e1',
-                        }}
+                        label={st.label}
+                        onClick={() => setFiltroStatusArquivados(st.id)}
+                        variant={filtroStatusArquivados === st.id ? 'filled' : 'outlined'}
+                        color={
+                          filtroStatusArquivados === st.id
+                            ? st.id === 'CONCLUIDO'
+                              ? 'success'
+                              : st.id === 'PENDENTE'
+                              ? 'warning'
+                              : 'primary'
+                            : 'default'
+                        }
+                        sx={{ borderRadius: '6px', fontWeight: 700, cursor: 'pointer' }}
                       />
-                    );
-                  })}
-                </Box>
+                    ))}
+                  </Stack>
+                </Grid>
+              </Grid>
+            </Paper>
 
-                <Typography
-                  variant="caption"
-                  sx={{
-                    fontWeight: 700,
-                    color: resumo.totalPendencias === 0 ? '#10b981' : '#f59e0b',
-                  }}
-                >
-                  {resumo.totalPendencias === 0
-                    ? '✅ 0 divergências pendentes — Botão "Receber Parcelas" liberado!'
-                    : `⚠️ ${resumo.totalPendencias} divergência(s) pendente(s) — Ajuste para liberar o recebimento`}
+            {/* Tabela de PDFs Arquivados */}
+            {relatoriosArquivadosFiltrados.length === 0 ? (
+              <Paper
+                elevation={0}
+                sx={{
+                  p: 5,
+                  borderRadius: '10px',
+                  border: `1px solid ${theme.palette.divider}`,
+                  bgcolor: theme.palette.background.paper,
+                  textAlign: 'center',
+                }}
+              >
+                <PictureAsPdfIcon sx={{ fontSize: 44, color: 'text.disabled', mb: 1 }} />
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  Nenhum relatório PDF encontrado
                 </Typography>
-              </Box>
-
-              {/* Tabela de Conciliação */}
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Importe um relatório na aba &quot;Nova Conferência&quot; para arquivá-lo aqui.
+                </Typography>
+                <Button
+                  variant="contained"
+                  startIcon={<UploadFileIcon />}
+                  onClick={iniciarNovaConferencia}
+                  sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
+                >
+                  Iniciar Nova Conferência
+                </Button>
+              </Paper>
+            ) : (
               <TableContainer
                 component={Paper}
                 elevation={0}
                 sx={{
-                  borderRadius: 2.5,
-                  border: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-                  flex: 1,
-                  minHeight: 300,
+                  borderRadius: '10px',
+                  border: `1px solid ${theme.palette.divider}`,
+                  bgcolor: theme.palette.background.paper,
                 }}
               >
-                <Table size="small" stickyHeader>
+                <Table size="small">
                   <TableHead>
                     <TableRow>
-                      <TableCell
-                        padding="checkbox"
-                        sx={{ bgcolor: isDark ? '#0b0f19' : '#f1f5f9', textAlign: 'center' }}
-                      >
-                        <Checkbox
-                          size="small"
-                          disabled={resumo.isRelatorioProcessado}
-                          checked={
-                            itensFiltrados.some((i) => i.podeMarcarRecebido && !i.jaRecebidaSistema) &&
-                            itensFiltrados
-                              .filter((i) => i.podeMarcarRecebido && !i.jaRecebidaSistema)
-                              .every((i) => itensSelecionados.includes(i.itemPdf.id))
-                          }
-                          indeterminate={
-                            itensFiltrados.some(
-                              (i) =>
-                                i.podeMarcarRecebido &&
-                                !i.jaRecebidaSistema &&
-                                itensSelecionados.includes(i.itemPdf.id)
-                            ) &&
-                            !itensFiltrados
-                              .filter((i) => i.podeMarcarRecebido && !i.jaRecebidaSistema)
-                              .every((i) => itensSelecionados.includes(i.itemPdf.id))
-                          }
-                          onChange={(e) => handleToggleTodosVisiveis(e.target.checked)}
-                        />
-                      </TableCell>
                       {[
-                        'Contrato PDF / Cota',
-                        'Empresa Dona',
-                        'Contrato / Cliente no Sistema',
-                        'Venda (PDF vs Sist.)',
-                        'Parc.',
-                        'Valor Base (PDF vs Sist.)',
-                        'Comissão PDF',
-                        'Comissão Sistema',
-                        'Status & Ajustes de Divergências',
-                      ].map((h) => (
+                        'Relatório / Arquivo',
+                        'Administradora',
+                        'Competência',
+                        'Status',
+                        'Parcelas & Valor Total',
+                        'Ações',
+                      ].map((h, i) => (
                         <TableCell
                           key={h}
+                          align={i === 4 ? 'right' : i === 5 ? 'right' : 'left'}
                           sx={{
-                            bgcolor: isDark ? '#0b0f19' : '#f1f5f9',
-                            fontWeight: 800,
-                            fontSize: '0.68rem',
+                            bgcolor: alpha(theme.palette.action.hover, 0.45),
+                            fontWeight: 700,
+                            fontSize: '0.7rem',
                             textTransform: 'uppercase',
                             color: 'text.secondary',
-                            letterSpacing: '0.4px',
-                            whiteSpace: 'nowrap',
-                            py: 1,
                           }}
                         >
                           {h}
@@ -2994,674 +4589,187 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {itensFiltrados.map((ic) => {
-                      const {
-                        itemPdf,
-                        vendaEncontrada,
-                        vendaSugerida,
-                        divergencias,
-                        statusConciliacao,
-                      } = ic;
-                      const isChecked = itensSelecionados.includes(itemPdf.id);
-                      const temDivValorComissao = divergencias.some(
-                        (d) => d.tipo === 'VALOR_COMISSAO_DIVERGENTE'
+                    {relatoriosArquivadosFiltrados.map((rel) => {
+                      const statusInfo = obterStatusRelatorioSalvo(rel);
+                      const temPdfStorage = Boolean(rel.storagePath);
+                      const admLabel = obterNomeAdministradora(
+                        rel.administradoraId,
+                        rel.administradoraNome || rel.nomePN
                       );
-                      const temDivValorBase = divergencias.some(
-                        (d) => d.tipo === 'VALOR_BASE_DIVERGENTE'
-                      );
-                      const temDivDataVenda = divergencias.some(
-                        (d) => d.tipo === 'DATA_VENDA_DIVERGENTE'
-                      );
-
-                      const bgRow =
-                        ic.jaRecebidaSistema
-                          ? isDark
-                            ? 'rgba(16, 185, 129, 0.06)'
-                            : 'rgba(16, 185, 129, 0.04)'
-                          : statusConciliacao === 'NAO_ENCONTRADO'
-                          ? isDark
-                            ? 'rgba(239, 68, 68, 0.06)'
-                            : 'rgba(239, 68, 68, 0.04)'
-                          : statusConciliacao === 'DIVERGENTE'
-                          ? isDark
-                            ? 'rgba(245, 158, 11, 0.06)'
-                            : 'rgba(245, 158, 11, 0.04)'
-                          : 'transparent';
-
-                      const corEmp = vendaEncontrada
-                        ? obterCorEmpresa(vendaEncontrada.empresaId)
-                        : '#64748b';
 
                       return (
-                        <TableRow key={itemPdf.id} hover sx={{ bgcolor: bgRow }}>
-                          <TableCell padding="checkbox" sx={{ textAlign: 'center' }}>
-                            {ic.jaRecebidaSistema ? (
-                              <Tooltip
-                                title="Registro já marcado como recebido — bloqueado para alterações pelo modal do PDF"
-                                arrow
-                              >
-                                <Box
+                        <TableRow key={rel.id} hover>
+                          <TableCell>
+                            <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+                              <PictureAsPdfIcon
+                                sx={{
+                                  fontSize: 22,
+                                  color: statusInfo.isProcessado ? 'success.main' : 'primary.main',
+                                }}
+                              />
+                              <Box sx={{ minWidth: 0 }}>
+                                <Typography variant="body2" sx={{ fontWeight: 800 }}>
+                                  Doc nº {rel.numeroDocumento || 'S/N'}
+                                </Typography>
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  noWrap
+                                  sx={{ display: 'block', maxWidth: 260 }}
+                                >
+                                  {rel.nomeArquivo}
+                                  {rel.arquivoTamanhoBytes
+                                    ? ` · ${formatarTamanhoArquivo(rel.arquivoTamanhoBytes)}`
+                                    : ''}
+                                </Typography>
+                                {rel.usuarioNome && (
+                                  <Typography variant="caption" color="text.disabled">
+                                    Conferido por {rel.usuarioNome}
+                                  </Typography>
+                                )}
+                              </Box>
+                            </Stack>
+                          </TableCell>
+
+                          <TableCell>
+                            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                              {admLabel}
+                            </Typography>
+                            {rel.notaFiscalInput && (
+                              <Typography variant="caption" color="text.secondary">
+                                NF: {rel.notaFiscalInput}
+                              </Typography>
+                            )}
+                          </TableCell>
+
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                            <Chip
+                              size="small"
+                              label={formatarCompetencia(
+                                rel.competencia || rel.dataRecebimentoInput?.slice(0, 7)
+                              )}
+                              variant="outlined"
+                              sx={{ borderRadius: '6px', fontWeight: 700, fontSize: '0.74rem' }}
+                            />
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ display: 'block', mt: 0.3 }}
+                            >
+                              {rel.dataGeracaoBr || formatarData(rel.dataRecebimentoInput)}
+                            </Typography>
+                          </TableCell>
+
+                          <TableCell>
+                            <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+                              <Chip
+                                size="small"
+                                icon={
+                                  statusInfo.isProcessado ? (
+                                    <CheckCircleIcon sx={{ fontSize: '14px !important' }} />
+                                  ) : (
+                                    <WarningAmberIcon sx={{ fontSize: '14px !important' }} />
+                                  )
+                                }
+                                label={statusInfo.isProcessado ? 'Concluído' : 'Pendente'}
+                                sx={{
+                                  borderRadius: '6px',
+                                  fontWeight: 700,
+                                  fontSize: '0.72rem',
+                                  bgcolor: statusInfo.isProcessado
+                                    ? alpha(theme.palette.success.main, 0.14)
+                                    : alpha(theme.palette.warning.main, 0.16),
+                                  color: statusInfo.isProcessado
+                                    ? theme.palette.success.main
+                                    : theme.palette.warning.dark,
+                                }}
+                              />
+                              {temPdfStorage && (
+                                <Typography
+                                  variant="caption"
                                   sx={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
-                                    justifyContent: 'center',
-                                    color: '#10b981',
-                                    p: 0.5,
+                                    gap: 0.4,
+                                    color: 'success.main',
+                                    fontWeight: 600,
+                                    fontSize: '0.68rem',
                                   }}
                                 >
-                                  <LockIcon sx={{ fontSize: 17 }} />
-                                </Box>
-                              </Tooltip>
-                            ) : (
-                              <Checkbox
-                                size="small"
-                                disabled={!ic.podeMarcarRecebido || resumo.isRelatorioProcessado}
-                                checked={isChecked}
-                                onChange={() => handleToggleItem(itemPdf.id)}
-                              />
-                            )}
-                          </TableCell>
-
-                          {/* Contrato PDF / Grupo / Cota */}
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            <Typography
-                              variant="body2"
-                              sx={{
-                                fontWeight: 800,
-                                fontSize: '0.8rem',
-                                fontFamily: 'Outfit, sans-serif',
-                              }}
-                            >
-                              {itemPdf.contrato}
-                            </Typography>
-                            <Typography
-                              variant="caption"
-                              sx={{ color: 'text.secondary', fontSize: '0.66rem', display: 'block' }}
-                            >
-                              Gr: {itemPdf.grupo} · Cota: {itemPdf.cota}
-                            </Typography>
-                          </TableCell>
-
-                          {/* Empresa Dona do Contrato */}
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            {vendaEncontrada ? (
-                              <Chip
-                                label={obterNomeEmpresa(vendaEncontrada.empresaId)}
-                                size="small"
-                                sx={{
-                                  height: 22,
-                                  fontSize: '0.7rem',
-                                  fontWeight: 800,
-                                  bgcolor: `${corEmp}22`,
-                                  color: corEmp,
-                                  border: `1px solid ${corEmp}55`,
-                                }}
-                              />
-                            ) : vendaSugerida ? (
-                              <Tooltip title={`Empresa da venda sugerida (${vendaSugerida.cliente})`}>
-                                <Chip
-                                  label={`Sug.: ${obterNomeEmpresa(vendaSugerida.empresaId)}`}
-                                  size="small"
-                                  variant="outlined"
-                                  sx={{
-                                    height: 21,
-                                    fontSize: '0.65rem',
-                                    fontWeight: 700,
-                                    borderStyle: 'dashed',
-                                    color: '#0ea5e9',
-                                    borderColor: '#0ea5e9',
-                                  }}
-                                />
-                              </Tooltip>
-                            ) : (
-                              <Typography
-                                variant="caption"
-                                sx={{ color: 'text.disabled', fontWeight: 600 }}
-                              >
-                                Não identificada
-                              </Typography>
-                            )}
-                          </TableCell>
-
-                          {/* Cliente no Sistema (ou seletor de vínculo manual — bloqueado se já recebido) */}
-                          <TableCell sx={{ minWidth: 240 }}>
-                            {vendaEncontrada && (ic.jaRecebidaSistema || !ic.vinculoManual) ? (
-                              <Box>
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                                  <Typography
-                                    variant="body2"
-                                    sx={{ fontWeight: 700, fontSize: '0.78rem' }}
-                                  >
-                                    {vendaEncontrada.cliente}
-                                  </Typography>
-                                  {ic.jaRecebidaSistema && (
-                                    <Tooltip title="Recebido e bloqueado para alterações">
-                                      <LockIcon sx={{ fontSize: 13, color: '#10b981' }} />
-                                    </Tooltip>
-                                  )}
-                                </Box>
-                                <Typography
-                                  variant="caption"
-                                  sx={{ color: 'text.secondary', fontSize: '0.66rem' }}
-                                >
-                                  PAC: {vendaEncontrada.pac || '—'} · Vend:{' '}
-                                  {vendaEncontrada.vendedorNome || '—'} · {vendaEncontrada.tabela}
+                                  <CloudDoneIcon sx={{ fontSize: 13 }} /> PDF original salvo
                                 </Typography>
-                              </Box>
-                            ) : (
-                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6 }}>
-                                <Autocomplete
-                                  size="small"
-                                  disabled={!!ic.jaRecebidaSistema || resumo.isRelatorioProcessado}
-                                  options={vendasPrincipais}
-                                  value={vendaEncontrada}
-                                  getOptionLabel={(opt) =>
-                                    `[${obterNomeEmpresa(opt.empresaId)}] ${opt.cliente} ${opt.pac ? `(PAC: ${opt.pac})` : '(Sem PAC)'} - ${formatarMoeda(opt.valorVenda)}`
-                                  }
-                                  onChange={(_, novaVenda) =>
-                                    handleVincularContratoManual(itemPdf.id, novaVenda)
-                                  }
-                                  renderInput={(params) => (
-                                    <TextField
-                                      {...params}
-                                      placeholder="Vincular a contrato do sistema..."
-                                      size="small"
-                                      sx={{
-                                        '& .MuiInputBase-root': {
-                                          fontSize: '0.74rem',
-                                          py: 0.2,
-                                        },
-                                      }}
-                                    />
-                                  )}
-                                />
-                                {!vendaEncontrada &&
-                                  vendaSugerida &&
-                                  !ic.jaRecebidaSistema &&
-                                  !resumo.isRelatorioProcessado && (
-                                    <Button
-                                      size="small"
-                                      variant="text"
-                                      startIcon={<LinkIcon sx={{ fontSize: 13 }} />}
-                                      onClick={() =>
-                                        handleVincularContratoManual(itemPdf.id, vendaSugerida)
-                                      }
-                                      sx={{
-                                        justifyContent: 'flex-start',
-                                        p: 0,
-                                        fontSize: '0.68rem',
-                                        color: '#0ea5e9',
-                                        fontWeight: 700,
-                                        textTransform: 'none',
-                                        textAlign: 'left',
-                                      }}
-                                    >
-                                      Sugestão: Vincular a {vendaSugerida.cliente} [
-                                      {obterNomeEmpresa(vendaSugerida.empresaId)} · PAC{' '}
-                                      {vendaSugerida.pac || 'S/N'} ·{' '}
-                                      {formatarData(vendaSugerida.dataVenda)} ·{' '}
-                                      {formatarMoeda(vendaSugerida.valorVenda)}]
-                                    </Button>
-                                  )}
-                              </Box>
-                            )}
-                          </TableCell>
-
-                          {/* Data da Venda */}
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            <Typography
-                              variant="body2"
-                              sx={{
-                                fontSize: '0.75rem',
-                                fontWeight: temDivDataVenda ? 700 : 500,
-                                color: temDivDataVenda ? '#f59e0b' : 'text.primary',
-                              }}
-                            >
-                              {itemPdf.dataVendaBr}
-                            </Typography>
-                            {ic.dataVendaSistema && (
-                              <Typography
-                                variant="caption"
-                                sx={{
-                                  color: temDivDataVenda
-                                    ? '#f59e0b'
-                                    : ic.dataAjustadaPendente
-                                    ? '#10b981'
-                                    : 'text.secondary',
-                                  fontWeight:
-                                    temDivDataVenda || ic.dataAjustadaPendente ? 700 : 500,
-                                  fontSize: '0.65rem',
-                                  display: 'block',
-                                }}
-                              >
-                                Sist: {formatarData(ic.dataVendaSistema)}
-                                {ic.dataAjustadaPendente ? ' (Ajustado)' : ''}
-                              </Typography>
-                            )}
-                            {temDivDataVenda &&
-                              !ic.jaRecebidaSistema &&
-                              !resumo.isRelatorioProcessado &&
-                              vendaEncontrada &&
-                              itemPdf.dataVendaISO && (
-                                <Button
-                                  size="small"
-                                  variant="text"
-                                  onClick={() =>
-                                    handleAjustarDataRascunho(
-                                      itemPdf.id,
-                                      itemPdf.dataVendaISO,
-                                      ic.jaRecebidaSistema
-                                    )
-                                  }
-                                  sx={{
-                                    p: 0,
-                                    mt: 0.2,
-                                    minWidth: 'auto',
-                                    fontSize: '0.65rem',
-                                    fontWeight: 700,
-                                    color: '#0ea5e9',
-                                    textTransform: 'none',
-                                    '&:hover': {
-                                      textDecoration: 'underline',
-                                      bgcolor: 'transparent',
-                                    },
-                                  }}
-                                >
-                                  Ajustar p/ {itemPdf.dataVendaBr}
-                                </Button>
                               )}
+                            </Stack>
                           </TableCell>
 
-                          {/* Parcela */}
-                          <TableCell sx={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                            <Chip
-                              size="small"
-                              label={
-                                vendaEncontrada
-                                  ? `${itemPdf.parcela}/${vendaEncontrada.qtdParcelas}`
-                                  : `${itemPdf.parcela}ª`
-                              }
-                              sx={{
-                                height: 20,
-                                fontWeight: 800,
-                                fontSize: '0.7rem',
-                                bgcolor: isDark ? 'rgba(99,102,241,0.15)' : 'rgba(99,102,241,0.1)',
-                                color: '#6366f1',
-                              }}
-                            />
-                          </TableCell>
-
-                          {/* Valor Base (Crédito) */}
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            <Typography
-                              variant="body2"
-                              sx={{
-                                fontSize: '0.76rem',
-                                fontWeight: 700,
-                                color: temDivValorBase ? '#f59e0b' : 'text.primary',
-                              }}
-                            >
-                              {formatarMoeda(itemPdf.valorBase)}
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                            <Typography variant="body2" sx={{ fontWeight: 800, color: 'primary.main' }}>
+                              {formatarMoeda(rel.totalLiquido)}
                             </Typography>
-                            {ic.valorBaseSistema !== undefined && (
-                              <Typography
-                                variant="caption"
-                                sx={{
-                                  color: temDivValorBase
-                                    ? '#f59e0b'
-                                    : ic.baseAjustadaPendente
-                                    ? '#10b981'
-                                    : 'text.secondary',
-                                  fontWeight:
-                                    temDivValorBase || ic.baseAjustadaPendente ? 700 : 500,
-                                  fontSize: '0.65rem',
-                                  display: 'block',
-                                }}
-                              >
-                                Sist: {formatarMoeda(ic.valorBaseSistema)}
-                                {ic.baseAjustadaPendente ? ' (Ajustado)' : ''}
-                              </Typography>
-                            )}
-                          </TableCell>
-
-                          {/* Comissão PDF */}
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            <Typography
-                              variant="body2"
-                              sx={{ fontWeight: 800, fontSize: '0.8rem', color: '#0ea5e9' }}
-                            >
-                              {formatarMoeda(itemPdf.valorComissao)}
+                            <Typography variant="caption" color="text.secondary">
+                              {statusInfo.recebidosCount}/{statusInfo.totalItens} parcela(s) recebida(s)
                             </Typography>
                           </TableCell>
 
-                          {/* Comissão Sistema */}
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            {ic.comissaoSistema !== undefined ? (
-                              <Box>
-                                <Typography
-                                  variant="body2"
-                                  sx={{
-                                    fontWeight: 800,
-                                    fontSize: '0.8rem',
-                                    color: temDivValorComissao ? '#f59e0b' : '#10b981',
-                                  }}
-                                >
-                                  {formatarMoeda(ic.comissaoSistema)}
-                                </Typography>
-                                {ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0 && vendaEncontrada && (
-                                  <Tooltip
-                                    title={`Tabela ${obterNomeEmpresa(vendaEncontrada.empresaId)}: ${formatarMoeda(ic.comissaoFilhaSistema || 0)} + Diferencial ${obterNomeEmpresa(ic.empresaMaeEspelhoId)}: ${formatarMoeda(ic.comissaoEspelhoSistema || 0)}`}
-                                    arrow
-                                  >
-                                    <Typography
-                                      variant="caption"
-                                      sx={{
-                                        color: 'text.secondary',
-                                        fontWeight: 600,
-                                        fontSize: '0.62rem',
-                                        display: 'block',
-                                        lineHeight: 1.25,
-                                      }}
-                                    >
-                                      {obterNomeEmpresa(vendaEncontrada.empresaId)}:{' '}
-                                      {formatarMoeda(ic.comissaoFilhaSistema || 0)} + Dif.:{' '}
-                                      {formatarMoeda(ic.comissaoEspelhoSistema || 0)}
-                                    </Typography>
-                                  </Tooltip>
-                                )}
-                                {ic.comissaoAjustadaPendente && (
-                                  <Typography
-                                    variant="caption"
-                                    sx={{
-                                      color: '#10b981',
-                                      fontWeight: 700,
-                                      fontSize: '0.63rem',
-                                      display: 'block',
-                                    }}
-                                  >
-                                    ✓ Ajustado p/ PDF
-                                  </Typography>
-                                )}
-                                {temDivValorComissao && (
-                                  <Typography
-                                    variant="caption"
-                                    sx={{
-                                      color: '#ef4444',
-                                      fontWeight: 700,
-                                      fontSize: '0.65rem',
-                                      display: 'block',
-                                    }}
-                                  >
-                                    Dif:{' '}
-                                    {itemPdf.valorComissao - ic.comissaoSistema > 0 ? '+' : ''}
-                                    {formatarMoeda(itemPdf.valorComissao - ic.comissaoSistema)}
-                                  </Typography>
-                                )}
-                              </Box>
-                            ) : (
-                              <Typography variant="caption" sx={{ color: 'text.disabled' }}>
-                                —
-                              </Typography>
-                            )}
-                          </TableCell>
-
-                          {/* Status & Ajustes de Divergências */}
-                          <TableCell sx={{ minWidth: 270 }}>
-                            {divergencias.length === 0 ? (
-                              <Chip
-                                size="small"
-                                icon={<CheckCircleIcon sx={{ fontSize: '14px !important' }} />}
-                                label={
-                                  ic.dataAjustadaPendente ||
-                                  ic.comissaoAjustadaPendente ||
-                                  ic.baseAjustadaPendente
-                                    ? 'Divergência ajustada (Pronto p/ receber)'
-                                    : 'Conciliado sem divergências'
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                            <Stack direction="row" spacing={0.75} sx={{ justifyContent: 'flex-end' }}>
+                              <Tooltip
+                                title={
+                                  temPdfStorage
+                                    ? 'Abrir PDF original arquivado no Supabase Storage'
+                                    : 'PDF original não disponível no Storage (importação anterior ou texto colado)'
                                 }
+                              >
+                                <span>
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    disabled={!temPdfStorage || baixandoPdfId === rel.id}
+                                    startIcon={
+                                      baixandoPdfId === rel.id ? (
+                                        <CircularProgress size={14} />
+                                      ) : (
+                                        <DownloadIcon sx={{ fontSize: 16 }} />
+                                      )
+                                    }
+                                    onClick={() => handleBaixarPdfOriginal(rel)}
+                                    sx={{
+                                      borderRadius: '8px',
+                                      textTransform: 'none',
+                                      fontWeight: 700,
+                                      fontSize: '0.74rem',
+                                    }}
+                                  >
+                                    Baixar PDF Original
+                                  </Button>
+                                </span>
+                              </Tooltip>
+
+                              <Button
+                                size="small"
+                                variant="contained"
+                                startIcon={<ReplayIcon sx={{ fontSize: 16 }} />}
+                                onClick={() => reabrirRelatorioSalvo(rel)}
                                 sx={{
-                                  bgcolor: 'rgba(16, 185, 129, 0.12)',
-                                  color: '#10b981',
+                                  borderRadius: '8px',
+                                  textTransform: 'none',
                                   fontWeight: 700,
-                                  fontSize: '0.7rem',
-                                }}
-                              />
-                            ) : (
-                              <Box
-                                sx={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 0.5,
-                                  py: 0.3,
+                                  fontSize: '0.74rem',
                                 }}
                               >
-                                {divergencias.map((div, idx) => {
-                                  const isJaRec = div.tipo === 'PARCELA_JA_RECEBIDA';
-                                  const cor = isJaRec
-                                    ? '#10b981'
-                                    : div.severidade === 'error'
-                                    ? '#ef4444'
-                                    : div.severidade === 'warning'
-                                    ? '#f59e0b'
-                                    : '#0ea5e9';
-                                  const bg = isJaRec
-                                    ? 'rgba(16,185,129,0.14)'
-                                    : div.severidade === 'error'
-                                    ? 'rgba(239,68,68,0.12)'
-                                    : div.severidade === 'warning'
-                                    ? 'rgba(245,158,11,0.12)'
-                                    : 'rgba(14,165,233,0.12)';
-                                  const Icone = isJaRec
-                                    ? LockIcon
-                                    : div.severidade === 'error'
-                                    ? CancelIcon
-                                    : div.severidade === 'warning'
-                                    ? WarningAmberIcon
-                                    : InfoOutlinedIcon;
+                                Reabrir conferência
+                              </Button>
 
-                                  return (
-                                    <Tooltip key={idx} title={div.descricao} arrow placement="left">
-                                      <Box
-                                        sx={{
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          flexWrap: 'wrap',
-                                          gap: 0.5,
-                                          px: 1,
-                                          py: 0.35,
-                                          borderRadius: 1.5,
-                                          bgcolor: bg,
-                                          color: cor,
-                                          border: `1px solid ${cor}33`,
-                                          width: 'fit-content',
-                                        }}
-                                      >
-                                        <Icone sx={{ fontSize: 13, flexShrink: 0 }} />
-                                        <Typography
-                                          sx={{
-                                            fontSize: '0.68rem',
-                                            fontWeight: 700,
-                                            lineHeight: 1.2,
-                                          }}
-                                        >
-                                          {div.titulo}
-                                        </Typography>
-
-                                        {/* Botões de ajuste em rascunho para zerar cada divergência */}
-                                        {!ic.jaRecebidaSistema && !resumo.isRelatorioProcessado && (
-                                          <>
-                                            {div.tipo === 'DATA_VENDA_DIVERGENTE' &&
-                                              itemPdf.dataVendaISO && (
-                                                <Box sx={{ display: 'flex', gap: 0.4, ml: 0.4 }}>
-                                                  <Button
-                                                    size="small"
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      handleAjustarDataRascunho(
-                                                        itemPdf.id,
-                                                        itemPdf.dataVendaISO,
-                                                        ic.jaRecebidaSistema
-                                                      );
-                                                    }}
-                                                    sx={{
-                                                      px: 0.7,
-                                                      py: 0.1,
-                                                      minWidth: 'auto',
-                                                      height: 18,
-                                                      fontSize: '0.62rem',
-                                                      fontWeight: 800,
-                                                      textTransform: 'none',
-                                                      borderRadius: 1,
-                                                      bgcolor: '#0ea5e9',
-                                                      color: '#fff',
-                                                      '&:hover': { bgcolor: '#0284c7' },
-                                                    }}
-                                                  >
-                                                    Ajustar p/ PDF
-                                                  </Button>
-                                                  <Button
-                                                    size="small"
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      handleAceitarDivergenciaMantendoSistema(
-                                                        `${itemPdf.id}_DATA`,
-                                                        ic.jaRecebidaSistema
-                                                      );
-                                                    }}
-                                                    sx={{
-                                                      px: 0.6,
-                                                      py: 0.1,
-                                                      minWidth: 'auto',
-                                                      height: 18,
-                                                      fontSize: '0.6rem',
-                                                      fontWeight: 700,
-                                                      textTransform: 'none',
-                                                      borderRadius: 1,
-                                                      border: '1px solid currentColor',
-                                                      color: 'inherit',
-                                                    }}
-                                                  >
-                                                    Manter Sist.
-                                                  </Button>
-                                                </Box>
-                                              )}
-
-                                            {div.tipo === 'VALOR_COMISSAO_DIVERGENTE' && (
-                                              <Box sx={{ display: 'flex', gap: 0.4, ml: 0.4 }}>
-                                                <Button
-                                                  size="small"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleAjustarComissaoRascunho(
-                                                      itemPdf.id,
-                                                      itemPdf.valorComissao,
-                                                      ic.jaRecebidaSistema
-                                                    );
-                                                  }}
-                                                  sx={{
-                                                    px: 0.7,
-                                                    py: 0.1,
-                                                    minWidth: 'auto',
-                                                    height: 18,
-                                                    fontSize: '0.62rem',
-                                                    fontWeight: 800,
-                                                    textTransform: 'none',
-                                                    borderRadius: 1,
-                                                    bgcolor: '#f59e0b',
-                                                    color: '#fff',
-                                                    '&:hover': { bgcolor: '#d97706' },
-                                                  }}
-                                                >
-                                                  Ajustar p/ PDF
-                                                </Button>
-                                                <Button
-                                                  size="small"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleAceitarDivergenciaMantendoSistema(
-                                                      `${itemPdf.id}_COMISSAO`,
-                                                      ic.jaRecebidaSistema
-                                                    );
-                                                  }}
-                                                  sx={{
-                                                    px: 0.6,
-                                                    py: 0.1,
-                                                    minWidth: 'auto',
-                                                    height: 18,
-                                                    fontSize: '0.6rem',
-                                                    fontWeight: 700,
-                                                    textTransform: 'none',
-                                                    borderRadius: 1,
-                                                    border: '1px solid currentColor',
-                                                    color: 'inherit',
-                                                  }}
-                                                >
-                                                  Manter Sist.
-                                                </Button>
-                                              </Box>
-                                            )}
-
-                                            {div.tipo === 'VALOR_BASE_DIVERGENTE' && (
-                                              <Box sx={{ display: 'flex', gap: 0.4, ml: 0.4 }}>
-                                                <Button
-                                                  size="small"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleAjustarValorBaseRascunho(
-                                                      itemPdf.id,
-                                                      itemPdf.valorBase,
-                                                      ic.jaRecebidaSistema
-                                                    );
-                                                  }}
-                                                  sx={{
-                                                    px: 0.7,
-                                                    py: 0.1,
-                                                    minWidth: 'auto',
-                                                    height: 18,
-                                                    fontSize: '0.62rem',
-                                                    fontWeight: 800,
-                                                    textTransform: 'none',
-                                                    borderRadius: 1,
-                                                    bgcolor: '#f59e0b',
-                                                    color: '#fff',
-                                                    '&:hover': { bgcolor: '#d97706' },
-                                                  }}
-                                                >
-                                                  Ajustar Base
-                                                </Button>
-                                                <Button
-                                                  size="small"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleAceitarDivergenciaMantendoSistema(
-                                                      `${itemPdf.id}_BASE`,
-                                                      ic.jaRecebidaSistema
-                                                    );
-                                                  }}
-                                                  sx={{
-                                                    px: 0.6,
-                                                    py: 0.1,
-                                                    minWidth: 'auto',
-                                                    height: 18,
-                                                    fontSize: '0.6rem',
-                                                    fontWeight: 700,
-                                                    textTransform: 'none',
-                                                    borderRadius: 1,
-                                                    border: '1px solid currentColor',
-                                                    color: 'inherit',
-                                                  }}
-                                                >
-                                                  Manter Sist.
-                                                </Button>
-                                              </Box>
-                                            )}
-                                          </>
-                                        )}
-                                      </Box>
-                                    </Tooltip>
-                                  );
-                                })}
-                              </Box>
-                            )}
+                              <Tooltip title="Excluir relatório arquivado">
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  onClick={() => handleExcluirRelatorioSalvo(rel)}
+                                >
+                                  <DeleteIcon sx={{ fontSize: 18 }} />
+                                </IconButton>
+                              </Tooltip>
+                            </Stack>
                           </TableCell>
                         </TableRow>
                       );
@@ -3669,197 +4777,148 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                   </TableBody>
                 </Table>
               </TableContainer>
-            </>
-          )}
+            )}
+          </Stack>
+        )}
+      </Box>
 
-          {/* Área para colar texto manualmente se solicitado */}
-          <Collapse in={mostrarColarTexto}>
-            <Paper
-              elevation={0}
-              sx={{
-                p: 2,
-                borderRadius: 2,
-                border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 1.5,
-              }}
-            >
-              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                Colar conteúdo textual do Relatório de Comissão
+      {/* Rodapé de navegação e confirmação (visível na Aba 1 quando há PDF carregado) */}
+      {abaPrincipal === 'conferencia' && dadosPdf && (
+        <Box
+          sx={{
+            px: { xs: 2, md: 3 },
+            py: 1.5,
+            bgcolor: theme.palette.background.paper,
+            borderTop: `1px solid ${theme.palette.divider}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 1.5,
+            flexShrink: 0,
+          }}
+        >
+          <Box>
+            {resumo.isRelatorioProcessado ? (
+              <Typography variant="caption" sx={{ color: 'success.main', fontWeight: 700 }}>
+                Relatório concluído ({resumo.qtdJaRecebido}/{resumo.totalItens} parcelas recebidas e
+                arquivadas).
               </Typography>
-              <TextField
-                multiline
-                minRows={4}
-                maxRows={8}
-                fullWidth
-                placeholder="Cole aqui o texto copiado do PDF..."
-                value={textoManualInput}
-                onChange={(e) => setTextoManualInput(e.target.value)}
-                sx={{ '& .MuiInputBase-input': { fontSize: '0.78rem', fontFamily: 'monospace' } }}
-              />
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-                <Button size="small" onClick={() => setMostrarColarTexto(false)}>
-                  Fechar
-                </Button>
-                <Button
-                  size="small"
-                  variant="contained"
-                  onClick={handleProcessarTextoManual}
-                  disabled={!textoManualInput.trim()}
-                >
-                  Processar Texto
-                </Button>
-              </Box>
-            </Paper>
-          </Collapse>
+            ) : resumo.totalPendencias > 0 ? (
+              <Typography variant="caption" sx={{ color: 'warning.main', fontWeight: 700 }}>
+                {resumo.totalPendencias} pendência(s) restante(s) — vincule 100% dos contratos para
+                liberar a baixa.
+              </Typography>
+            ) : (
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                Pronto para baixar <strong>{resumo.qtdSelecionados}</strong> parcela(s) · Total:{' '}
+                <strong style={{ color: theme.palette.success.main }}>
+                  {formatarMoeda(resumo.valorSelecionado)}
+                </strong>
+              </Typography>
+            )}
+          </Box>
 
-          {erroLeitura && (
-            <Alert severity="error" onClose={() => setErroLeitura('')} sx={{ borderRadius: 2 }}>
-              {erroLeitura}
-            </Alert>
-          )}
+          <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+            {passoAtivo > 1 && (
+              <Button
+                variant="outlined"
+                color="inherit"
+                startIcon={<ArrowBackIcon />}
+                disabled={salvando}
+                onClick={() => setPassoAtivo((p) => (p === 3 ? 2 : 1))}
+                sx={{
+                  borderRadius: '8px',
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  borderColor: theme.palette.divider,
+                }}
+              >
+                Voltar passo
+              </Button>
+            )}
 
-          {mensagemSucessoLocal && (
-            <Alert
-              severity="success"
-              onClose={() => setMensagemSucessoLocal('')}
-              sx={{ borderRadius: 2, fontWeight: 600 }}
-            >
-              {mensagemSucessoLocal}
-            </Alert>
-          )}
-        </Box>
-      </Box>
+            {passoAtivo === 2 && (
+              <Button
+                variant="contained"
+                endIcon={<ArrowForwardIcon />}
+                onClick={() => setPassoAtivo(3)}
+                sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
+              >
+                Revisar e Confirmar
+              </Button>
+            )}
 
-      {/* Rodapé com Ações — Botão "Receber Parcelas" ativo somente com 0 divergências */}
-      <Box
-        sx={{
-          px: 2.5,
-          py: 1.25,
-          borderTop: `1px solid ${isDark ? '#1e293b' : '#e2e8f0'}`,
-          bgcolor: isDark ? '#111827' : '#f8fafc',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 1.5,
-          flexShrink: 0,
-        }}
-      >
-        <Box>
-          {dadosPdf && (
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-              {resumo.isRelatorioProcessado ? (
-                <span style={{ color: '#10b981', fontWeight: 800 }}>
-                  🔒 Relatório Processado ({resumo.qtdJaRecebido}/{resumo.totalItens} recebidos e bloqueados)
-                </span>
-              ) : resumo.totalPendencias > 0 ? (
-                <span style={{ color: '#f59e0b', fontWeight: 700 }}>
-                  ⚠️ Existem {resumo.totalPendencias} divergência(s) pendente(s). Ajuste todas (0 divergências) para ativar o botão "Receber Parcelas".
-                </span>
-              ) : (
+            {passoAtivo === 3 && (
+              <Tooltip
+                title={
+                  resumo.totalPendencias > 0
+                    ? `Resolva as ${resumo.totalPendencias} pendência(s) antes de concluir a baixa`
+                    : ''
+                }
+              >
                 <span>
-                  ✅ <strong>0 divergências!</strong> {resumo.qtdSelecionados} parcela(s) pronta(s) para recebimento · Total:{' '}
-                  <strong style={{ color: '#10b981' }}>{formatarMoeda(resumo.valorSelecionado)}</strong>
+                  <Button
+                    variant="contained"
+                    color="success"
+                    disabled={
+                      salvando ||
+                      resumo.isRelatorioProcessado ||
+                      resumo.totalPendencias > 0 ||
+                      resumo.qtdSelecionados === 0 ||
+                      !numeroRelatorioInput.trim() ||
+                      !dataRelatorioInput
+                    }
+                    startIcon={
+                      salvando ? (
+                        <CircularProgress size={16} color="inherit" />
+                      ) : resumo.isRelatorioProcessado ? (
+                        <LockIcon />
+                      ) : (
+                        <CheckCircleIcon />
+                      )
+                    }
+                    onClick={handleConfirmarBaixaEmLote}
+                    sx={{
+                      borderRadius: '8px',
+                      textTransform: 'none',
+                      fontWeight: 800,
+                      px: 2.5,
+                    }}
+                  >
+                    {salvando
+                      ? 'Confirmando baixa...'
+                      : resumo.isRelatorioProcessado
+                      ? 'Relatório Concluído'
+                      : resumo.totalPendencias > 0
+                      ? `Bloqueado (${resumo.totalPendencias} pendência(s))`
+                      : `Confirmar Baixa & Arquivar (${resumo.qtdSelecionados})`}
+                  </Button>
                 </span>
-              )}
-            </Typography>
-          )}
+              </Tooltip>
+            )}
+          </Stack>
         </Box>
-
-        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center' }}>
-          <Button
-            onClick={onClose}
-            disabled={salvando}
-            variant="outlined"
-            sx={{ borderRadius: 2, fontWeight: 600, textTransform: 'none' }}
-          >
-            {embedded ? 'Voltar ao Dashboard' : 'Fechar'}
-          </Button>
-          {dadosPdf && (
-            <Tooltip
-              title={
-                resumo.totalPendencias > 0
-                  ? `Resolva as ${resumo.totalPendencias} divergência(s) antes de receber as parcelas`
-                  : ''
-              }
-            >
-              <span>
-                <Button
-                  onClick={handleConfirmarBaixaEmLote}
-                  disabled={
-                    salvando ||
-                    resumo.isRelatorioProcessado ||
-                    resumo.totalPendencias > 0 ||
-                    resumo.qtdSelecionados === 0 ||
-                    !numeroRelatorioInput.trim() ||
-                    !dataRelatorioInput
-                  }
-                  variant="contained"
-                  startIcon={
-                    salvando ? (
-                      <CircularProgress size={16} color="inherit" />
-                    ) : resumo.isRelatorioProcessado ? (
-                      <LockIcon />
-                    ) : (
-                      <CheckCircleIcon />
-                    )
-                  }
-                  sx={{
-                    borderRadius: 2,
-                    fontWeight: 800,
-                    px: 3,
-                    textTransform: 'none',
-                    background:
-                      resumo.totalPendencias === 0 && !resumo.isRelatorioProcessado
-                        ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
-                        : undefined,
-                    boxShadow:
-                      resumo.totalPendencias === 0 && !resumo.isRelatorioProcessado
-                        ? '0 4px 12px rgba(16, 185, 129, 0.3)'
-                        : 'none',
-                    '&:hover': {
-                      background:
-                        resumo.totalPendencias === 0 && !resumo.isRelatorioProcessado
-                          ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
-                          : undefined,
-                    },
-                  }}
-                >
-                  {salvando
-                    ? 'Processando Recebimento...'
-                    : resumo.isRelatorioProcessado
-                    ? 'Relatório Já Processado'
-                    : resumo.totalPendencias > 0
-                    ? `Receber Parcelas (${resumo.totalPendencias} Divergência(s) Pendente(s))`
-                    : `Receber Parcelas (${resumo.qtdSelecionados})`}
-                </Button>
-              </span>
-            </Tooltip>
-          )}
-        </Box>
-      </Box>
-    </>
+      )}
+    </Box>
   );
 
-  if (embedded) {
+  if (isPageMode) {
     return (
       <Paper
         elevation={0}
         sx={{
           width: '100%',
-          height: { xs: 'auto', md: 'calc(100vh - 70px)' },
-          minHeight: { xs: 600, md: 'calc(100vh - 70px)' },
+          height: { xs: 'auto', md: 'calc(100vh - 76px)' },
+          minHeight: { xs: 620, md: 'calc(100vh - 76px)' },
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: 0,
-          border: 'none',
-          bgcolor: isDark ? '#0f172a' : '#ffffff',
+          borderRadius: '10px',
+          border: `1px solid ${theme.palette.divider}`,
           overflow: 'hidden',
         }}
       >
-        {conteudoModal}
+        {conteudoPrincipal}
       </Paper>
     );
   }
@@ -3872,7 +4931,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       slotProps={{
         paper: {
           sx: {
-            bgcolor: isDark ? '#0f172a' : '#ffffff',
+            bgcolor: theme.palette.background.default,
             backgroundImage: 'none',
             display: 'flex',
             flexDirection: 'column',
@@ -3881,7 +4940,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         },
       }}
     >
-      {conteudoModal}
+      {conteudoPrincipal}
     </Dialog>
   );
 };

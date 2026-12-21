@@ -25,6 +25,7 @@ import {
   Grid,
   Chip,
   useTheme,
+  alpha,
   Alert
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -34,6 +35,11 @@ import CloseIcon from '@mui/icons-material/Close';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import BusinessIcon from '@mui/icons-material/Business';
+import BadgeIcon from '@mui/icons-material/Badge';
+import SearchIcon from '@mui/icons-material/Search';
+import PersonIcon from '@mui/icons-material/Person';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import {
   Switch,
   InputAdornment
@@ -86,16 +92,58 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
     }));
   };
 
-  const isSuperMaster = usuarioLogado?.role === 'super_master' || usuarioLogado?.email.toLowerCase() === 'master@apex.com';
+  const isSuperMaster = usuarioLogado?.role === 'super_master';
+  const isMasterEmpresa = usuarioLogado?.role === 'master';
+  const isEditorEmpresa = usuarioLogado?.role === 'editor';
+  const podeCriarQualquerPerfilNaEmpresa = isSuperMaster || isMasterEmpresa;
+
+  const empresaUsuarioLogado = useMemo(
+    () => empresas.find((e) => e.id === (usuarioLogado?.empresaId || 'emp_vertex')),
+    [empresas, usuarioLogado?.empresaId]
+  );
+
+  const empresasPermitidasMaster = useMemo(() => {
+    if (isSuperMaster) return empresas;
+    const minhaEmpresaId = usuarioLogado?.empresaId || 'emp_vertex';
+    const ehMatriz = isMasterEmpresa && empresaUsuarioLogado && !empresaUsuarioLogado.empresaMaeId;
+    if (ehMatriz) {
+      return empresas.filter(
+        (e) => e.id === minhaEmpresaId || e.empresaMaeId === minhaEmpresaId
+      );
+    }
+    return empresas.filter((e) => e.id === minhaEmpresaId);
+  }, [isSuperMaster, isMasterEmpresa, empresas, empresaUsuarioLogado, usuarioLogado?.empresaId]);
+
+  const idsEmpresasPermitidas = useMemo(
+    () => new Set(empresasPermitidasMaster.map((e) => e.id)),
+    [empresasPermitidasMaster]
+  );
+
+  const empresaFormEfetiva = useMemo(() => {
+    if (isSuperMaster) return empresaId;
+    if (empresaId && idsEmpresasPermitidas.has(empresaId)) return empresaId;
+    return usuarioLogado?.empresaId || 'emp_vertex';
+  }, [isSuperMaster, empresaId, idsEmpresasPermitidas, usuarioLogado?.empresaId]);
+
+  const vendedoresDaEmpresaSelecionada = useMemo(() => {
+    if (!empresaFormEfetiva) return vendedores;
+    return vendedores.filter((v) => (v.empresaId || 'emp_vertex') === empresaFormEfetiva);
+  }, [vendedores, empresaFormEfetiva]);
 
   const usuariosExibidos = useMemo(() => {
-    let list = isSuperMaster ? usuarios : usuarios.filter(u => (u.empresaId || 'emp_vertex') === (usuarioLogado?.empresaId || 'emp_vertex'));
+    let list = isSuperMaster
+      ? usuarios
+      : usuarios.filter(
+          (u) =>
+            u.role !== 'super_master' &&
+            idsEmpresasPermitidas.has(u.empresaId || 'emp_vertex')
+        );
     if (searchTerm) {
       const lowerTerm = searchTerm.toLowerCase();
       list = list.filter(u => u.nome.toLowerCase().includes(lowerTerm) || u.email.toLowerCase().includes(lowerTerm));
     }
     return list;
-  }, [usuarios, isSuperMaster, usuarioLogado, searchTerm]);
+  }, [usuarios, isSuperMaster, idsEmpresasPermitidas, searchTerm]);
 
   // Carrega os usuários na inicialização
   const carregarUsuarios = async () => {
@@ -117,21 +165,40 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
     carregarUsuarios();
   }, []);
 
-  const handleOpenDialog = (user?: Usuario) => {
+  const podeGerenciarUsuario = (alvo: Usuario): boolean => {
+    if (isSuperMaster) return true;
+    const empAlvo = alvo.empresaId || 'emp_vertex';
+    if (!idsEmpresasPermitidas.has(empAlvo)) return false;
+    if (isMasterEmpresa) return alvo.role !== 'super_master';
+    if (isEditorEmpresa) return alvo.role === 'vendedor' || alvo.role === 'visualizador';
+    return false;
+  };
+
+  const handleOpenDialog = (user?: Usuario, rolePreset?: UserRole) => {
     if (user) {
+      if (!podeGerenciarUsuario(user)) {
+        setDbError('Você não tem permissão para editar este usuário.');
+        return;
+      }
       setEditId(user.id);
       setNome(user.nome);
       setEmail(user.email);
       setSenha(''); // Mantém em branco a menos que queira redefinir a senha
       setRole(user.role);
-      setEmpresaId(user.empresaId || '');
-      setVendedorIdForm(user.vendedorId || '');
-      const vend = vendedores.find(v => (user.vendedorId && v.id === user.vendedorId) || v.email.toLowerCase() === user.email.toLowerCase());
-      setCadastrarVendedor(!!vend || user.role === 'vendedor' || user.role === 'editor' || user.role === 'representante');
-      setPercentualComissao(vend?.percentualComissao ?? '');
+      setEmpresaId(
+        user.empresaId || (!isSuperMaster ? (usuarioLogado?.empresaId || 'emp_vertex') : '')
+      );
+      setVendedorIdForm(user.role === 'vendedor' ? (user.vendedorId || '') : '');
+      const vend = vendedores.find(
+        (v) =>
+          (v.empresaId || 'emp_vertex') === (user.empresaId || 'emp_vertex') &&
+          ((user.vendedorId && v.id === user.vendedorId) || v.email.toLowerCase() === user.email.toLowerCase())
+      );
+      setCadastrarVendedor(user.role === 'vendedor');
+      setPercentualComissao(user.role === 'vendedor' ? (vend?.percentualComissao ?? '') : '');
       setPermissoes(user.permissoes || {
         visualizar: true,
-        editarVendas: false,
+        editarVendas: user.role === 'vendedor',
         cadastrarVendedores: false,
         cadastrarRegras: false,
         visualizarDashboardVendedores: false
@@ -141,20 +208,10 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       setNome('');
       setEmail('');
       setSenha('');
-      setRole('visualizador');
       setEmpresaId(isSuperMaster ? '' : (usuarioLogado?.empresaId || 'emp_vertex'));
       setVendedorIdForm('');
-      setCadastrarVendedor(true);
       setPercentualComissao('');
-      setPermissoes({
-        visualizar: true,
-        editarVendas: false,
-        cadastrarVendedores: false,
-        cadastrarRegras: false,
-        receberParcelas: false,
-        visualizarDashboardVendedores: false,
-        editarParcelas: false
-      });
+      handleRoleChange(rolePreset || (podeCriarQualquerPerfilNaEmpresa ? 'visualizador' : 'vendedor'));
     }
     setErrors({});
     setOpenDialog(true);
@@ -166,26 +223,43 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
 
   // Ajusta automaticamente as permissões padrão ao alterar a role no formulário
   const handleRoleChange = (selectedRole: UserRole) => {
+    if (!isSuperMaster && selectedRole === 'super_master') return;
+    if (!podeCriarQualquerPerfilNaEmpresa && selectedRole !== 'vendedor' && selectedRole !== 'visualizador') return;
     setRole(selectedRole);
+    setCadastrarVendedor(selectedRole === 'vendedor');
+    if (selectedRole !== 'vendedor') {
+      setVendedorIdForm('');
+      setPercentualComissao('');
+    }
     if (selectedRole === 'master') {
       setPermissoes({
         visualizar: true,
-        editarVendas: true,
+        editarVendas: false,
         cadastrarVendedores: true,
         cadastrarRegras: true,
         receberParcelas: true,
         visualizarDashboardVendedores: true,
         editarParcelas: true
       });
-    } else if (selectedRole === 'editor' || selectedRole === 'representante') {
+    } else if (selectedRole === 'editor') {
       setPermissoes({
         visualizar: true,
-        editarVendas: true,
+        editarVendas: false,
         cadastrarVendedores: true,
         cadastrarRegras: false,
         receberParcelas: false,
         visualizarDashboardVendedores: true,
-        editarParcelas: true
+        editarParcelas: false
+      });
+    } else if (selectedRole === 'representante') {
+      setPermissoes({
+        visualizar: true,
+        editarVendas: false,
+        cadastrarVendedores: false,
+        cadastrarRegras: false,
+        receberParcelas: false,
+        visualizarDashboardVendedores: true,
+        editarParcelas: false
       });
     } else if (selectedRole === 'financeiro' || selectedRole === 'financeiro_master') {
       setPermissoes({
@@ -195,19 +269,19 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
         cadastrarRegras: false,
         receberParcelas: true,
         visualizarDashboardVendedores: false,
-        editarParcelas: false
+        editarParcelas: true
       });
     } else if (selectedRole === 'vendedor') {
       setPermissoes({
         visualizar: true,
-        editarVendas: false,
+        editarVendas: true,
         cadastrarVendedores: false,
         cadastrarRegras: false,
         receberParcelas: false,
         visualizarDashboardVendedores: false,
         editarParcelas: false
       });
-      // Vínculo com vendedor é obrigatório para este perfil
+      // Vínculo com vendedor é obrigatório e exclusivo para este perfil
       setCadastrarVendedor(true);
     } else {
       setPermissoes({
@@ -253,14 +327,39 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
     setErrors(tempErrors);
     if (Object.keys(tempErrors).length > 0) return;
 
+    if (editId) {
+      const usuarioAlvo = usuarios.find((u) => u.id === editId);
+      if (!usuarioAlvo || !podeGerenciarUsuario(usuarioAlvo)) {
+        setDbError('Você não tem permissão para editar este usuário.');
+        return;
+      }
+    }
+
+    if (!isSuperMaster && role === 'super_master') {
+      setDbError('Apenas Super Master pode atribuir o perfil super_master.');
+      return;
+    }
+
+    if (!podeCriarQualquerPerfilNaEmpresa && role !== 'vendedor' && role !== 'visualizador') {
+      setDbError('Você só tem permissão para cadastrar perfis Vendedor ou Visualizador.');
+      return;
+    }
+
     // Se for edição e a senha estiver em branco, mantém a senha atual do objeto carregado
     const senhaFinal = senha.trim() || (editId ? usuarios.find(u => u.id === editId)?.senha || '' : '');
-    const empresaIdFinal = isSuperMaster ? (empresaId || undefined) : (usuarioLogado?.empresaId || 'emp_vertex');
+    const fallbackEmpresaId = usuarioLogado?.empresaId || 'emp_vertex';
+    const empresaIdFinal = isSuperMaster
+      ? (empresaId || undefined)
+      : (empresaId && idsEmpresasPermitidas.has(empresaId) ? empresaId : fallbackEmpresaId);
 
-    let vendedorIdFinal = vendedorIdForm;
+    let vendedorIdFinal = role === 'vendedor' ? vendedorIdForm : undefined;
 
-    if (cadastrarVendedor || role === 'vendedor') {
-      const vendExistente = vendedores.find(v => (vendedorIdForm && v.id === vendedorIdForm) || v.email.toLowerCase() === email.trim().toLowerCase());
+    if (role === 'vendedor') {
+      const vendExistente = vendedoresDaEmpresaSelecionada.find(
+        (v) =>
+          (vendedorIdForm && v.id === vendedorIdForm) ||
+          v.email.toLowerCase() === email.trim().toLowerCase()
+      );
       const vendId = vendExistente?.id || `vend_${Date.now()}`;
       vendedorIdFinal = vendId;
 
@@ -291,7 +390,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       role,
       permissoes,
       empresaId: empresaIdFinal,
-      vendedorId: (cadastrarVendedor || role === 'vendedor') ? vendedorIdFinal : undefined
+      vendedorId: role === 'vendedor' ? vendedorIdFinal : undefined
     };
 
     setLoading(true);
@@ -312,8 +411,14 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
   };
 
   const handleExcluir = async (id: string) => {
-    if (id === 'u_master') {
-      alert('Não é possível excluir o Administrador Master padrão.');
+    const usuarioAlvo = usuarios.find((u) => u.id === id);
+    if (id === 'u_master' || id === 'u_superadmin' || usuarioAlvo?.role === 'super_master') {
+      alert('Não é possível excluir contas raiz Master ou Super Master.');
+      return;
+    }
+
+    if (!usuarioAlvo || !podeGerenciarUsuario(usuarioAlvo)) {
+      setDbError('Você não tem permissão para excluir este usuário.');
       return;
     }
     
@@ -336,8 +441,8 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       const empNome = empresas.find(e => e.id === user.empresaId)?.nome || (user.empresaId ? user.empresaId : 'Global');
       const roleName = user.role === 'super_master' ? 'Super Master' :
                        user.role === 'master' ? 'Master' :
-                       user.role === 'editor' ? 'ADM' :
-                       user.role === 'representante' ? 'Representante' :
+                       user.role === 'editor' ? 'ADM / Operacional' :
+                       user.role === 'representante' ? 'Representante (Leitura Fin.)' :
                        user.role === 'financeiro' ? 'Financeiro' :
                        user.role === 'financeiro_master' ? 'Financeiro Master' :
                        user.role === 'vendedor' ? 'Vendedor' : 'Visualizador';
@@ -350,50 +455,104 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
   }, [usuariosExibidos, empresas]);
 
   return (
-    <Box sx={{ p: 1 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3.5 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700 }}>
-            Configuração de Acessos e Usuários
+          <Typography variant="h6" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700 }}>
+            Equipe & Acessos
           </Typography>
-          <Typography variant="caption" sx={{ color: '#94a3b8' }}>
-            Cadastre novos colaboradores e gerencie papéis e permissões no sistema
+          <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.25 }}>
+            Cadastre usuários e vendedores vinculados à sua empresa e gerencie permissões no sistema.
           </Typography>
         </Box>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => handleOpenDialog()}
-          sx={{
-            borderRadius: 2,
-            background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-            boxShadow: '0 4px 10px rgba(99, 102, 241, 0.2)',
-            textTransform: 'none',
-            fontWeight: 600
-          }}
-        >
-          Novo Usuário
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
+          {!isSuperMaster && (
+            <Button
+              variant="outlined"
+              color="secondary"
+              startIcon={<PersonAddIcon />}
+              onClick={() => handleOpenDialog(undefined, 'vendedor')}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 600
+              }}
+            >
+              Novo Vendedor
+            </Button>
+          )}
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => handleOpenDialog()}
+            sx={{
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 600
+            }}
+          >
+            Novo Usuário
+          </Button>
+        </Box>
       </Box>
 
-      <Box sx={{ mb: 3 }}>
+      {/* Mini-KPIs da Equipe */}
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              USUÁRIOS VISÍVEIS
+            </Typography>
+            <Typography variant="h6" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', mt: 0.25 }}>
+              {usuariosExibidos.length}
+            </Typography>
+          </Paper>
+        </Grid>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              VENDEDORES
+            </Typography>
+            <Typography variant="h6" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: 'warning.main', mt: 0.25 }}>
+              {usuariosExibidos.filter((u) => u.role === 'vendedor').length}
+            </Typography>
+          </Paper>
+        </Grid>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              GESTORES / MASTER
+            </Typography>
+            <Typography variant="h6" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: 'primary.main', mt: 0.25 }}>
+              {usuariosExibidos.filter((u) => u.role === 'master' || u.role === 'super_master').length}
+            </Typography>
+          </Paper>
+        </Grid>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              EMPRESAS
+            </Typography>
+            <Typography variant="h6" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', mt: 0.25 }}>
+              {Object.keys(usuariosAgrupados).length}
+            </Typography>
+          </Paper>
+        </Grid>
+      </Grid>
+
+      <Box>
         <TextField
           fullWidth
+          size="small"
           variant="outlined"
-          placeholder="Buscar por nome ou e-mail..."
+          placeholder="Buscar colaborador por nome ou e-mail..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          sx={{
-            '& .MuiOutlinedInput-root': {
-              bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.05)' : '#ffffff',
-              borderRadius: 2,
-            }
-          }}
           slotProps={{
             input: {
               startAdornment: (
                 <InputAdornment position="start">
-                  <span style={{ fontSize: '1.2rem', opacity: 0.5 }}>🔍</span>
+                  <SearchIcon fontSize="small" color="action" />
                 </InputAdornment>
               ),
             }
@@ -402,41 +561,41 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       </Box>
 
       {dbError && (
-        <Alert severity="error" sx={{ mb: 3, borderRadius: 3 }}>
+        <Alert severity="error" sx={{ borderRadius: 2.5 }}>
           {dbError}
         </Alert>
       )}
 
       <TableContainer
         component={Paper}
+        variant="outlined"
         sx={{
-          borderRadius: 4,
-          border: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-          background: theme.palette.mode === 'dark' ? '#111827' : '#ffffff',
+          borderRadius: 2.5,
+          bgcolor: 'background.paper',
           overflow: 'hidden'
         }}
       >
-        <Table>
-          <TableHead sx={{ bgcolor: theme.palette.mode === 'dark' ? '#1f2937' : '#f9fafb' }}>
+        <Table size="small">
+          <TableHead sx={{ bgcolor: alpha(theme.palette.text.primary, 0.03) }}>
             <TableRow>
-              <TableCell sx={{ fontWeight: 700, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569', py: 1.5 }}>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                 Nome Completo
               </TableCell>
-              <TableCell sx={{ fontWeight: 700, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569', py: 1.5 }}>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                 E-mail
               </TableCell>
-              <TableCell sx={{ fontWeight: 700, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569', py: 1.5 }}>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                 Empresa
               </TableCell>
-              <TableCell sx={{ fontWeight: 700, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569', py: 1.5 }}>
+              <TableCell sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                 Perfil / Função
               </TableCell>
               {podeVerFinanceiro && (
-                <TableCell align="right" sx={{ fontWeight: 700, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569', py: 1.5 }}>
+                <TableCell align="right" sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                   Comissão Vendedor (%)
                 </TableCell>
               )}
-              <TableCell align="center" sx={{ fontWeight: 700, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569', py: 1.5, width: 120 }}>
+              <TableCell align="center" sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5, width: 110 }}>
                 Ações
               </TableCell>
             </TableRow>
@@ -444,7 +603,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
           <TableBody>
             {usuariosExibidos.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} align="center" sx={{ py: 6, color: '#64748b' }}>
+                <TableCell colSpan={podeVerFinanceiro ? 6 : 5} align="center" sx={{ py: 6, color: 'text.secondary' }}>
                   Nenhum usuário cadastrado.
                 </TableCell>
               </TableRow>
@@ -456,15 +615,16 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     <TableRow 
                       onClick={() => toggleEmpresa(empresa)}
                       sx={{ 
-                        bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)',
+                        bgcolor: alpha(theme.palette.text.primary, 0.04),
                         cursor: 'pointer',
-                        '&:hover': { bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)' }
+                        '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.07) }
                       }}
                     >
-                      <TableCell colSpan={6} sx={{ fontWeight: 700, py: 1.5, fontSize: '0.95rem' }}>
+                      <TableCell colSpan={podeVerFinanceiro ? 6 : 5} sx={{ fontWeight: 700, py: 1.25, fontSize: '0.9rem' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <span>🏢</span> {empresa}
+                            <BusinessIcon fontSize="small" color="primary" />
+                            <span>{empresa}</span>
                           </Box>
                           <IconButton size="small" onClick={(e) => { e.stopPropagation(); toggleEmpresa(empresa); }}>
                             {isExpanded ? <ExpandLessIcon /> : <ExpandMoreIcon />}
@@ -474,13 +634,20 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     </TableRow>
                     {isExpanded && Object.keys(usuariosAgrupados[empresa]).sort().map(role => (
                     <React.Fragment key={`${empresa}-${role}`}>
-                      <TableRow sx={{ bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.01)' }}>
-                        <TableCell colSpan={6} sx={{ fontWeight: 600, py: 1, pl: 4, color: 'text.secondary', fontSize: '0.85rem' }}>
-                          🏷️ Perfil: {role}
+                      <TableRow sx={{ bgcolor: alpha(theme.palette.text.primary, 0.015) }}>
+                        <TableCell colSpan={podeVerFinanceiro ? 6 : 5} sx={{ fontWeight: 600, py: 0.85, pl: 4, color: 'text.secondary', fontSize: '0.8rem' }}>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                            <BadgeIcon sx={{ fontSize: 15 }} />
+                            <span>Perfil: {role}</span>
+                          </Box>
                         </TableCell>
                       </TableRow>
                       {usuariosAgrupados[empresa][role].sort((a,b) => a.nome.localeCompare(b.nome)).map(user => {
-                        const vend = vendedores.find(v => (user.vendedorId && v.id === user.vendedorId) || v.email.toLowerCase() === user.email.toLowerCase());
+                        const vend = user.role === 'vendedor'
+                          ? vendedores.find(v => (user.vendedorId && v.id === user.vendedorId) || v.email.toLowerCase() === user.email.toLowerCase())
+                          : undefined;
+                        const permitidoGerenciar = podeGerenciarUsuario(user);
+                        const protegidoExclusao = user.id === 'u_master' || user.id === 'u_superadmin' || user.role === 'super_master';
                         return (
                           <TableRow key={user.id} sx={{ '&:hover': { bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)' } }}>
                             <TableCell sx={{ fontWeight: 600, pl: 6 }}>{user.nome}</TableCell>
@@ -518,6 +685,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                                 size="small"
                                 color="primary"
                                 onClick={() => handleOpenDialog(user)}
+                                disabled={!permitidoGerenciar}
                                 sx={{ mr: 1, '&:hover': { bgcolor: 'rgba(99, 102, 241, 0.15)' } }}
                               >
                                 <EditIcon sx={{ fontSize: 18 }} />
@@ -526,7 +694,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                                 size="small"
                                 color="error"
                                 onClick={() => handleExcluir(user.id)}
-                                disabled={user.id === 'u_master'}
+                                disabled={protegidoExclusao || !permitidoGerenciar}
                                 sx={{ '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.15)' } }}
                               >
                                 <DeleteIcon sx={{ fontSize: 18 }} />
@@ -555,7 +723,6 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
           paper: {
             sx: {
               borderRadius: 3,
-              background: theme.palette.mode === 'dark' ? '#1e293b' : '#ffffff',
               backgroundImage: 'none'
             }
           }
@@ -567,7 +734,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
             <CloseIcon />
           </IconButton>
         </DialogTitle>
-        <DialogContent dividers sx={{ borderColor: theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0' }}>
+        <DialogContent dividers>
           <Grid container spacing={2.5} sx={{ mt: 0.5 }}>
             <Grid size={{ xs: 12 }}>
               <TextField
@@ -610,19 +777,27 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   labelId="empresa-select-label"
                   value={empresaId}
                   label="Empresa"
-                  disabled={!isSuperMaster}
-                  onChange={(e) => setEmpresaId(e.target.value)}
+                  disabled={!isSuperMaster && empresasPermitidasMaster.length <= 1}
+                  onChange={(e) => {
+                    setEmpresaId(e.target.value);
+                    setVendedorIdForm('');
+                  }}
                 >
                   {isSuperMaster && <MenuItem value=""><em>Nenhuma (acesso global — somente Super Master)</em></MenuItem>}
-                  {empresas.map(emp => (
+                  {empresasPermitidasMaster.map(emp => (
                     <MenuItem key={emp.id} value={emp.id}>{emp.nome}</MenuItem>
                   ))}
                 </Select>
               </FormControl>
               {!isSuperMaster && (
-                <Typography variant="caption" sx={{ color: 'text.secondary', mt: 0.5, display: 'block', pl: 1 }}>
-                  🔒 Como Administrador Master da empresa, os usuários cadastrados por você ficarão vinculados à sua própria empresa.
-                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.75, pl: 0.5, color: 'text.secondary' }}>
+                  <LockOutlinedIcon sx={{ fontSize: 14 }} />
+                  <Typography variant="caption">
+                    {empresasPermitidasMaster.length > 1
+                      ? 'Como Administrador Master da matriz, você pode vincular usuários à sua matriz ou às empresas filhas.'
+                      : 'Como Administrador Master da empresa, os usuários cadastrados ficarão vinculados à sua própria empresa.'}
+                  </Typography>
+                </Box>
               )}
             </Grid>
             <Grid size={{ xs: 12 }}>
@@ -634,13 +809,23 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   label="Perfil / Função"
                   onChange={(e) => handleRoleChange(e.target.value as UserRole)}
                 >
-                  <MenuItem value="visualizador">Visualizador (Apenas consulta)</MenuItem>
-                  <MenuItem value="editor">ADM (Cadastrar, editar e cancelar vendas)</MenuItem>
-                  <MenuItem value="representante">Representante (Editor com acesso financeiro)</MenuItem>
-                  <MenuItem value="financeiro">Financeiro (Apenas receber parcelas)</MenuItem>
-                  <MenuItem value="financeiro_master">Financeiro Master (Receber parcelas e filtrar por empresa)</MenuItem>
-                  <MenuItem value="vendedor">Vendedor (Acesso restrito às próprias vendas)</MenuItem>
-                  <MenuItem value="master">Master (Controle administrativo completo)</MenuItem>
+                  <MenuItem value="visualizador">Visualizador (Consulta somente leitura)</MenuItem>
+                  {podeCriarQualquerPerfilNaEmpresa && (
+                    <MenuItem value="editor">ADM / Operacional (Gestão e auditoria sem operação de vendas)</MenuItem>
+                  )}
+                  {podeCriarQualquerPerfilNaEmpresa && (
+                    <MenuItem value="representante">Representante (Leitura Financeira somente consulta)</MenuItem>
+                  )}
+                  {podeCriarQualquerPerfilNaEmpresa && (
+                    <MenuItem value="financeiro">Financeiro (Recebimentos, comissões e conciliação)</MenuItem>
+                  )}
+                  {(isSuperMaster || (isMasterEmpresa && !empresaUsuarioLogado?.empresaMaeId)) && (
+                    <MenuItem value="financeiro_master">Financeiro Master (Matriz + Filhas)</MenuItem>
+                  )}
+                  <MenuItem value="vendedor">Vendedor (Carteira própria no CRM e vendas)</MenuItem>
+                  {podeCriarQualquerPerfilNaEmpresa && (
+                    <MenuItem value="master">Master (Controle administrativo completo do tenant)</MenuItem>
+                  )}
                 </Select>
               </FormControl>
             </Grid>
@@ -657,20 +842,20 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   alignItems: 'flex-start',
                   gap: 1
                 }}>
-                  <Typography sx={{ fontSize: '1rem' }}>👤</Typography>
+                  <PersonIcon fontSize="small" color="warning" sx={{ mt: 0.15 }} />
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 700, color: '#f59e0b', mb: 0.3 }}>
                       Perfil Vendedor — Acesso Restrito
                     </Typography>
                     <Typography variant="caption" sx={{ color: 'text.secondary', lineHeight: 1.5 }}>
-                      Este usuário terá acesso <strong>apenas ao Painel de Vendas</strong>, visualizando somente as vendas atribuídas a ele. Não terá acesso a dashboards gerais, relatórios, comissões ou configurações.
+                      Este usuário terá acesso <strong>apenas à própria carteira no CRM</strong> (Meu Dia, Pipeline, Clientes, Vendas e Pós-Venda atribuídos a ele nesta empresa). Não verá dados de outros vendedores, financeiro ou configurações.
                     </Typography>
                   </Box>
                 </Box>
               </Grid>
             )}
 
-            {role === 'vendedor' && vendedores.length > 0 && (
+            {role === 'vendedor' && vendedoresDaEmpresaSelecionada.length > 0 && (
               <Grid size={{ xs: 12 }}>
                 <FormControl fullWidth>
                   <InputLabel id="vendedor-select-label">Vincular a Vendedor Existente (opcional)</InputLabel>
@@ -681,7 +866,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     onChange={(e) => setVendedorIdForm(e.target.value)}
                   >
                     <MenuItem value=""><em>Criar novo cadastro automático de Vendedor</em></MenuItem>
-                    {vendedores.map(v => (
+                    {vendedoresDaEmpresaSelecionada.map(v => (
                       <MenuItem key={v.id} value={v.id}>{v.nome} ({v.email})</MenuItem>
                     ))}
                   </Select>
@@ -689,34 +874,27 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
               </Grid>
             )}
 
-            <Grid size={{ xs: 12 }}>
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={cadastrarVendedor}
-                    onChange={(e) => {
-                      // Não permite desligar vínculo quando role === 'vendedor'
-                      if (role === 'vendedor') return;
-                      setCadastrarVendedor(e.target.checked);
-                    }}
-                    color="secondary"
-                    disabled={role === 'vendedor'}
-                  />
-                }
-                label={
-                  role === 'vendedor'
-                    ? 'Habilitar como Vendedor da consultoria (Obrigatório para este perfil)'
-                    : 'Habilitar como Vendedor da consultoria (Cadastrar na lista de Vendedores e Comissões)'
-                }
-              />
-              {errors.vendedor && (
-                <Typography variant="caption" sx={{ color: 'error.main', display: 'block', pl: 1, mt: 0.5 }}>
-                  {errors.vendedor}
-                </Typography>
-              )}
-            </Grid>
+            {role === 'vendedor' && (
+              <Grid size={{ xs: 12 }}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={cadastrarVendedor}
+                      color="secondary"
+                      disabled
+                    />
+                  }
+                  label="Vínculo obrigatório como Vendedor da consultoria (exclusivo para perfil Vendas)"
+                />
+                {errors.vendedor && (
+                  <Typography variant="caption" sx={{ color: 'error.main', display: 'block', pl: 1, mt: 0.5 }}>
+                    {errors.vendedor}
+                  </Typography>
+                )}
+              </Grid>
+            )}
 
-            {cadastrarVendedor && podeVerFinanceiro && (
+            {role === 'vendedor' && podeVerFinanceiro && (
               <Grid size={{ xs: 12 }}>
                 <TextField
                   fullWidth
@@ -772,27 +950,27 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     <Checkbox
                       checked={permissoes.editarVendas}
                       onChange={(e) => handleCheckboxChange('editarVendas', e.target.checked)}
-                      disabled={role === 'master'}
+                      disabled={role !== 'vendedor'}
                     />
                   }
-                  label="Permitir cadastrar, editar e excluir Vendas/Comissões"
+                  label="Permitir lançar vendas na própria carteira (Exclusivo perfil Vendedor)"
                 />
                 <FormControlLabel
                   control={
                     <Checkbox
                       checked={!!permissoes.receberParcelas}
                       onChange={(e) => handleCheckboxChange('receberParcelas', e.target.checked)}
-                      disabled={role === 'master' || role === 'editor' || role === 'representante'}
+                      disabled={role === 'master' || role === 'editor' || role === 'representante' || role === 'vendedor' || role === 'visualizador'}
                     />
                   }
-                  label="Permitir apenas marcar parcelas como Recebida"
+                  label="Permitir registrar recebimento de parcelas"
                 />
                 <FormControlLabel
                   control={
                     <Checkbox
                       checked={permissoes.cadastrarVendedores}
                       onChange={(e) => handleCheckboxChange('cadastrarVendedores', e.target.checked)}
-                      disabled={role === 'master'}
+                      disabled={role === 'master' || role === 'representante' || role === 'vendedor' || role === 'visualizador'}
                     />
                   }
                   label="Permitir Cadastrar e Remover Vendedores"
@@ -802,7 +980,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     <Checkbox
                       checked={permissoes.cadastrarRegras}
                       onChange={(e) => handleCheckboxChange('cadastrarRegras', e.target.checked)}
-                      disabled={role === 'master' || role === 'editor' || role === 'representante'}
+                      disabled={role === 'master' || role === 'representante' || role === 'vendedor' || role === 'visualizador'}
                     />
                   }
                   label="Permitir Alterar o Banco de Regras (BD Master)"
@@ -812,7 +990,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     <Checkbox
                       checked={!!permissoes.editarParcelas}
                       onChange={(e) => handleCheckboxChange('editarParcelas', e.target.checked)}
-                      disabled={role === 'master' || role === 'editor' || role === 'representante'}
+                      disabled={role === 'master' || role === 'editor' || role === 'representante' || role === 'vendedor' || role === 'visualizador'}
                     />
                   }
                   label="Permitir editar parcelas individualmente (datas, valores, status)"
@@ -832,7 +1010,6 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
             startIcon={<PersonAddIcon />}
             sx={{
               borderRadius: 2,
-              background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
               textTransform: 'none',
               fontWeight: 600,
               px: 2.5

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Box,
   Typography,
@@ -42,8 +42,16 @@ import GroupIcon from '@mui/icons-material/Group';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 
-import type { Cliente, LancamentoVenda, Empresa, StatusPosVenda } from '../types';
+import type { Cliente, LancamentoVenda, Empresa, SegmentoType, StatusPosVenda, Vendedor } from '../types';
 import { formatarMoeda, formatarChaveMesExibicao } from '../utils/formatters';
+import {
+  ClienteFormFields,
+  construirPayloadCliente,
+  criarClienteFormInicial,
+  parseValorReais,
+  validarClienteForm,
+  type ClienteFormValues,
+} from './ClienteFormFields';
 
 export type StatusCicloComissao = 'Em andamento' | 'Finalizada' | 'Cancelada' | 'Estornada';
 
@@ -129,35 +137,60 @@ interface ClientesCadastroProps {
   clientes: Cliente[];
   empresas: Empresa[];
   vendas: LancamentoVenda[];
+  vendedores?: Vendedor[];
   onAdicionar: (cliente: Cliente) => void;
   onAtualizar: (cliente: Cliente) => void;
   onExcluir: (id: string) => void;
   onAtualizarVenda?: (venda: LancamentoVenda) => void;
+  onAbrirCliente360?: (cliente: Cliente) => void;
+  onNovaVendaParaCliente?: (cliente: Cliente) => void;
+  onCriarOportunidadeRapida?: (dados: {
+    cliente: Cliente;
+    segmento: SegmentoType;
+    valorCreditoEstimado: number;
+  }) => void;
+  onFeedback?: (msg: string, severity?: 'success' | 'info' | 'warning' | 'error') => void;
+  abrirModalNovoSignal?: number;
   isSuperMaster?: boolean;
+  isVendedor?: boolean;
+  vendedorIdEfetivo?: string;
   empresaAtiva?: string;
+  podeVerFinanceiro?: boolean;
+  modoSomenteLeitura?: boolean;
+  podeEditarVendas?: boolean;
 }
 
 export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
   clientes,
   empresas,
   vendas,
+  vendedores = [],
   onAdicionar,
   onAtualizar,
   onExcluir,
   onAtualizarVenda,
+  onAbrirCliente360,
+  onNovaVendaParaCliente,
+  onCriarOportunidadeRapida,
+  onFeedback,
+  abrirModalNovoSignal = 0,
   isSuperMaster,
-  empresaAtiva
+  isVendedor = false,
+  vendedorIdEfetivo,
+  empresaAtiva,
+  podeVerFinanceiro,
+  modoSomenteLeitura = false,
+  podeEditarVendas = false,
 }) => {
+  const exibirFinanceiro = podeVerFinanceiro ?? !isVendedor;
   const theme = useTheme();
   
   const [openDialog, setOpenDialog] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  
-  const [nome, setNome] = useState('');
-  const [cpfCnpj, setCpfCnpj] = useState('');
-  const [telefone, setTelefone] = useState('');
-  const [email, setEmail] = useState('');
-  const [observacoes, setObservacoes] = useState('');
+  const [dialogSessionKey, setDialogSessionKey] = useState(0);
+  const [formValues, setFormValues] = useState<ClienteFormValues>(() =>
+    criarClienteFormInicial(null, { isVendedor, vendedorIdEfetivo })
+  );
   
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [termoBusca, setTermoBusca] = useState('');
@@ -173,59 +206,78 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
     return ['Todas', ...unicas.sort()];
   }, [vendas]);
 
+  const vendedoresPorId = useMemo(() => {
+    const mapa = new Map<string, string>();
+    vendedores.forEach((v) => {
+      if (v.id && v.nome) mapa.set(v.id, v.nome);
+    });
+    return mapa;
+  }, [vendedores]);
+
   const vendedoresUnicos = useMemo(() => {
-    const vends = vendas.map(v => v.vendedorNome).filter(Boolean);
-    const unicos = Array.from(new Set(vends)) as string[];
+    const nomes = [
+      ...vendas.map(v => v.vendedorNome).filter(Boolean),
+      ...vendedores.filter(v => v.ativo !== false).map(v => v.nome).filter(Boolean),
+    ] as string[];
+    const unicos = Array.from(new Set(nomes));
     return ['Todos', ...unicos.sort()];
-  }, [vendas]);
+  }, [vendas, vendedores]);
 
   const handleOpenDialog = (cliente?: Cliente) => {
+    if (modoSomenteLeitura) return;
     if (cliente) {
       setEditingId(cliente.id);
-      setNome(cliente.nome);
-      setCpfCnpj(cliente.cpfCnpj || '');
-      setTelefone(cliente.telefone || '');
-      setEmail(cliente.email || '');
-      setObservacoes(cliente.observacoes || '');
+      setFormValues(criarClienteFormInicial(cliente, { isVendedor, vendedorIdEfetivo }));
     } else {
       setEditingId(null);
-      setNome('');
-      setCpfCnpj('');
-      setTelefone('');
-      setEmail('');
-      setObservacoes('');
+      setFormValues(criarClienteFormInicial(null, { isVendedor, vendedorIdEfetivo }));
     }
     setErrors({});
+    setDialogSessionKey((prev) => prev + 1);
     setOpenDialog(true);
   };
+
+  useEffect(() => {
+    if (!modoSomenteLeitura && abrirModalNovoSignal > 0) {
+      handleOpenDialog();
+    }
+  }, [abrirModalNovoSignal, modoSomenteLeitura]);
 
   const handleCloseDialog = () => {
     setOpenDialog(false);
   };
 
   const handleSave = () => {
-    const tempErrors: Record<string, string> = {};
-    if (!nome.trim()) tempErrors.nome = 'Nome do cliente é obrigatório.';
+    const tempErrors = validarClienteForm(formValues, { exigirTelefone: !editingId });
 
     if (Object.keys(tempErrors).length > 0) {
       setErrors(tempErrors);
       return;
     }
 
-    const payload: Cliente = {
-      id: editingId || `cli_${Date.now()}`,
-      nome: nome.trim(),
-      cpfCnpj: cpfCnpj.trim() || undefined,
-      telefone: telefone.trim() || undefined,
-      email: email.trim() || undefined,
-      observacoes: observacoes.trim() || undefined,
-      empresaId: empresaAtiva || 'emp_vertex'
-    };
+    const clienteAnterior = editingId ? clientes.find((c) => c.id === editingId) : undefined;
+    const payload = construirPayloadCliente(formValues, {
+      clienteAnterior,
+      empresaAtiva,
+      isVendedor,
+      vendedorIdEfetivo,
+    });
 
     if (editingId) {
       onAtualizar(payload);
+      onFeedback?.('Cliente atualizado com sucesso.', 'success');
     } else {
       onAdicionar(payload);
+      if (formValues.abrirOportunidade && onCriarOportunidadeRapida) {
+        onCriarOportunidadeRapida({
+          cliente: payload,
+          segmento: (formValues.segmentoInteresse || 'Imóveis') as SegmentoType,
+          valorCreditoEstimado: parseValorReais(formValues.creditoDesejado) || 0,
+        });
+        onFeedback?.('Cliente cadastrado e oportunidade aberta no funil!', 'success');
+      } else {
+        onFeedback?.('Cliente cadastrado com sucesso.', 'success');
+      }
     }
     handleCloseDialog();
   };
@@ -236,8 +288,10 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
       const busca = termoBusca.toLowerCase();
       const bateuTexto = 
         c.nome.toLowerCase().includes(busca) ||
-        (c.cpfCnpj && c.cpfCnpj.includes(busca)) ||
-        (c.telefone && c.telefone.includes(busca));
+        (c.cpfCnpj && c.cpfCnpj.toLowerCase().includes(busca)) ||
+        (c.telefone && c.telefone.toLowerCase().includes(busca)) ||
+        (c.email && c.email.toLowerCase().includes(busca)) ||
+        (c.origem && c.origem.toLowerCase().includes(busca));
 
       if (!bateuTexto) return false;
 
@@ -275,7 +329,10 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
 
       // Vendedor
       if (filtroVendedor !== 'Todos') {
-        const temVendedor = contratos.some(v => v.vendedorNome === filtroVendedor);
+        const vendedorResponsavelNome = c.vendedorId ? vendedoresPorId.get(c.vendedorId) : undefined;
+        const temVendedor =
+          contratos.some(v => v.vendedorNome === filtroVendedor) ||
+          vendedorResponsavelNome === filtroVendedor;
         if (!temVendedor) return false;
       }
 
@@ -286,14 +343,14 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
       }
 
       // Status da Comissão
-      if (filtroStatusComissao !== 'Todos') {
+      if (exibirFinanceiro && filtroStatusComissao !== 'Todos') {
         const temStatusComissao = contratos.some(v => obterStatusComissaoContrato(v).statusComissao === filtroStatusComissao);
         if (!temStatusComissao) return false;
       }
 
       return true;
     });
-  }, [clientes, vendas, termoBusca, filtroStatus, filtroStatusComissao, filtroAdministradora, filtroVendedor, filtroPosVenda]);
+  }, [clientes, vendas, termoBusca, filtroStatus, filtroStatusComissao, filtroAdministradora, filtroVendedor, filtroPosVenda, vendedoresPorId, exibirFinanceiro]);
 
   // Métricas consolidadas para os cards totalizadores (respondem aos filtros)
   const metricas = useMemo(() => {
@@ -326,7 +383,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
       if (filtroPosVenda !== 'Todos') {
         contratos = contratos.filter(v => (v.statusPosVenda || 'Em Dias') === filtroPosVenda);
       }
-      if (filtroStatusComissao !== 'Todos') {
+      if (exibirFinanceiro && filtroStatusComissao !== 'Todos') {
         contratos = contratos.filter(v => obterStatusComissaoContrato(v).statusComissao === filtroStatusComissao);
       }
 
@@ -383,31 +440,42 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
       vgvTotal,
       lucroComissaoTotal
     };
-  }, [clientesFiltrados, vendas, filtroAdministradora, filtroVendedor, filtroPosVenda, filtroStatusComissao]);
+    }, [clientesFiltrados, vendas, filtroAdministradora, filtroVendedor, filtroPosVenda, filtroStatusComissao, exibirFinanceiro]);
 
   return (
     <Box sx={{ p: 1 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3, gap: 2, flexWrap: 'wrap' }}>
         <Box>
-          <Typography variant="h5" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700 }}>
-            Clientes Cadastrados
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+            <Typography variant="h5" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700 }}>
+              {isVendedor ? 'Meus Clientes' : 'Base de Clientes'}
+            </Typography>
+            {modoSomenteLeitura && (
+              <Chip label="Consulta / Auditoria · Somente Leitura" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+            )}
+          </Box>
           <Typography variant="caption" sx={{ color: '#94a3b8' }}>
-            Gerencie sua base de clientes, visualize o histórico de contratos e o LTV gerado.
+            {modoSomenteLeitura
+              ? 'Consulta corporativa da carteira de clientes e histórico de contratos para auditoria.'
+              : isVendedor
+                ? 'Gerencie os clientes da sua carteira, visualize contratos e acompanhe o pós-venda.'
+                : 'Gerencie sua base de clientes, visualize o histórico de contratos e o LTV gerado.'}
           </Typography>
         </Box>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => handleOpenDialog()}
-          sx={{
-            borderRadius: 2,
-            textTransform: 'none',
-            fontWeight: 600
-          }}
-        >
-          Novo Cliente
-        </Button>
+        {!modoSomenteLeitura && (
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => handleOpenDialog()}
+            sx={{
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 600
+            }}
+          >
+            Novo Cliente
+          </Button>
+        )}
       </Box>
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -443,34 +511,36 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
             ))}
           </TextField>
         </Grid>
-        <Grid size={{ xs: 12, sm: 6, md: 2.1 }}>
-          <TextField
-            select
-            fullWidth
-            label="Status da Comissão"
-            value={filtroStatusComissao}
-            onChange={(e) => setFiltroStatusComissao(e.target.value)}
-            slotProps={{ input: { sx: { borderRadius: 3 } } }}
-          >
-            <MenuItem value="Todos">Todos</MenuItem>
-            <MenuItem value="Em andamento" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#3b82f6' }} />
-              Em andamento
-            </MenuItem>
-            <MenuItem value="Finalizada" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#10b981' }} />
-              Finalizada
-            </MenuItem>
-            <MenuItem value="Cancelada" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#ef4444' }} />
-              Cancelada
-            </MenuItem>
-            <MenuItem value="Estornada" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#f59e0b' }} />
-              Estornada
-            </MenuItem>
-          </TextField>
-        </Grid>
+        {exibirFinanceiro && (
+          <Grid size={{ xs: 12, sm: 6, md: 2.1 }}>
+            <TextField
+              select
+              fullWidth
+              label="Status da Comissão"
+              value={filtroStatusComissao}
+              onChange={(e) => setFiltroStatusComissao(e.target.value)}
+              slotProps={{ input: { sx: { borderRadius: 3 } } }}
+            >
+              <MenuItem value="Todos">Todos</MenuItem>
+              <MenuItem value="Em andamento" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#3b82f6' }} />
+                Em andamento
+              </MenuItem>
+              <MenuItem value="Finalizada" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#10b981' }} />
+                Finalizada
+              </MenuItem>
+              <MenuItem value="Cancelada" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#ef4444' }} />
+                Cancelada
+              </MenuItem>
+              <MenuItem value="Estornada" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#f59e0b' }} />
+                Estornada
+              </MenuItem>
+            </TextField>
+          </Grid>
+        )}
         <Grid size={{ xs: 12, sm: 6, md: 1.9 }}>
           <TextField
             select
@@ -513,20 +583,22 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
             ))}
           </TextField>
         </Grid>
-        <Grid size={{ xs: 12, sm: 6, md: 1.9 }}>
-          <TextField
-            select
-            fullWidth
-            label="Vendedor"
-            value={filtroVendedor}
-            onChange={(e) => setFiltroVendedor(e.target.value)}
-            slotProps={{ input: { sx: { borderRadius: 3 } } }}
-          >
-            {vendedoresUnicos.map(opt => (
-              <MenuItem key={opt} value={opt}>{opt}</MenuItem>
-            ))}
-          </TextField>
-        </Grid>
+        {!isVendedor && (
+          <Grid size={{ xs: 12, sm: 6, md: 1.9 }}>
+            <TextField
+              select
+              fullWidth
+              label="Vendedor"
+              value={filtroVendedor}
+              onChange={(e) => setFiltroVendedor(e.target.value)}
+              slotProps={{ input: { sx: { borderRadius: 3 } } }}
+            >
+              {vendedoresUnicos.map(opt => (
+                <MenuItem key={opt} value={opt}>{opt}</MenuItem>
+              ))}
+            </TextField>
+          </Grid>
+        )}
       </Grid>
 
       {/* Cards Totalizadores de Valores e Quantidades (Respondem aos Filtros) */}
@@ -639,7 +711,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
           </Card>
         </Grid>
 
-        {/* 4. Valor Lucro Total da Comissão (LTV) */}
+        {/* 4. Valor Lucro Total da Comissão (LTV) ou Contratos Ativos (para Vendas) */}
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
           <Card
             elevation={0}
@@ -655,20 +727,41 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
             }}
           >
             <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                  Lucro da Comissão (LTV)
-                </Typography>
-                <Avatar sx={{ bgcolor: 'rgba(16, 185, 129, 0.12)', color: 'success.main', width: 34, height: 34 }}>
-                  <PaymentsIcon sx={{ fontSize: 19 }} />
-                </Avatar>
-              </Box>
-              <Typography variant="h6" sx={{ fontWeight: 800, color: 'success.main', lineHeight: 1.2 }}>
-                {formatarMoeda(metricas.lucroComissaoTotal)}
-              </Typography>
-              <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.5, fontSize: '0.73rem' }}>
-                Total de comissões recebidas
-              </Typography>
+              {exibirFinanceiro ? (
+                <>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                    <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Lucro da Comissão (LTV)
+                    </Typography>
+                    <Avatar sx={{ bgcolor: 'rgba(16, 185, 129, 0.12)', color: 'success.main', width: 34, height: 34 }}>
+                      <PaymentsIcon sx={{ fontSize: 19 }} />
+                    </Avatar>
+                  </Box>
+                  <Typography variant="h6" sx={{ fontWeight: 800, color: 'success.main', lineHeight: 1.2 }}>
+                    {formatarMoeda(metricas.lucroComissaoTotal)}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.5, fontSize: '0.73rem' }}>
+                    Total de comissões recebidas
+                  </Typography>
+                </>
+              ) : (
+                <>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                    <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Cotas Ativas na Carteira
+                    </Typography>
+                    <Avatar sx={{ bgcolor: 'rgba(16, 185, 129, 0.12)', color: 'success.main', width: 34, height: 34 }}>
+                      <CheckCircleIcon sx={{ fontSize: 19 }} />
+                    </Avatar>
+                  </Box>
+                  <Typography variant="h6" sx={{ fontWeight: 800, color: 'success.main', lineHeight: 1.2 }}>
+                    {metricas.contratosAtivos} {metricas.contratosAtivos === 1 ? 'cota ativa' : 'cotas ativas'}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.5, fontSize: '0.73rem' }}>
+                    {metricas.contratosEmAndamento} em andamento · {metricas.contratosFinalizados} finalizadas
+                  </Typography>
+                </>
+              )}
             </CardContent>
           </Card>
         </Grid>
@@ -690,17 +783,17 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
               <TableCell sx={{ fontWeight: 600 }}>Nome do Cliente</TableCell>
               <TableCell sx={{ fontWeight: 600 }}>Contato</TableCell>
               <TableCell sx={{ fontWeight: 600 }}>Status</TableCell>
-              <TableCell sx={{ fontWeight: 600 }}>Status da Comissão</TableCell>
+              {exibirFinanceiro && <TableCell sx={{ fontWeight: 600 }}>Status da Comissão</TableCell>}
               <TableCell sx={{ fontWeight: 600 }}>Vendedor</TableCell>
               <TableCell sx={{ fontWeight: 600 }} align="center">Total de Contratos</TableCell>
-              <TableCell sx={{ fontWeight: 600 }} align="right">Lucro Total (LTV)</TableCell>
+              {exibirFinanceiro && <TableCell sx={{ fontWeight: 600 }} align="right">Lucro Total (LTV)</TableCell>}
               <TableCell align="center" width={90} sx={{ fontWeight: 600, px: 1 }}>Ações</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {clientesFiltrados.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                <TableCell colSpan={exibirFinanceiro ? 9 : 7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                   Nenhum cliente encontrado.
                 </TableCell>
               </TableRow>
@@ -710,12 +803,18 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
                   key={cliente.id} 
                   cliente={cliente} 
                   vendas={vendas}
-                  empresas={empresas} 
+                  empresas={empresas}
+                  vendedoresPorId={vendedoresPorId}
                   onEdit={() => handleOpenDialog(cliente)}
                   onDelete={() => onExcluir(cliente.id)}
                   onAtualizarVenda={onAtualizarVenda}
+                  onAbrirCliente360={onAbrirCliente360}
+                  onNovaVendaParaCliente={podeEditarVendas ? onNovaVendaParaCliente : undefined}
+                  onFeedback={onFeedback}
                   theme={theme}
                   isSuperMaster={isSuperMaster}
+                  exibirFinanceiro={exibirFinanceiro}
+                  modoSomenteLeitura={modoSomenteLeitura}
                 />
               ))
             )}
@@ -723,68 +822,53 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
         </Table>
       </TableContainer>
 
-      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="sm" fullWidth slotProps={{ paper: { sx: { borderRadius: 3 } } }}>
-        <DialogTitle sx={{ fontWeight: 700 }}>
-          {editingId ? 'Editar Cliente' : 'Novo Cliente'}
+      <Dialog
+        open={openDialog}
+        onClose={handleCloseDialog}
+        maxWidth="md"
+        fullWidth
+        slotProps={{ paper: { sx: { borderRadius: '10px' } } }}
+      >
+        <DialogTitle sx={{ pb: 1.25 }}>
+          <Typography variant="h6" sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif', lineHeight: 1.2 }}>
+            {editingId ? 'Editar Cliente & Perfil CRM' : 'Novo Cliente'}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+            {editingId
+              ? 'Atualize os dados essenciais, qualificação e perfil CRM do cliente.'
+              : 'Preencha os 5 campos essenciais em 20 segundos ou expanda para o perfil CRM completo.'}
+          </Typography>
         </DialogTitle>
-        <DialogContent dividers>
-          <Grid container spacing={2}>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                fullWidth
-                label="Nome Completo"
-                value={nome}
-                onChange={(e) => setNome(e.target.value)}
-                error={!!errors.nome}
-                helperText={errors.nome}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                fullWidth
-                label="CPF ou CNPJ"
-                value={cpfCnpj}
-                onChange={(e) => setCpfCnpj(e.target.value)}
-                placeholder="Apenas números"
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                fullWidth
-                label="Telefone (WhatsApp)"
-                value={telefone}
-                onChange={(e) => setTelefone(e.target.value)}
-                placeholder="(00) 00000-0000"
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                fullWidth
-                label="E-mail"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="email@exemplo.com"
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                fullWidth
-                label="Observações"
-                value={observacoes}
-                onChange={(e) => setObservacoes(e.target.value)}
-                multiline
-                rows={3}
-                placeholder="Detalhes adicionais sobre o cliente..."
-              />
-            </Grid>
-          </Grid>
+        <DialogContent dividers sx={{ p: 2.25 }}>
+          <ClienteFormFields
+            key={`${editingId || 'novo'}_${dialogSessionKey}`}
+            values={formValues}
+            onChange={(next) => {
+              setFormValues(next);
+              if (Object.keys(errors).length > 0) setErrors({});
+            }}
+            errors={errors}
+            vendedores={vendedores}
+            isVendedor={isVendedor}
+            telefoneObrigatorio={!editingId}
+            showCriarOportunidade={!editingId && Boolean(onCriarOportunidadeRapida)}
+            defaultExpandedDetalhes={Boolean(editingId)}
+          />
         </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
-          <Button onClick={handleCloseDialog} color="inherit">
+        <DialogActions sx={{ px: 2.5, py: 1.75 }}>
+          <Button onClick={handleCloseDialog} color="inherit" sx={{ borderRadius: '8px', textTransform: 'none' }}>
             Cancelar
           </Button>
-          <Button onClick={handleSave} variant="contained" sx={{ borderRadius: 2 }}>
-            Salvar
+          <Button
+            onClick={handleSave}
+            variant="contained"
+            sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, px: 2.5 }}
+          >
+            {editingId
+              ? 'Salvar Alterações'
+              : formValues.abrirOportunidade && onCriarOportunidadeRapida
+                ? 'Salvar e Abrir Oportunidade'
+                : 'Salvar Cliente'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -792,7 +876,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
   );
 };
 
-const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSuperMaster, onAtualizarVenda }: any) => {
+const RowCliente = ({ cliente, vendas, empresas, vendedoresPorId, onEdit, onDelete, theme, isSuperMaster, onAtualizarVenda, onAbrirCliente360, onNovaVendaParaCliente, onFeedback, exibirFinanceiro, modoSomenteLeitura }: any) => {
   const [open, setOpen] = useState(false);
   
   // Filtrar as vendas vinculadas a este cliente
@@ -852,8 +936,39 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
     const lista = contratos
       .map((v: LancamentoVenda) => v.vendedorNome?.trim())
       .filter(Boolean) as string[];
-    return Array.from(new Set(lista));
-  }, [contratos]);
+    const unicos = Array.from(new Set(lista));
+    if (unicos.length === 0 && cliente.vendedorId && vendedoresPorId?.get(cliente.vendedorId)) {
+      return [vendedoresPorId.get(cliente.vendedorId) as string];
+    }
+    return unicos;
+  }, [contratos, cliente.vendedorId, vendedoresPorId]);
+
+  const isDark = theme.palette.mode === 'dark';
+  const temBadgesCrm = Boolean(cliente.qualificacaoLead || cliente.origem || cliente.temperatura);
+
+  const estiloTemperatura =
+    cliente.temperatura === 'quente'
+      ? {
+          label: 'Quente',
+          color: isDark ? '#f87171' : '#dc2626',
+          bg: isDark ? 'rgba(239, 68, 68, 0.16)' : '#fef2f2',
+          border: isDark ? 'rgba(239, 68, 68, 0.35)' : '#fecaca',
+        }
+      : cliente.temperatura === 'morno'
+        ? {
+            label: 'Morno',
+            color: isDark ? '#fbbf24' : '#b45309',
+            bg: isDark ? 'rgba(245, 158, 11, 0.16)' : '#fffbeb',
+            border: isDark ? 'rgba(245, 158, 11, 0.35)' : '#fde68a',
+          }
+        : cliente.temperatura === 'frio'
+          ? {
+              label: 'Frio',
+              color: isDark ? '#60a5fa' : '#2563eb',
+              bg: isDark ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff',
+              border: isDark ? 'rgba(59, 130, 246, 0.35)' : '#bfdbfe',
+            }
+          : null;
 
   return (
     <React.Fragment>
@@ -881,18 +996,103 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
           </IconButton>
         </TableCell>
         <TableCell sx={{ py: 0.75, fontWeight: 500 }}>
-          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600, fontSize: '0.85rem' }}>{cliente.nome}</Typography>
-            <Chip 
-              label={empresas?.find((e: Empresa) => e.id === (cliente.empresaId || 'emp_vertex'))?.nome || 'Matriz'} 
-              size="small" 
-              sx={{ 
-                height: 18, 
-                fontSize: '0.65rem', 
-                bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)',
-                fontWeight: 500
-              }} 
-            />
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.45 }}>
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+              {onAbrirCliente360 ? (
+                <Button
+                  variant="text"
+                  size="small"
+                  onClick={() => onAbrirCliente360(cliente)}
+                  sx={{ p: 0, minWidth: 0, fontWeight: 700, fontSize: '0.85rem', textAlign: 'left', justifyContent: 'flex-start' }}
+                >
+                  {cliente.nome}
+                </Button>
+              ) : (
+                <Typography variant="body2" sx={{ fontWeight: 600, fontSize: '0.85rem' }}>{cliente.nome}</Typography>
+              )}
+              <Chip 
+                label={empresas?.find((e: Empresa) => e.id === (cliente.empresaId || 'emp_vertex'))?.nome || 'Matriz'} 
+                size="small" 
+                sx={{ 
+                  height: 18, 
+                  fontSize: '0.65rem',
+                  borderRadius: '6px',
+                  bgcolor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)',
+                  fontWeight: 500
+                }} 
+              />
+            </Box>
+            {temBadgesCrm && (
+              <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                {cliente.qualificacaoLead && (
+                  <Chip
+                    label={cliente.qualificacaoLead === 'parcelado' ? 'Parcelado' : 'Indefinido'}
+                    size="small"
+                    sx={{
+                      height: 17,
+                      fontSize: '0.62rem',
+                      fontWeight: 700,
+                      borderRadius: '5px',
+                      color:
+                        cliente.qualificacaoLead === 'parcelado'
+                          ? isDark
+                            ? '#34d399'
+                            : '#047857'
+                          : isDark
+                            ? '#cbd5e1'
+                            : '#475569',
+                      bgcolor:
+                        cliente.qualificacaoLead === 'parcelado'
+                          ? isDark
+                            ? 'rgba(16, 185, 129, 0.15)'
+                            : '#ecfdf5'
+                          : isDark
+                            ? 'rgba(148, 163, 184, 0.14)'
+                            : '#f1f5f9',
+                      border: `1px solid ${
+                        cliente.qualificacaoLead === 'parcelado'
+                          ? isDark
+                            ? 'rgba(16, 185, 129, 0.35)'
+                            : '#a7f3d0'
+                          : isDark
+                            ? 'rgba(148, 163, 184, 0.28)'
+                            : '#cbd5e1'
+                      }`,
+                    }}
+                  />
+                )}
+                {estiloTemperatura && (
+                  <Chip
+                    label={estiloTemperatura.label}
+                    size="small"
+                    sx={{
+                      height: 17,
+                      fontSize: '0.62rem',
+                      fontWeight: 700,
+                      borderRadius: '5px',
+                      color: estiloTemperatura.color,
+                      bgcolor: estiloTemperatura.bg,
+                      border: `1px solid ${estiloTemperatura.border}`,
+                    }}
+                  />
+                )}
+                {cliente.origem && (
+                  <Chip
+                    label={cliente.origem}
+                    size="small"
+                    variant="outlined"
+                    sx={{
+                      height: 17,
+                      fontSize: '0.62rem',
+                      fontWeight: 600,
+                      borderRadius: '5px',
+                      color: 'text.secondary',
+                      borderColor: isDark ? 'rgba(255,255,255,0.14)' : '#cbd5e1',
+                    }}
+                  />
+                )}
+              </Box>
+            )}
           </Box>
         </TableCell>
         <TableCell sx={{ py: 0.75 }}>
@@ -927,93 +1127,95 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
             </Typography>
           </Box>
         </TableCell>
-        <TableCell sx={{ py: 0.75 }}>
-          {totais.totalContratos === 0 ? (
-            <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.8rem' }}>-</Typography>
-          ) : totais.totalContratos === 1 ? (() => {
-            const info = totais.infosComissao[0];
-            const est = CONFIG_STATUS_COMISSAO[info.statusComissao];
-            const isDark = theme.palette.mode === 'dark';
-            const periodoLabel = info.mesInicio && info.mesFim
-              ? `${formatarChaveMesExibicao(info.mesInicio)} → ${formatarChaveMesExibicao(info.mesFim)}`
-              : '';
-            return (
-              <Tooltip title={periodoLabel ? `Período: ${periodoLabel} (${info.parcelasPagas}/${info.totalParcelas} pagas)` : `${info.parcelasPagas}/${info.totalParcelas} parcelas pagas`} arrow placement="top">
-                <Chip
-                  label={`${info.statusComissao} (${info.parcelasPagas}/${info.totalParcelas})`}
-                  size="small"
-                  sx={{
-                    height: 21,
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    color: est.color,
-                    bgcolor: isDark ? est.bgDark : est.bgLight,
-                    border: `1px solid ${isDark ? est.borderDark : est.borderLight}`,
-                  }}
-                />
-              </Tooltip>
-            );
-          })() : (
-            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-              {totais.emAndamento > 0 && (
-                <Chip
-                  label={`${totais.emAndamento} Em andamento`}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: '0.66rem',
-                    fontWeight: 700,
-                    color: CONFIG_STATUS_COMISSAO['Em andamento'].color,
-                    bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Em andamento'].bgDark : CONFIG_STATUS_COMISSAO['Em andamento'].bgLight,
-                    border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Em andamento'].borderDark : CONFIG_STATUS_COMISSAO['Em andamento'].borderLight}`,
-                  }}
-                />
-              )}
-              {totais.finalizadas > 0 && (
-                <Chip
-                  label={`${totais.finalizadas} Finalizada${totais.finalizadas > 1 ? 's' : ''}`}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: '0.66rem',
-                    fontWeight: 700,
-                    color: CONFIG_STATUS_COMISSAO['Finalizada'].color,
-                    bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Finalizada'].bgDark : CONFIG_STATUS_COMISSAO['Finalizada'].bgLight,
-                    border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Finalizada'].borderDark : CONFIG_STATUS_COMISSAO['Finalizada'].borderLight}`,
-                  }}
-                />
-              )}
-              {(totais.cancelados - totais.estornadas) > 0 && (
-                <Chip
-                  label={`${totais.cancelados - totais.estornadas} Cancelada${(totais.cancelados - totais.estornadas) > 1 ? 's' : ''}`}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: '0.66rem',
-                    fontWeight: 700,
-                    color: CONFIG_STATUS_COMISSAO['Cancelada'].color,
-                    bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Cancelada'].bgDark : CONFIG_STATUS_COMISSAO['Cancelada'].bgLight,
-                    border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Cancelada'].borderDark : CONFIG_STATUS_COMISSAO['Cancelada'].borderLight}`,
-                  }}
-                />
-              )}
-              {totais.estornadas > 0 && (
-                <Chip
-                  label={`${totais.estornadas} Estornada${totais.estornadas > 1 ? 's' : ''}`}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: '0.66rem',
-                    fontWeight: 700,
-                    color: CONFIG_STATUS_COMISSAO['Estornada'].color,
-                    bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Estornada'].bgDark : CONFIG_STATUS_COMISSAO['Estornada'].bgLight,
-                    border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Estornada'].borderDark : CONFIG_STATUS_COMISSAO['Estornada'].borderLight}`,
-                  }}
-                />
-              )}
-            </Box>
-          )}
-        </TableCell>
+        {exibirFinanceiro && (
+          <TableCell sx={{ py: 0.75 }}>
+            {totais.totalContratos === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.8rem' }}>-</Typography>
+            ) : totais.totalContratos === 1 ? (() => {
+              const info = totais.infosComissao[0];
+              const est = CONFIG_STATUS_COMISSAO[info.statusComissao];
+              const isDark = theme.palette.mode === 'dark';
+              const periodoLabel = info.mesInicio && info.mesFim
+                ? `${formatarChaveMesExibicao(info.mesInicio)} → ${formatarChaveMesExibicao(info.mesFim)}`
+                : '';
+              return (
+                <Tooltip title={periodoLabel ? `Período: ${periodoLabel} (${info.parcelasPagas}/${info.totalParcelas} pagas)` : `${info.parcelasPagas}/${info.totalParcelas} parcelas pagas`} arrow placement="top">
+                  <Chip
+                    label={`${info.statusComissao} (${info.parcelasPagas}/${info.totalParcelas})`}
+                    size="small"
+                    sx={{
+                      height: 21,
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      color: est.color,
+                      bgcolor: isDark ? est.bgDark : est.bgLight,
+                      border: `1px solid ${isDark ? est.borderDark : est.borderLight}`,
+                    }}
+                  />
+                </Tooltip>
+              );
+            })() : (
+              <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                {totais.emAndamento > 0 && (
+                  <Chip
+                    label={`${totais.emAndamento} Em andamento`}
+                    size="small"
+                    sx={{
+                      height: 20,
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      color: CONFIG_STATUS_COMISSAO['Em andamento'].color,
+                      bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Em andamento'].bgDark : CONFIG_STATUS_COMISSAO['Em andamento'].bgLight,
+                      border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Em andamento'].borderDark : CONFIG_STATUS_COMISSAO['Em andamento'].borderLight}`,
+                    }}
+                  />
+                )}
+                {totais.finalizadas > 0 && (
+                  <Chip
+                    label={`${totais.finalizadas} Finalizada${totais.finalizadas > 1 ? 's' : ''}`}
+                    size="small"
+                    sx={{
+                      height: 20,
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      color: CONFIG_STATUS_COMISSAO['Finalizada'].color,
+                      bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Finalizada'].bgDark : CONFIG_STATUS_COMISSAO['Finalizada'].bgLight,
+                      border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Finalizada'].borderDark : CONFIG_STATUS_COMISSAO['Finalizada'].borderLight}`,
+                    }}
+                  />
+                )}
+                {(totais.cancelados - totais.estornadas) > 0 && (
+                  <Chip
+                    label={`${totais.cancelados - totais.estornadas} Cancelada${(totais.cancelados - totais.estornadas) > 1 ? 's' : ''}`}
+                    size="small"
+                    sx={{
+                      height: 20,
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      color: CONFIG_STATUS_COMISSAO['Cancelada'].color,
+                      bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Cancelada'].bgDark : CONFIG_STATUS_COMISSAO['Cancelada'].bgLight,
+                      border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Cancelada'].borderDark : CONFIG_STATUS_COMISSAO['Cancelada'].borderLight}`,
+                    }}
+                  />
+                )}
+                {totais.estornadas > 0 && (
+                  <Chip
+                    label={`${totais.estornadas} Estornada${totais.estornadas > 1 ? 's' : ''}`}
+                    size="small"
+                    sx={{
+                      height: 20,
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      color: CONFIG_STATUS_COMISSAO['Estornada'].color,
+                      bgcolor: theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Estornada'].bgDark : CONFIG_STATUS_COMISSAO['Estornada'].bgLight,
+                      border: `1px solid ${theme.palette.mode === 'dark' ? CONFIG_STATUS_COMISSAO['Estornada'].borderDark : CONFIG_STATUS_COMISSAO['Estornada'].borderLight}`,
+                    }}
+                  />
+                )}
+              </Box>
+            )}
+          </TableCell>
+        )}
         <TableCell sx={{ py: 0.75 }}>
           {vendedoresDoCliente.length === 0 ? (
             <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.82rem' }}>
@@ -1055,14 +1257,32 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
             }} 
           />
         </TableCell>
-        <TableCell align="right" sx={{ py: 0.75, fontWeight: 700, color: 'success.main', fontSize: '0.85rem' }}>
-          {formatarMoeda(totais.lucro)}
-        </TableCell>
+        {exibirFinanceiro && (
+          <TableCell align="right" sx={{ py: 0.75, fontWeight: 700, color: 'success.main', fontSize: '0.85rem' }}>
+            {formatarMoeda(totais.lucro)}
+          </TableCell>
+        )}
         <TableCell align="center" sx={{ py: 0.75, px: 1, whiteSpace: 'nowrap' }}>
-          <IconButton size="small" onClick={onEdit} color="primary" sx={{ p: 0.5 }}>
-            <EditIcon fontSize="small" />
-          </IconButton>
-          {isSuperMaster && (
+          {onAbrirCliente360 && (
+            <Tooltip title="Abrir Ficha 360°">
+              <Button size="small" variant="outlined" onClick={() => onAbrirCliente360(cliente)} sx={{ mr: 0.5, py: 0.2, px: 1, minWidth: 0, fontSize: '0.7rem' }}>
+                360°
+              </Button>
+            </Tooltip>
+          )}
+          {!modoSomenteLeitura && onNovaVendaParaCliente && (
+            <Tooltip title="Nova Venda para este cliente">
+              <IconButton size="small" onClick={() => onNovaVendaParaCliente(cliente)} color="success" sx={{ p: 0.5 }}>
+                <AddIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {!modoSomenteLeitura && (
+            <IconButton size="small" onClick={onEdit} color="primary" sx={{ p: 0.5 }}>
+              <EditIcon fontSize="small" />
+            </IconButton>
+          )}
+          {!modoSomenteLeitura && isSuperMaster && (
             <IconButton size="small" onClick={onDelete} color="error" sx={{ p: 0.5, ml: 0.5 }}>
               <DeleteIcon fontSize="small" />
             </IconButton>
@@ -1070,7 +1290,7 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
         </TableCell>
       </TableRow>
       <TableRow>
-        <TableCell style={{ paddingBottom: 0, paddingTop: 0 }} colSpan={9}>
+        <TableCell style={{ paddingBottom: 0, paddingTop: 0 }} colSpan={exibirFinanceiro ? 9 : 7}>
           <Collapse in={open} timeout="auto" unmountOnExit>
             <Box sx={{ margin: 1.5, p: 2.5, bgcolor: theme.palette.mode === 'dark' ? 'rgba(15, 23, 42, 0.5)' : '#f8fafc', borderRadius: 3, border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : '#e2e8f0'}` }}>
               
@@ -1100,14 +1320,16 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
                   </Typography>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{formatarMoeda(totais.vgvAtivo)}</Typography>
                 </Box>
-                <Box sx={{ p: 1, px: 2, borderRadius: 2, bgcolor: theme.palette.mode === 'dark' ? 'rgba(34, 197, 94, 0.1)' : '#f0fdf4', border: '1px solid', borderColor: theme.palette.mode === 'dark' ? 'rgba(34, 197, 94, 0.25)' : '#bbf7d0' }}>
-                  <Typography variant="caption" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'success.main', fontWeight: 600 }}>
-                    <MonetizationOnIcon sx={{ fontSize: 15, color: 'success.main' }} /> Lucro Total da Comissão (LTV)
-                  </Typography>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'success.main', fontSize: '0.95rem' }}>
-                    {formatarMoeda(totais.lucro)}
-                  </Typography>
-                </Box>
+                {exibirFinanceiro && (
+                  <Box sx={{ p: 1, px: 2, borderRadius: 2, bgcolor: theme.palette.mode === 'dark' ? 'rgba(34, 197, 94, 0.1)' : '#f0fdf4', border: '1px solid', borderColor: theme.palette.mode === 'dark' ? 'rgba(34, 197, 94, 0.25)' : '#bbf7d0' }}>
+                    <Typography variant="caption" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'success.main', fontWeight: 600 }}>
+                      <MonetizationOnIcon sx={{ fontSize: 15, color: 'success.main' }} /> Lucro Total da Comissão (LTV)
+                    </Typography>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'success.main', fontSize: '0.95rem' }}>
+                      {formatarMoeda(totais.lucro)}
+                    </Typography>
+                  </Box>
+                )}
                 {cliente.observacoes && (
                   <Box sx={{ ml: { xs: 0, sm: 'auto' }, maxWidth: 350, p: 1, px: 1.5, borderRadius: 2, bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)' }}>
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
@@ -1129,16 +1351,16 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
                     <TableCell>Vendedor</TableCell>
                     <TableCell>Data da Venda</TableCell>
                     <TableCell align="right">Valor (Crédito)</TableCell>
-                    <TableCell align="right">Lucro da Comissão</TableCell>
+                    {exibirFinanceiro && <TableCell align="right">Lucro da Comissão</TableCell>}
                     <TableCell align="center">Status Cliente</TableCell>
-                    <TableCell align="center">Status da Comissão</TableCell>
+                    {exibirFinanceiro && <TableCell align="center">Status da Comissão</TableCell>}
                     <TableCell align="center">Status Pós-Venda</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {contratos.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={9} align="center" sx={{ py: 2, color: 'text.secondary' }}>Nenhum contrato lançado</TableCell>
+                      <TableCell colSpan={exibirFinanceiro ? 9 : 7} align="center" sx={{ py: 2, color: 'text.secondary' }}>Nenhum contrato lançado</TableCell>
                     </TableRow>
                   ) : contratos.map((venda: LancamentoVenda) => {
                     let lucroDesteContrato = 0;
@@ -1193,9 +1415,11 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
                         <TableCell sx={{ fontSize: '0.8rem' }}>{venda.vendedorNome || '-'}</TableCell>
                         <TableCell>{venda.dataVenda ? new Date(venda.dataVenda + 'T00:00:00').toLocaleDateString('pt-BR') : '-'}</TableCell>
                         <TableCell align="right">{formatarMoeda(venda.valorVenda)}</TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 600, color: 'success.main' }}>
-                          {formatarMoeda(lucroDesteContrato)}
-                        </TableCell>
+                        {exibirFinanceiro && (
+                          <TableCell align="right" sx={{ fontWeight: 600, color: 'success.main' }}>
+                            {formatarMoeda(lucroDesteContrato)}
+                          </TableCell>
+                        )}
                         <TableCell align="center">
                           <Chip 
                             label={isCancelado ? 'Cancelado' : 'Ativo'} 
@@ -1205,88 +1429,107 @@ const RowCliente = ({ cliente, vendas, empresas, onEdit, onDelete, theme, isSupe
                             sx={{ height: 18, fontSize: '0.65rem' }}
                           />
                         </TableCell>
+                        {exibirFinanceiro && (
+                          <TableCell align="center">
+                            <Tooltip
+                              title={
+                                periodoStr
+                                  ? `Ciclo: ${periodoStr} (${infoComissao.parcelasPagas} de ${infoComissao.totalParcelas} parcelas pagas)`
+                                  : `${infoComissao.parcelasPagas} de ${infoComissao.totalParcelas} parcelas pagas`
+                              }
+                              arrow
+                              placement="top"
+                            >
+                              <Chip
+                                label={`${infoComissao.statusComissao} (${infoComissao.parcelasPagas}/${infoComissao.totalParcelas})`}
+                                size="small"
+                                sx={{
+                                  height: 20,
+                                  fontSize: '0.66rem',
+                                  fontWeight: 700,
+                                  color: estiloComissao.color,
+                                  bgcolor: isDark ? estiloComissao.bgDark : estiloComissao.bgLight,
+                                  border: `1px solid ${isDark ? estiloComissao.borderDark : estiloComissao.borderLight}`,
+                                }}
+                              />
+                            </Tooltip>
+                          </TableCell>
+                        )}
                         <TableCell align="center">
-                          <Tooltip
-                            title={
-                              periodoStr
-                                ? `Ciclo: ${periodoStr} (${infoComissao.parcelasPagas} de ${infoComissao.totalParcelas} parcelas pagas)`
-                                : `${infoComissao.parcelasPagas} de ${infoComissao.totalParcelas} parcelas pagas`
-                            }
-                            arrow
-                            placement="top"
-                          >
+                          {modoSomenteLeitura ? (
                             <Chip
-                              label={`${infoComissao.statusComissao} (${infoComissao.parcelasPagas}/${infoComissao.totalParcelas})`}
+                              label={statusPosVenda}
                               size="small"
                               sx={{
-                                height: 20,
-                                fontSize: '0.66rem',
+                                height: 22,
+                                fontSize: '0.68rem',
                                 fontWeight: 700,
-                                color: estiloComissao.color,
-                                bgcolor: isDark ? estiloComissao.bgDark : estiloComissao.bgLight,
-                                border: `1px solid ${isDark ? estiloComissao.borderDark : estiloComissao.borderLight}`,
+                                border: '1px solid',
+                                borderColor: configEstilo.borderColor,
+                                bgcolor: configEstilo.bgColor,
+                                color: configEstilo.color,
                               }}
                             />
-                          </Tooltip>
-                        </TableCell>
-                        <TableCell align="center">
-                          <Select
-                            value={statusPosVenda}
-                            size="small"
-                            variant="standard"
-                            disableUnderline
-                            onChange={(e) => {
-                              const novoStatus = e.target.value as StatusPosVenda;
-                              if (onAtualizarVenda) {
-                                onAtualizarVenda({
-                                  ...venda,
-                                  statusPosVenda: novoStatus
-                                });
-                              }
-                            }}
-                            sx={{
-                              fontSize: '0.68rem',
-                              fontWeight: 700,
-                              borderRadius: '12px',
-                              border: '1px solid',
-                              borderColor: configEstilo.borderColor,
-                              bgcolor: configEstilo.bgColor,
-                              color: configEstilo.color,
-                              transition: 'all 0.15s ease-in-out',
-                              '&:hover': {
-                                filter: 'brightness(1.08)'
-                              },
-                              '& .MuiSelect-select': {
-                                py: 0.2,
-                                px: 1,
-                                pr: '20px !important',
-                                display: 'flex',
-                                alignItems: 'center'
-                              },
-                              '& .MuiSelect-icon': {
+                          ) : (
+                            <Select
+                              value={statusPosVenda}
+                              size="small"
+                              variant="standard"
+                              disableUnderline
+                              onChange={(e) => {
+                                const novoStatus = e.target.value as StatusPosVenda;
+                                if (onAtualizarVenda) {
+                                  onAtualizarVenda({
+                                    ...venda,
+                                    statusPosVenda: novoStatus
+                                  });
+                                  onFeedback?.(`Pós-venda atualizado para "${novoStatus}".`, 'success');
+                                }
+                              }}
+                              sx={{
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                borderRadius: '12px',
+                                border: '1px solid',
+                                borderColor: configEstilo.borderColor,
+                                bgcolor: configEstilo.bgColor,
                                 color: configEstilo.color,
-                                fontSize: '0.95rem',
-                                right: 1
-                              }
-                            }}
-                          >
-                            <MenuItem value="Em Dias" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#10b981', display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#10b981' }} />
-                              Em Dias
-                            </MenuItem>
-                            <MenuItem value="Vai Pagar" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#3b82f6', display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#3b82f6' }} />
-                              Vai Pagar
-                            </MenuItem>
-                            <MenuItem value="Vai Atrasar" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#f59e0b', display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#f59e0b' }} />
-                              Vai Atrasar
-                            </MenuItem>
-                            <MenuItem value="Vai Cancelar" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#ef4444', display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#ef4444' }} />
-                              Vai Cancelar
-                            </MenuItem>
-                          </Select>
+                                transition: 'all 0.15s ease-in-out',
+                                '&:hover': {
+                                  filter: 'brightness(1.08)'
+                                },
+                                '& .MuiSelect-select': {
+                                  py: 0.2,
+                                  px: 1,
+                                  pr: '20px !important',
+                                  display: 'flex',
+                                  alignItems: 'center'
+                                },
+                                '& .MuiSelect-icon': {
+                                  color: configEstilo.color,
+                                  fontSize: '0.95rem',
+                                  right: 1
+                                }
+                              }}
+                            >
+                              <MenuItem value="Em Dias" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#10b981', display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#10b981' }} />
+                                Em Dias
+                              </MenuItem>
+                              <MenuItem value="Vai Pagar" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#3b82f6', display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#3b82f6' }} />
+                                Vai Pagar
+                              </MenuItem>
+                              <MenuItem value="Vai Atrasar" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#f59e0b', display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#f59e0b' }} />
+                                Vai Atrasar
+                              </MenuItem>
+                              <MenuItem value="Vai Cancelar" sx={{ fontSize: '0.72rem', fontWeight: 600, color: '#ef4444', display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#ef4444' }} />
+                                Vai Cancelar
+                              </MenuItem>
+                            </Select>
+                          )}
                         </TableCell>
                       </TableRow>
                     );

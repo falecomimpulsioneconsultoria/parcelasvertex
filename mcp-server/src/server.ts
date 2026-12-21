@@ -2,22 +2,42 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   createSystemAdminContext,
+  isAdministradoraVisivelParaUsuario,
+  isClienteVisivelParaUsuario,
   isEmpresaPermitida,
   isVendaVisivelParaUsuario,
+  matchesVendedorContext,
   type McpUserContext,
 } from './auth.js';
 import {
   fetchAdministradoras,
   fetchClientes,
+  fetchCrmEtapas,
+  fetchCrmInteracoes,
+  fetchCrmOportunidades,
+  fetchCrmTarefas,
   fetchEmpresas,
   fetchRegrasFilha,
   fetchRegrasMaster,
   fetchVendas,
   fetchVendedores,
   saveCliente,
+  saveCrmInteracao,
+  saveCrmOportunidade,
+  saveCrmTarefa,
   saveVenda,
   saveVendedor,
   type Cliente,
+  type CrmDirecaoInteracao,
+  type CrmInteracao,
+  type CrmOportunidade,
+  type CrmPrioridadeTarefa,
+  type CrmStatusOportunidade,
+  type CrmStatusTarefa,
+  type CrmTarefa,
+  type CrmTemperatura,
+  type CrmTipoInteracao,
+  type CrmTipoTarefa,
   type LancamentoVenda,
   type MesProjecao,
   type ProjecaoMensalType,
@@ -31,7 +51,7 @@ import {
 } from './supabaseClient.js';
 
 const SERVER_NAME = 'gestao-de-parcelas-mcp';
-const SERVER_VERSION = '2.0.0';
+const SERVER_VERSION = '2.2.0';
 
 function okJson(data: unknown) {
   return {
@@ -166,6 +186,7 @@ export function createGestaoParcelasMcpServer(
         ),
         permissoesEfetivas: {
           visualizar: userContext.permissoes.visualizar,
+          verFinanceiro: userContext.podeVerFinanceiro,
           editarVendas: userContext.podeEditarVendas,
           editarParcelas: userContext.podeEditarParcelas,
           gerenciarRepasse: userContext.podeGerenciarRepasse,
@@ -221,7 +242,12 @@ export function createGestaoParcelasMcpServer(
         });
 
         const empresasVisiveis = empresas.filter((e) => isEmpresaPermitida(e.id, userContext));
-        const clientesVisiveis = clientes.filter((c) => isEmpresaPermitida(c.empresaId, userContext));
+        const administradorasVisiveis = administradoras.filter((a) =>
+          isAdministradoraVisivelParaUsuario(a, userContext, empresas)
+        );
+        const clientesVisiveis = clientes.filter((c) =>
+          isClienteVisivelParaUsuario(c, userContext, { vendasVisiveis: filtradas })
+        );
         const vendedoresVisiveis = vendedores.filter((vend) => {
           if (!isEmpresaPermitida(vend.empresaId, userContext)) return false;
           if (!userContext.canFilterCompany && (userContext.role === 'vendedor' || userContext.vendedorId)) {
@@ -311,7 +337,7 @@ export function createGestaoParcelasMcpServer(
           },
           cadastros: {
             totalEmpresas: empresasVisiveis.length,
-            totalAdministradoras: administradoras.length,
+            totalAdministradoras: administradorasVisiveis.length,
             totalVendedores: vendedoresVisiveis.length,
             totalClientes: clientesVisiveis.length,
           },
@@ -321,13 +347,15 @@ export function createGestaoParcelasMcpServer(
             cotasCanceladas: filtradas.filter((v) => v.statusCliente === 'Cancelado').length,
             volumeCreditoAtivo: round2(totalCreditoAtivo),
           },
-          comissoes: {
-            totalAtivas: round2(totalComissoesAtivas),
-            recebidas: round2(totalComissoesRecebidas),
-            aReceber: round2(totalComissoesAReceber),
-            vencidasInadimplentes: round2(totalComissoesVencidas),
-            canceladasOuEstornadas: round2(totalComissoesCanceladasOuEstornadas),
-          },
+          comissoes: userContext.podeVerFinanceiro
+            ? {
+                totalAtivas: round2(totalComissoesAtivas),
+                recebidas: round2(totalComissoesRecebidas),
+                aReceber: round2(totalComissoesAReceber),
+                vencidasInadimplentes: round2(totalComissoesVencidas),
+                canceladasOuEstornadas: round2(totalComissoesCanceladasOuEstornadas),
+              }
+            : null,
           parcelas: {
             totalAnalisadas: qtdParcelasTotal,
             pagasOuRecebidas: qtdParcelasPagas,
@@ -335,7 +363,14 @@ export function createGestaoParcelasMcpServer(
             aVencer: qtdParcelasAVencer,
             taxaAdimplenciaPercentual: taxaAdimplencia,
           },
-          porSegmento,
+          porSegmento: userContext.podeVerFinanceiro
+            ? porSegmento
+            : Object.fromEntries(
+                Object.entries(porSegmento).map(([seg, dados]) => [
+                  seg,
+                  { qtdVendas: dados.qtdVendas, credito: dados.credito },
+                ])
+              ),
           porStatusPosVenda,
         });
       } catch (err) {
@@ -406,8 +441,12 @@ export function createGestaoParcelasMcpServer(
             qtdParcelas: v.qtdParcelas,
             valorVenda: v.valorVenda,
             valorParcela: v.valorParcela,
-            percentualComissao: v.percentualComissao,
-            totalComissoes: v.totalComissoes,
+            ...(userContext.podeVerFinanceiro
+              ? {
+                  percentualComissao: v.percentualComissao,
+                  totalComissoes: v.totalComissoes,
+                }
+              : {}),
             statusCliente: v.statusCliente,
             statusPosVenda: v.statusPosVenda || 'Em Dias',
             isVendaEspelho: Boolean(v.isVendaEspelho),
@@ -548,7 +587,7 @@ export function createGestaoParcelasMcpServer(
               mes: mesKey,
               dataVencimento: p.dataVencimento,
               valorParcela: p.valorParcela,
-              comissaoGerada: p.comissaoGerada,
+              ...(userContext.podeVerFinanceiro ? { comissaoGerada: p.comissaoGerada } : {}),
               status: p.status,
               statusComissao: p.statusComissao || 'A pagar',
               recebida: Boolean(p.recebida),
@@ -567,9 +606,9 @@ export function createGestaoParcelasMcpServer(
 
         return okJson({
           totalEncontrado: resultados.length,
-          exibindo: Math.min(resultados.length, params.limite),
+          exibindo: resultados.length > params.limite ? params.limite : resultados.length,
           somaValorParcelas: round2(somaParcelas),
-          somaComissoes: round2(somaComissoes),
+          ...(userContext.podeVerFinanceiro ? { somaComissoes: round2(somaComissoes) } : {}),
           parcelas: resultados.slice(0, params.limite),
         });
       } catch (err) {
@@ -592,11 +631,41 @@ export function createGestaoParcelasMcpServer(
           return failText(`Acesso negado à empresa ${empresaId}.`);
         }
 
-        const clientes = await fetchClientes();
+        const [clientes, vendas, oportunidades, tarefas] =
+          userContext.role === 'vendedor'
+            ? await Promise.all([
+                fetchClientes(),
+                fetchVendas(),
+                fetchCrmOportunidades(),
+                fetchCrmTarefas(),
+              ])
+            : [await fetchClientes(), [], [], []];
+
+        const vendasVisiveis = vendas.filter((v) => isVendaVisivelParaUsuario(v, userContext));
+        const oportunidadesVisiveis = oportunidades.filter(
+          (o) =>
+            isEmpresaPermitida(o.empresaId, userContext) &&
+            matchesVendedorContext(userContext, o.vendedorId, o.vendedorNome)
+        );
+        const tarefasVisiveis = tarefas.filter(
+          (t) =>
+            isEmpresaPermitida(t.empresaId, userContext) &&
+            (matchesVendedorContext(userContext, t.responsavelId, t.responsavelNome) ||
+              t.responsavelId === userContext.usuarioId)
+        );
+
         const termo = normalizeText(busca);
 
         const filtrados = clientes.filter((c) => {
-          if (!isEmpresaPermitida(c.empresaId, userContext)) return false;
+          if (
+            !isClienteVisivelParaUsuario(c, userContext, {
+              vendasVisiveis,
+              oportunidadesVisiveis,
+              tarefasVisiveis,
+            })
+          ) {
+            return false;
+          }
           if (empresaId && c.empresaId !== empresaId) return false;
           if (!termo) return true;
           return (
@@ -649,7 +718,7 @@ export function createGestaoParcelasMcpServer(
           if (apenasAtivos && !vend.ativo) return false;
           if (
             !userContext.canFilterCompany &&
-            (userContext.role === 'vendedor' || userContext.vendedorId)
+            userContext.role === 'vendedor'
           ) {
             return (
               (userContext.vendedorId && vend.id === userContext.vendedorId) ||
@@ -716,12 +785,18 @@ export function createGestaoParcelasMcpServer(
 
   server.tool(
     'listar_administradoras',
-    'Lista todas as administradoras de consórcio cadastradas no sistema.',
+    'Lista todas as administradoras de consórcio acessíveis ao usuário conectado.',
     {},
     async () => {
       try {
-        const administradoras = await fetchAdministradoras();
-        return okJson({ total: administradoras.length, administradoras });
+        const [administradoras, empresas] = await Promise.all([
+          fetchAdministradoras(),
+          fetchEmpresas(),
+        ]);
+        const visiveis = administradoras.filter((a) =>
+          isAdministradoraVisivelParaUsuario(a, userContext, empresas)
+        );
+        return okJson({ total: visiveis.length, administradoras: visiveis });
       } catch (err) {
         return failText(`Erro ao listar administradoras: ${(err as Error).message}`);
       }
@@ -738,6 +813,16 @@ export function createGestaoParcelasMcpServer(
     },
     async ({ segmento, administradoraId, empresaId }) => {
       try {
+        const podeConsultarRegras =
+          userContext.podeVerFinanceiro ||
+          userContext.isSuperMaster ||
+          userContext.role === 'master' ||
+          Boolean(userContext.permissoes.cadastrarRegras);
+        if (!podeConsultarRegras) {
+          return failText(
+            `Acesso negado: o perfil ${userContext.role} não possui permissão para consultar regras de comissão da empresa.`
+          );
+        }
         if (empresaId && !isEmpresaPermitida(empresaId, userContext)) {
           return failText(`Acesso negado à empresa ${empresaId}.`);
         }
@@ -852,25 +937,63 @@ export function createGestaoParcelasMcpServer(
     },
     async (params) => {
       try {
-        if (!userContext.podeEditarVendas) {
+        if (!userContext.podeEditarVendas && userContext.role !== 'vendedor') {
           return failText(
             `Permissão negada: o usuário ${userContext.nome} (${userContext.role}) não possui permissão para cadastrar ou editar clientes.`
           );
         }
 
-        const empresaAlvo = params.empresaId || userContext.empresaId;
+        const empresaAlvo =
+          userContext.role === 'vendedor'
+            ? userContext.empresaId
+            : (params.empresaId || userContext.empresaId);
         if (!isEmpresaPermitida(empresaAlvo, userContext)) {
           return failText(`Acesso negado à empresa ${empresaAlvo}.`);
         }
 
+        let clienteAnterior: Cliente | undefined;
+        if (params.id || userContext.role === 'vendedor') {
+          const todosClientes = await fetchClientes();
+          clienteAnterior = params.id ? todosClientes.find((c) => c.id === params.id) : undefined;
+          if (params.id && !clienteAnterior) {
+            return failText(`Cliente ${params.id} não encontrado.`);
+          }
+          if (clienteAnterior && userContext.role === 'vendedor') {
+            const [vendas, opps, tarefas] = await Promise.all([
+              fetchVendas(),
+              fetchCrmOportunidades(),
+              fetchCrmTarefas(),
+            ]);
+            const visivel = isClienteVisivelParaUsuario(clienteAnterior, userContext, {
+              vendasVisiveis: vendas.filter((v) => isVendaVisivelParaUsuario(v, userContext)),
+              oportunidadesVisiveis: opps.filter((o) =>
+                matchesVendedorContext(userContext, o.vendedorId, o.vendedorNome)
+              ),
+              tarefasVisiveis: tarefas.filter(
+                (t) =>
+                  matchesVendedorContext(userContext, t.responsavelId, t.responsavelNome) ||
+                  t.responsavelId === userContext.usuarioId
+              ),
+            });
+            if (!visivel) {
+              return failText('Acesso negado: este cliente não pertence à sua carteira.');
+            }
+          }
+        }
+
         const cliente: Cliente = {
+          ...(clienteAnterior || {}),
           id: params.id || gerarId('cli'),
           nome: params.nome.trim(),
-          cpfCnpj: params.cpfCnpj?.trim(),
-          telefone: params.telefone?.trim(),
-          email: params.email?.trim().toLowerCase(),
-          observacoes: params.observacoes?.trim(),
-          empresaId: empresaAlvo,
+          cpfCnpj: params.cpfCnpj?.trim() ?? clienteAnterior?.cpfCnpj,
+          telefone: params.telefone?.trim() ?? clienteAnterior?.telefone,
+          email: params.email?.trim().toLowerCase() ?? clienteAnterior?.email,
+          observacoes: params.observacoes?.trim() ?? clienteAnterior?.observacoes,
+          empresaId: clienteAnterior?.empresaId || empresaAlvo,
+          vendedorId:
+            userContext.role === 'vendedor'
+              ? (userContext.vendedorId || clienteAnterior?.vendedorId)
+              : clienteAnterior?.vendedorId,
         };
 
         await saveCliente(cliente);
@@ -926,17 +1049,20 @@ export function createGestaoParcelasMcpServer(
           );
         }
 
-        const empresaAlvo = params.empresaId || userContext.empresaId;
+        const empresaAlvo =
+          userContext.role === 'vendedor'
+            ? userContext.empresaId
+            : (params.empresaId || userContext.empresaId);
         if (!isEmpresaPermitida(empresaAlvo, userContext)) {
           return failText(`Acesso negado à empresa ${empresaAlvo}.`);
         }
 
         const vendedorIdFinal =
-          !userContext.canFilterCompany && (userContext.role === 'vendedor' || userContext.vendedorId)
+          userContext.role === 'vendedor'
             ? userContext.vendedorId || params.vendedorId
             : params.vendedorId;
         const vendedorNomeFinal =
-          !userContext.canFilterCompany && (userContext.role === 'vendedor' || userContext.vendedorId)
+          userContext.role === 'vendedor'
             ? userContext.nome
             : params.vendedorNome;
 
@@ -1262,6 +1388,566 @@ export function createGestaoParcelasMcpServer(
   );
 
   // =========================================================================
+  // TOOLS CRM v2.1 (Pipeline de Oportunidades, Timeline 360° e Ficha Cliente)
+  // =========================================================================
+
+  server.tool(
+    'listar_oportunidades',
+    'Lista oportunidades do funil CRM (pré-venda) com filtros por status, etapa, segmento, temperatura e busca textual.',
+    {
+      empresaId: z.string().optional().describe('ID da empresa (opcional)'),
+      status: z.enum(['aberta', 'ganha', 'perdida']).optional().describe('Status da oportunidade'),
+      etapaId: z.string().optional().describe('ID da etapa do funil'),
+      segmento: z.enum(['Imóveis', 'Autos Leves', 'Pesados']).optional(),
+      temperatura: z.enum(['frio', 'morno', 'quente']).optional(),
+      busca: z.string().optional().describe('Busca por título, cliente ou vendedor'),
+    },
+    async ({ empresaId, status, etapaId, segmento, temperatura, busca }) => {
+      try {
+        if (empresaId && !isEmpresaPermitida(empresaId, userContext)) {
+          return failText(`Acesso negado à empresa ${empresaId}.`);
+        }
+
+        const [etapas, oportunidades] = await Promise.all([
+          fetchCrmEtapas(),
+          fetchCrmOportunidades(),
+        ]);
+
+        const termo = normalizeText(busca);
+        const filtradas = oportunidades.filter((op) => {
+          if (!isEmpresaPermitida(op.empresaId, userContext)) return false;
+          if (empresaId && op.empresaId !== empresaId) return false;
+          if (userContext.role === 'vendedor') {
+            const matchId = Boolean(userContext.vendedorId && op.vendedorId === userContext.vendedorId);
+            const matchNome =
+              Boolean(op.vendedorNome) &&
+              normalizeText(op.vendedorNome) === normalizeText(userContext.nome);
+            if (!matchId && !matchNome) return false;
+          }
+          if (status && op.status !== status) return false;
+          if (etapaId && op.etapaId !== etapaId) return false;
+          if (segmento && op.segmento !== segmento) return false;
+          if (temperatura && op.temperatura !== temperatura) return false;
+          if (termo) {
+            const texto = normalizeText(`${op.titulo} ${op.clienteNome || ''} ${op.vendedorNome || ''}`);
+            if (!texto.includes(termo)) return false;
+          }
+          return true;
+        });
+
+        const vgvTotal = round2(
+          filtradas.reduce((acc, o) => acc + Number(o.valorCreditoEstimado || 0), 0)
+        );
+
+        return okJson({
+          total: filtradas.length,
+          vgvTotalEstimado: vgvTotal,
+          etapasDisponiveis: etapas.filter((e) => isEmpresaPermitida(e.empresaId, userContext)),
+          oportunidades: filtradas,
+        });
+      } catch (err) {
+        return failText(`Erro ao listar oportunidades: ${(err as Error).message}`);
+      }
+    }
+  );
+
+  server.tool(
+    'criar_ou_mover_oportunidade',
+    'Cria uma nova oportunidade no pipeline CRM ou move/atualiza uma oportunidade existente (etapa, status, temperatura ou motivo de perda).',
+    {
+      id: z.string().optional().describe('ID da oportunidade (omitir para criar nova)'),
+      empresaId: z.string().optional().describe('ID da empresa (padrão: empresa do usuário)'),
+      clienteId: z.string().optional().describe('ID do cliente (obrigatório ao criar)'),
+      titulo: z.string().optional().describe('Título da oportunidade (obrigatório ao criar)'),
+      segmento: z.enum(['Imóveis', 'Autos Leves', 'Pesados']).optional(),
+      etapaId: z.string().optional().describe('ID da etapa destino'),
+      vendedorId: z.string().optional(),
+      administradoraId: z.string().optional(),
+      tabela: z.string().optional(),
+      qtdParcelas: z.number().int().positive().optional(),
+      valorCreditoEstimado: z.number().nonnegative().optional(),
+      valorParcelaEstimado: z.number().nonnegative().optional(),
+      temperatura: z.enum(['frio', 'morno', 'quente']).optional(),
+      origem: z.string().optional(),
+      status: z.enum(['aberta', 'ganha', 'perdida']).optional(),
+      motivoPerda: z.string().optional(),
+      observacoes: z.string().optional(),
+    },
+    async (params) => {
+      try {
+        if (!userContext.podeEditarVendas && userContext.role !== 'vendedor') {
+          return failText(`Permissão negada para editar oportunidades CRM.`);
+        }
+
+        const [existentes, clientes, vendedores, administradoras, empresas, etapas] = await Promise.all([
+          fetchCrmOportunidades(),
+          fetchClientes(),
+          fetchVendedores(),
+          fetchAdministradoras(),
+          fetchEmpresas(),
+          fetchCrmEtapas(),
+        ]);
+
+        const atual = params.id ? existentes.find((o) => o.id === params.id) : undefined;
+        if (params.id && !atual) {
+          return failText(`Oportunidade ${params.id} não encontrada.`);
+        }
+        const empresaAlvo =
+          userContext.role === 'vendedor'
+            ? userContext.empresaId
+            : (params.empresaId || atual?.empresaId || userContext.empresaId);
+        if (!isEmpresaPermitida(empresaAlvo, userContext)) {
+          return failText(`Acesso negado à empresa ${empresaAlvo}.`);
+        }
+        if (atual && userContext.role === 'vendedor' && !matchesVendedorContext(userContext, atual.vendedorId, atual.vendedorNome)) {
+          return failText('Acesso negado: esta oportunidade não pertence à sua carteira.');
+        }
+
+        const clienteIdFinal = params.clienteId || atual?.clienteId;
+        if (!clienteIdFinal) {
+          return failText('clienteId é obrigatório para criar uma oportunidade.');
+        }
+        const cliObj = clientes.find((c) => c.id === clienteIdFinal);
+        if (userContext.role === 'vendedor' && cliObj) {
+          const [vendas, tarefas] = await Promise.all([fetchVendas(), fetchCrmTarefas()]);
+          const cliOk = isClienteVisivelParaUsuario(cliObj, userContext, {
+            vendasVisiveis: vendas.filter((v) => isVendaVisivelParaUsuario(v, userContext)),
+            oportunidadesVisiveis: existentes.filter((o) =>
+              matchesVendedorContext(userContext, o.vendedorId, o.vendedorNome)
+            ),
+            tarefasVisiveis: tarefas.filter(
+              (t) =>
+                matchesVendedorContext(userContext, t.responsavelId, t.responsavelNome) ||
+                t.responsavelId === userContext.usuarioId
+            ),
+          });
+          if (!cliOk) {
+            return failText('Acesso negado: este cliente não pertence à sua carteira.');
+          }
+        }
+
+        const tituloFinal = params.titulo?.trim() || atual?.titulo;
+        if (!tituloFinal) {
+          return failText('titulo é obrigatório para criar uma oportunidade.');
+        }
+
+        const etapasEmp = etapas
+          .filter((e) => e.empresaId === empresaAlvo)
+          .sort((a, b) => a.ordem - b.ordem);
+        const etapaFinalId = params.etapaId || atual?.etapaId || etapasEmp[0]?.id || `etp_${empresaAlvo}_1`;
+        const etapaObj = etapas.find((e) => e.id === etapaFinalId);
+
+        const vendedorIdFinal =
+          userContext.role === 'vendedor'
+            ? (userContext.vendedorId || atual?.vendedorId)
+            : (params.vendedorId || atual?.vendedorId || userContext.vendedorId);
+        const vendObj = vendedores.find((v) => v.id === vendedorIdFinal);
+        const admIdFinal = params.administradoraId ?? atual?.administradoraId;
+        const administradorasVisiveis = administradoras.filter((a) =>
+          isAdministradoraVisivelParaUsuario(a, userContext, empresas)
+        );
+        const admObj = administradorasVisiveis.find((a) => a.id === admIdFinal);
+        if (
+          params.administradoraId &&
+          !admObj &&
+          administradoras.some((a) => a.id === params.administradoraId)
+        ) {
+          return failText(`Acesso negado à administradora ${params.administradoraId}.`);
+        }
+
+        const statusFinal: CrmStatusOportunidade =
+          params.status ||
+          (etapaObj?.tipo === 'ganho'
+            ? 'ganha'
+            : etapaObj?.tipo === 'perdido'
+              ? 'perdida'
+              : atual?.status || 'aberta');
+
+        const oportunidade: CrmOportunidade = {
+          id: atual?.id || gerarId('opp'),
+          empresaId: empresaAlvo,
+          clienteId: clienteIdFinal,
+          clienteNome: cliObj?.nome || atual?.clienteNome,
+          vendedorId: vendedorIdFinal,
+          vendedorNome: vendObj?.nome || atual?.vendedorNome,
+          etapaId: etapaFinalId,
+          administradoraId: admIdFinal,
+          administradoraNome: admObj?.nome || atual?.administradoraNome,
+          tabela: params.tabela ?? atual?.tabela,
+          qtdParcelas: params.qtdParcelas ?? atual?.qtdParcelas,
+          titulo: tituloFinal,
+          segmento: params.segmento || atual?.segmento || 'Imóveis',
+          valorCreditoEstimado: params.valorCreditoEstimado ?? atual?.valorCreditoEstimado ?? 0,
+          valorParcelaEstimado: params.valorParcelaEstimado ?? atual?.valorParcelaEstimado,
+          origem: params.origem ?? atual?.origem,
+          temperatura: (params.temperatura || atual?.temperatura || 'morno') as CrmTemperatura,
+          probabilidade: statusFinal === 'ganha' ? 100 : statusFinal === 'perdida' ? 0 : atual?.probabilidade ?? 40,
+          dataPrevisaoFechamento: atual?.dataPrevisaoFechamento,
+          status: statusFinal,
+          motivoPerda: params.motivoPerda ?? atual?.motivoPerda,
+          observacoes: params.observacoes ?? atual?.observacoes,
+          vendaGeradaId: atual?.vendaGeradaId,
+        };
+
+        await saveCrmOportunidade(oportunidade);
+
+        return okJson({
+          sucesso: true,
+          operacao: atual ? 'atualizada' : 'criada',
+          oportunidade,
+        });
+      } catch (err) {
+        return failText(`Erro ao salvar oportunidade: ${(err as Error).message}`);
+      }
+    }
+  );
+
+  server.tool(
+    'registrar_interacao',
+    'Registra um contato, nota, mensagem de WhatsApp, ligação ou follow-up na timeline 360° do cliente.',
+    {
+      clienteId: z.string().describe('ID do cliente'),
+      tipo: z.enum(['nota', 'whatsapp', 'ligacao', 'email', 'reuniao', 'status_pos_venda', 'sistema']).default('nota'),
+      direcao: z.enum(['entrada', 'saida', 'interno']).default('interno'),
+      resumo: z.string().min(2).describe('Resumo curto da interação'),
+      detalhes: z.string().optional().describe('Detalhes completos do contato'),
+      oportunidadeId: z.string().optional(),
+      vendaId: z.string().optional(),
+      empresaId: z.string().optional(),
+    },
+    async (params) => {
+      try {
+        if (!userContext.podeEditarVendas && userContext.role !== 'vendedor') {
+          return failText('Permissão negada para registrar interações na timeline.');
+        }
+
+        const clientes = await fetchClientes();
+        const cli = clientes.find((c) => c.id === params.clienteId);
+        const empresaAlvo =
+          userContext.role === 'vendedor'
+            ? userContext.empresaId
+            : (params.empresaId || cli?.empresaId || userContext.empresaId);
+        if (!isEmpresaPermitida(empresaAlvo, userContext)) {
+          return failText(`Acesso negado à empresa ${empresaAlvo}.`);
+        }
+        if (userContext.role === 'vendedor') {
+          if (!cli) {
+            return failText('Cliente não encontrado na sua carteira.');
+          }
+          const [vendas, opps, tarefas] = await Promise.all([
+            fetchVendas(),
+            fetchCrmOportunidades(),
+            fetchCrmTarefas(),
+          ]);
+          const cliOk = isClienteVisivelParaUsuario(cli, userContext, {
+            vendasVisiveis: vendas.filter((v) => isVendaVisivelParaUsuario(v, userContext)),
+            oportunidadesVisiveis: opps.filter((o) =>
+              matchesVendedorContext(userContext, o.vendedorId, o.vendedorNome)
+            ),
+            tarefasVisiveis: tarefas.filter(
+              (t) =>
+                matchesVendedorContext(userContext, t.responsavelId, t.responsavelNome) ||
+                t.responsavelId === userContext.usuarioId
+            ),
+          });
+          if (!cliOk) {
+            return failText('Acesso negado: você só pode registrar interações de clientes da sua carteira.');
+          }
+        }
+
+        const interacao: CrmInteracao = {
+          id: gerarId('int'),
+          empresaId: empresaAlvo,
+          clienteId: params.clienteId,
+          oportunidadeId: params.oportunidadeId,
+          vendaId: params.vendaId,
+          usuarioId: userContext.usuarioId,
+          usuarioNome: userContext.nome,
+          tipo: params.tipo as CrmTipoInteracao,
+          direcao: params.direcao as CrmDirecaoInteracao,
+          resumo: params.resumo.trim(),
+          detalhes: params.detalhes?.trim(),
+          ocorridoEm: new Date().toISOString(),
+        };
+
+        await saveCrmInteracao(interacao);
+
+        return okJson({
+          sucesso: true,
+          interacao,
+        });
+      } catch (err) {
+        return failText(`Erro ao registrar interação: ${(err as Error).message}`);
+      }
+    }
+  );
+
+  server.tool(
+    'obter_cliente_360',
+    'Retorna a Ficha 360° completa de um cliente: dados cadastrais, oportunidades no funil, contratos/cotas com saúde de parcelas e últimas 20 interações.',
+    {
+      clienteId: z.string().optional().describe('ID exato do cliente'),
+      nome: z.string().optional().describe('Nome (ou parte do nome) do cliente caso não tenha o ID'),
+    },
+    async ({ clienteId, nome }) => {
+      try {
+        if (!clienteId && !nome) {
+          return failText('Informe clienteId ou nome para consultar a Ficha 360°.');
+        }
+
+        const [clientes, vendas, oportunidades, etapas, todasTarefas] = await Promise.all([
+          fetchClientes(),
+          fetchVendas(),
+          fetchCrmOportunidades(),
+          fetchCrmEtapas(),
+          fetchCrmTarefas(),
+        ]);
+
+        const vendasVisiveis = vendas.filter((v) => isVendaVisivelParaUsuario(v, userContext));
+        const oportunidadesVisiveis = oportunidades.filter(
+          (o) =>
+            isEmpresaPermitida(o.empresaId, userContext) &&
+            matchesVendedorContext(userContext, o.vendedorId, o.vendedorNome)
+        );
+        const tarefasVisiveis = todasTarefas.filter(
+          (t) =>
+            isEmpresaPermitida(t.empresaId, userContext) &&
+            (matchesVendedorContext(userContext, t.responsavelId, t.responsavelNome) ||
+              t.responsavelId === userContext.usuarioId)
+        );
+
+        const clientesPermitidos = clientes.filter((c) =>
+          isClienteVisivelParaUsuario(c, userContext, {
+            vendasVisiveis,
+            oportunidadesVisiveis,
+            tarefasVisiveis,
+          })
+        );
+        const termo = normalizeText(nome);
+        const cliente = clienteId
+          ? clientesPermitidos.find((c) => c.id === clienteId)
+          : clientesPermitidos.find((c) => normalizeText(c.nome).includes(termo));
+
+        if (!cliente) {
+          return failText('Cliente não encontrado no escopo do usuário.');
+        }
+
+        const nomeCliNorm = normalizeText(cliente.nome);
+        const contratos = vendasVisiveis.filter(
+          (v) =>
+            !v.isVendaEspelho &&
+            (v.clienteId === cliente.id || (!v.clienteId && normalizeText(v.cliente) === nomeCliNorm))
+        );
+
+        const oppsCliente = oportunidadesVisiveis.filter((o) => o.clienteId === cliente.id);
+
+        const interacoes = (await fetchCrmInteracoes(cliente.id)).slice(0, 20);
+        const tarefasPendentes = tarefasVisiveis.filter(
+          (t) =>
+            t.clienteId === cliente.id &&
+            (t.status === 'pendente' || t.status === 'em_andamento')
+        );
+
+        const resumoContratos = contratos.map((c) => {
+          const parcelas = Object.values(c.projecaoMensal || {}).filter((p) => p.valorVenda > 0);
+          return {
+            vendaId: c.id,
+            pac: c.pac,
+            segmento: c.segmento,
+            administradora: c.administradoraNome,
+            valorCredito: c.valorVenda,
+            valorParcela: c.valorParcela,
+            statusCliente: c.statusCliente,
+            statusPosVenda: c.statusPosVenda || 'Em Dias',
+            parcelasTotais: parcelas.length,
+            parcelasPagas: parcelas.filter((p) => p.status === 'Paga').length,
+            parcelasVencidas: parcelas.filter((p) => p.status === 'Vencida').length,
+          };
+        });
+
+        return okJson({
+          cliente,
+          oportunidades: oppsCliente.map((o) => ({
+            ...o,
+            etapaNome: etapas.find((e) => e.id === o.etapaId)?.nome,
+          })),
+          contratos: resumoContratos,
+          tarefasPendentes,
+          ultimasInteracoes: interacoes,
+        });
+      } catch (err) {
+        return failText(`Erro ao consultar Ficha 360° do cliente: ${(err as Error).message}`);
+      }
+    }
+  );
+
+  server.tool(
+    'listar_tarefas',
+    'Lista tarefas e follow-ups do Meu Dia (com filtro por status, atrasadas, cliente e vendedor), respeitando o isolamento multi-tenant.',
+    {
+      status: z.enum(['pendente', 'em_andamento', 'concluida', 'cancelada', 'abertas']).optional(),
+      apenasAtrasadas: z.boolean().optional(),
+      clienteId: z.string().optional(),
+      vendedorId: z.string().optional(),
+      empresaId: z.string().optional(),
+    },
+    async (params) => {
+      try {
+        if (params.empresaId && !isEmpresaPermitida(params.empresaId, userContext)) {
+          return failText(`Acesso negado à empresa ${params.empresaId}.`);
+        }
+        const todas = await fetchCrmTarefas();
+        const hojeISO = new Date().toISOString().slice(0, 10);
+
+        const filtradas = todas.filter((t) => {
+          if (!isEmpresaPermitida(t.empresaId, userContext)) return false;
+          if (params.empresaId && t.empresaId !== params.empresaId) return false;
+          if (userContext.role === 'vendedor') {
+            const vId = userContext.vendedorId;
+            const uId = userContext.usuarioId;
+            const vNome = normalizeText(userContext.nome);
+            const bate =
+              (vId && t.responsavelId === vId) ||
+              (uId && t.responsavelId === uId) ||
+              (t.responsavelNome && normalizeText(t.responsavelNome) === vNome);
+            if (!bate) return false;
+          }
+          if (params.clienteId && t.clienteId !== params.clienteId) return false;
+          if (params.vendedorId && t.responsavelId !== params.vendedorId) return false;
+          if (params.status === 'abertas') {
+            if (t.status !== 'pendente' && t.status !== 'em_andamento') return false;
+          } else if (params.status && t.status !== params.status) {
+            return false;
+          }
+          if (params.apenasAtrasadas) {
+            if (t.status === 'concluida' || t.status === 'cancelada' || t.dataVencimento >= hojeISO) {
+              return false;
+            }
+          }
+          return true;
+        });
+
+        return okJson({
+          total: filtradas.length,
+          atrasadas: filtradas.filter(
+            (t) => (t.status === 'pendente' || t.status === 'em_andamento') && t.dataVencimento < hojeISO
+          ).length,
+          tarefas: filtradas,
+        });
+      } catch (err) {
+        return failText(`Erro ao listar tarefas CRM: ${(err as Error).message}`);
+      }
+    }
+  );
+
+  server.tool(
+    'criar_ou_concluir_tarefa',
+    'Cria uma nova tarefa/follow-up no Meu Dia ou atualiza uma existente (inclusive concluindo e registrando na timeline do cliente).',
+    {
+      tarefaId: z.string().optional().describe('Se informado, atualiza a tarefa existente'),
+      titulo: z.string().min(2).optional().describe('Obrigatório ao criar nova tarefa'),
+      descricao: z.string().optional(),
+      tipo: z.enum(['follow_up', 'cobranca', 'pos_venda', 'reuniao', 'ligacao', 'whatsapp', 'outro']).optional(),
+      prioridade: z.enum(['baixa', 'media', 'alta', 'urgente']).optional(),
+      status: z.enum(['pendente', 'em_andamento', 'concluida', 'cancelada']).optional(),
+      dataVencimento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('YYYY-MM-DD'),
+      horaVencimento: z.string().optional(),
+      clienteId: z.string().optional(),
+      oportunidadeId: z.string().optional(),
+      vendaId: z.string().optional(),
+      responsavelId: z.string().optional(),
+      empresaId: z.string().optional(),
+    },
+    async (params) => {
+      try {
+        if (!userContext.podeEditarVendas && userContext.role !== 'vendedor') {
+          return failText('Permissão negada para criar ou alterar tarefas no CRM.');
+        }
+
+        const [todas, clientes, vendedores] = await Promise.all([
+          fetchCrmTarefas(),
+          fetchClientes(),
+          fetchVendedores(),
+        ]);
+
+        const atual = params.tarefaId ? todas.find((t) => t.id === params.tarefaId) : undefined;
+        if (params.tarefaId && !atual) {
+          return failText(`Tarefa ${params.tarefaId} não encontrada.`);
+        }
+
+        const empresaAlvo = params.empresaId || atual?.empresaId || userContext.empresaId;
+        if (!isEmpresaPermitida(empresaAlvo, userContext)) {
+          return failText(`Acesso negado à empresa ${empresaAlvo}.`);
+        }
+
+        const tituloFinal = params.titulo?.trim() || atual?.titulo;
+        if (!tituloFinal) {
+          return failText('Informe o título para criar a tarefa.');
+        }
+
+        const clienteIdFinal = params.clienteId ?? atual?.clienteId;
+        const cliObj = clienteIdFinal ? clientes.find((c) => c.id === clienteIdFinal) : undefined;
+        const respIdFinal =
+          params.responsavelId ?? atual?.responsavelId ?? userContext.vendedorId ?? userContext.usuarioId;
+        const vendObj = respIdFinal ? vendedores.find((v) => v.id === respIdFinal) : undefined;
+
+        const statusFinal: CrmStatusTarefa = params.status || atual?.status || 'pendente';
+        const agora = new Date().toISOString();
+        const concluidaEmFinal =
+          statusFinal === 'concluida' ? atual?.concluidaEm || agora : undefined;
+
+        const tarefa: CrmTarefa = {
+          id: atual?.id || gerarId('tsk'),
+          empresaId: empresaAlvo,
+          clienteId: clienteIdFinal,
+          clienteNome: cliObj?.nome || atual?.clienteNome,
+          oportunidadeId: params.oportunidadeId ?? atual?.oportunidadeId,
+          vendaId: params.vendaId ?? atual?.vendaId,
+          responsavelId: respIdFinal,
+          responsavelNome: vendObj?.nome || atual?.responsavelNome || userContext.nome,
+          tipo: (params.tipo || atual?.tipo || 'follow_up') as CrmTipoTarefa,
+          titulo: tituloFinal,
+          descricao: params.descricao ?? atual?.descricao,
+          prioridade: (params.prioridade || atual?.prioridade || 'media') as CrmPrioridadeTarefa,
+          status: statusFinal,
+          dataVencimento: params.dataVencimento || atual?.dataVencimento || agora.slice(0, 10),
+          horaVencimento: params.horaVencimento ?? atual?.horaVencimento,
+          origemRegra: atual?.origemRegra,
+          chaveDeduplicacao: atual?.chaveDeduplicacao,
+          concluidaEm: concluidaEmFinal,
+        };
+
+        await saveCrmTarefa(tarefa);
+
+        if (statusFinal === 'concluida' && atual?.status !== 'concluida' && tarefa.clienteId) {
+          await saveCrmInteracao({
+            id: gerarId('int'),
+            empresaId: tarefa.empresaId,
+            clienteId: tarefa.clienteId,
+            oportunidadeId: tarefa.oportunidadeId,
+            vendaId: tarefa.vendaId,
+            usuarioId: userContext.usuarioId,
+            usuarioNome: userContext.nome,
+            tipo: tarefa.tipo === 'whatsapp' ? 'whatsapp' : tarefa.tipo === 'ligacao' ? 'ligacao' : 'nota',
+            direcao: 'saida',
+            resumo: `Tarefa concluída: ${tarefa.titulo}`,
+            detalhes: tarefa.descricao,
+            ocorridoEm: agora,
+          });
+        }
+
+        return okJson({
+          sucesso: true,
+          operacao: atual ? 'atualizada' : 'criada',
+          tarefa,
+        });
+      } catch (err) {
+        return failText(`Erro ao salvar tarefa CRM: ${(err as Error).message}`);
+      }
+    }
+  );
+
+  // =========================================================================
   // RESOURCES MCP (3 recursos de contexto escopados ao usuário)
   // =========================================================================
 
@@ -1324,6 +2010,26 @@ export function createGestaoParcelasMcpServer(
       mimeType: 'application/json',
     },
     async () => {
+      const podeConsultarRegras =
+        userContext.podeVerFinanceiro ||
+        userContext.isSuperMaster ||
+        userContext.role === 'master' ||
+        Boolean(userContext.permissoes.cadastrarRegras);
+      if (!podeConsultarRegras) {
+        return {
+          contents: [
+            {
+              uri: 'gestao://dados/regras',
+              mimeType: 'application/json',
+              text: JSON.stringify(
+                { erro: 'Acesso negado: perfil sem permissão financeira para ler regras de comissão.' },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      }
       const [regrasMaster, regrasFilha] = await Promise.all([
         fetchRegrasMaster(),
         fetchRegrasFilha(),

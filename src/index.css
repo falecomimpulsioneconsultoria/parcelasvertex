@@ -1,8 +1,99 @@
-/* Reset básico */
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark-mode-active, .dark-mode-active *));
+
+:root {
+  --radius: 0.5rem;
+  --background: #fafafa;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #e11d48;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #a1a1aa;
+}
+
+.dark-mode-active {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #111114;
+  --card-foreground: #fafafa;
+  --popover: #111114;
+  --popover-foreground: #fafafa;
+  --primary: #fafafa;
+  --primary-foreground: #18181b;
+  --secondary: #18181b;
+  --secondary-foreground: #fafafa;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --accent: #18181b;
+  --accent-foreground: #fafafa;
+  --destructive: #fb7185;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #52525b;
+}
+
+@theme inline {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'Outfit', 'Inter', sans-serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+}
+
+@layer components {
+  .tw-surface-card {
+    @apply transition-all duration-150 hover:border-zinc-300 dark:hover:border-zinc-700 hover:shadow-sm dark:hover:shadow-black/50;
+  }
+
+  .tw-hero-card {
+    @apply transition-all duration-150 hover:-translate-y-0.5 hover:border-zinc-300 dark:hover:border-zinc-600 hover:shadow-md dark:hover:shadow-black/60;
+  }
+
+  .tw-glass-bar {
+    @apply backdrop-blur-md transition-colors duration-150;
+  }
+}
+
+/* Reset básico (margens e padding controlados pelo CssBaseline do MUI) */
 * {
   box-sizing: border-box;
-  margin: 0;
-  padding: 0;
 }
 
 body {
@@ -10,9 +101,10 @@ body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Customização fina da barra de rolagem para tabelas largas e navegação horizontal premium */
+/* Customização fina da barra de rolagem estilo shadcn/ui */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -22,25 +114,24 @@ body {
   background: transparent;
 }
 
-/* Scrollbar para o modo escuro (default) */
+/* Scrollbar para o modo escuro */
 body.dark-mode-active ::-webkit-scrollbar-thumb,
-[class*="MuiTableContainer"]::-webkit-scrollbar-thumb {
-  background: #334155;
+body.dark-mode-active [class*="MuiTableContainer"]::-webkit-scrollbar-thumb {
+  background: #27272A;
   border-radius: 4px;
 }
 
 body.dark-mode-active ::-webkit-scrollbar-thumb:hover,
-[class*="MuiTableContainer"]::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+body.dark-mode-active [class*="MuiTableContainer"]::-webkit-scrollbar-thumb:hover {
+  background: #3F3F46;
 }
 
-/* Scrollbar genérico */
+/* Scrollbar para o modo claro */
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #D4D4D8;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #A1A1AA;
 }
-

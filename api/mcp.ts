@@ -1,5 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { authenticateMcpToken } from '../mcp-server/src/auth.js';
+import { authenticateMcpToken, TenantDisabledError } from '../mcp-server/src/auth.js';
 import { createGestaoParcelasMcpServer } from '../mcp-server/src/server.js';
 
 const CORS_HEADERS: Record<string, string> = {
@@ -128,6 +128,13 @@ export async function POST(request: Request): Promise<Response> {
     const response = await transport.handleRequest(request);
     return withCors(response);
   } catch (err) {
+    if (err instanceof TenantDisabledError) {
+      return jsonError(
+        403,
+        -32003,
+        err.message || 'O acesso da empresa está suspenso/desativado pelo administrador.'
+      );
+    }
     const message =
       err instanceof Error ? err.message : 'Erro interno ao processar requisição MCP.';
     console.error('[api/mcp][ERROR]', message);

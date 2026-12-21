@@ -37,6 +37,9 @@ interface ComissoesVendedoresProps {
   dataInicio: string;
   dataFim: string;
   podeVerFinanceiro?: boolean;
+  podeVerComissaoEmpresa?: boolean;
+  podeVerComissaoVendedor?: boolean;
+  vendedorIdTravado?: string;
 }
 
 interface LinhaComissao {
@@ -61,16 +64,24 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
   vendedores,
   dataInicio,
   dataFim,
-  podeVerFinanceiro = true
+  podeVerFinanceiro = true,
+  podeVerComissaoEmpresa,
+  podeVerComissaoVendedor,
+  vendedorIdTravado,
 }) => {
   const theme = useTheme();
   const [vendedorId, setVendedorId] = useState<string>('');
   const [tipoFiltro, setTipoFiltro] = useState<'todos' | 'vendas' | 'recorrencia'>('todos');
   const [abaInterna, setAbaInterna] = useState<'timeline' | 'matriz'>('timeline');
+  const exibirComissaoEmpresa = podeVerComissaoEmpresa ?? podeVerFinanceiro;
+  const exibirComissaoVendedor = podeVerComissaoVendedor ?? podeVerFinanceiro;
+  const vendedorIdEfetivo = vendedorIdTravado || vendedorId;
 
   const vendedorSelecionado = useMemo(() => {
-    return vendedores.find((v) => v.id === vendedorId) || null;
-  }, [vendedorId, vendedores]);
+    if (vendedorIdEfetivo) return vendedores.find((v) => v.id === vendedorIdEfetivo) || null;
+    if (vendedorIdTravado && vendedores.length === 1) return vendedores[0];
+    return null;
+  }, [vendedorIdEfetivo, vendedorIdTravado, vendedores]);
 
   // Filtra vendas deste vendedor
   const vendasDoVendedor = useMemo(() => {
@@ -281,10 +292,10 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
             variant="h5"
             sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif', color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a' }}
           >
-            Comissões dos Corretores / Vendedores
+            {vendedorIdTravado ? 'Minhas Comissões' : 'Comissões dos Corretores / Vendedores'}
           </Typography>
           <Typography variant="body2" sx={{ color: theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b', mt: 0.5 }}>
-            Acompanhe a timeline de comissões futuras e recebidas de cada corretor baseado em suas vendas ativas.
+            {vendedorIdTravado ? 'Acompanhe suas comissões futuras e recebidas com base nas vendas da sua carteira.' : 'Acompanhe a timeline de comissões futuras e recebidas de cada corretor baseado em suas vendas ativas.'}
           </Typography>
         </Box>
 
@@ -305,8 +316,11 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
             </Select>
           </FormControl>
 
+          {vendedorIdTravado && vendedorSelecionado && (
+            <Chip icon={<PersonIcon />} label={`${vendedorSelecionado.nome} (${Number(vendedorSelecionado.percentualComissao || 0).toFixed(1)}%)`} color="primary" variant="outlined" sx={{ fontWeight: 700, height: 36 }} />
+          )}
           {/* Seleção do Vendedor */}
-          <FormControl size="small" sx={{ minWidth: 240 }}>
+          <FormControl size="small" sx={{ minWidth: 240, display: vendedorIdTravado ? 'none' : 'inline-flex' }}>
             <InputLabel id="select-vendedor-label">Corretor / Vendedor</InputLabel>
             <Select
               labelId="select-vendedor-label"
@@ -352,7 +366,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {/* Cards de Resumo do Vendedor Selecionado */}
-          {podeVerFinanceiro && (
+          {exibirComissaoVendedor && (
             <Grid container spacing={3}>
               <Grid size={{ xs: 12, md: 4 }}>
                 <Card
@@ -465,9 +479,9 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                     <TableCell sx={{ fontWeight: 700, py: 1.5 }}>Segmento / Tabela</TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700, py: 1.5 }}>Parcela</TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700, py: 1.5 }}>Valor Parcela</TableCell>
-                    {podeVerFinanceiro && (
+                    {exibirComissaoVendedor && (
                       <>
-                        <TableCell align="right" sx={{ fontWeight: 700, py: 1.5 }}>Comissão Master (Empresa)</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700, py: 1.5, display: exibirComissaoEmpresa ? 'table-cell' : 'none' }}>Comissão Master (Empresa)</TableCell>
                         <TableCell align="right" sx={{ fontWeight: 700, py: 1.5, color: theme.palette.primary.main }}>
                           Comissão Corretor ({Number(vendedorSelecionado.percentualComissao || 0).toFixed(2).replace('.', ',')}%)
                         </TableCell>
@@ -532,10 +546,10 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                         <TableCell align="right">
                           {formatarMoeda(linha.valorParcela)}
                         </TableCell>
-                        {podeVerFinanceiro && (
+                        {exibirComissaoVendedor && (
                           <>
-                            <TableCell align="right" sx={{ color: 'text.secondary' }}>
-                              {formatarMoeda(linha.comissaoMaster)}
+                            <TableCell align="right" sx={{ color: 'text.secondary', display: exibirComissaoEmpresa ? 'table-cell' : 'none' }}>
+                              {exibirComissaoEmpresa ? formatarMoeda(linha.comissaoMaster) : ''}
                             </TableCell>
                             <TableCell align="right" sx={{ fontWeight: 700, color: theme.palette.primary.main }}>
                               {formatarMoeda(linha.comissaoVendedor)}
@@ -612,7 +626,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                     {listaMesesTimeline.map((mes) => (
                         <TableCell
                           key={mes}
-                          colSpan={podeVerFinanceiro ? 2 : 1}
+                          colSpan={exibirComissaoVendedor ? 2 : 1}
                           align="center"
                           sx={{
                             fontWeight: 700,
@@ -641,7 +655,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                       >
                       Total Vendas
                     </TableCell>
-                    {podeVerFinanceiro && (
+                    {exibirComissaoVendedor && (
                       <TableCell
                         rowSpan={2}
                         align="right"
@@ -675,7 +689,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                           >
                           Venda
                         </TableCell>
-                        {podeVerFinanceiro && (
+                        {exibirComissaoVendedor && (
                           <TableCell
                             align="right"
                             sx={{
@@ -697,7 +711,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                 <TableBody>
                   {vendasDoVendedor.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={podeVerFinanceiro ? 4 + listaMesesTimeline.length * 2 : 3 + listaMesesTimeline.length} align="center" sx={{ py: 6 }}>
+                      <TableCell colSpan={exibirComissaoVendedor ? 4 + listaMesesTimeline.length * 2 : 3 + listaMesesTimeline.length} align="center" sx={{ py: 6 }}>
                         Nenhuma venda cadastrada para este corretor.
                       </TableCell>
                     </TableRow>
@@ -865,7 +879,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                                 </TableCell>
 
                                 {/* Comissão Vendedor com Status */}
-                                {podeVerFinanceiro && (
+                                {exibirComissaoVendedor && (
                                   <TableCell
                                     align="right"
                                     sx={{
@@ -930,7 +944,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                                 <TableCell align="right" sx={{ borderLeft: `2px solid ${theme.palette.mode === 'dark' ? '#334155' : '#cbd5e1'}`, fontWeight: 700, fontSize: '0.85rem', bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.05)' : 'rgba(99, 102, 241, 0.02)' }}>
                                   {venda.statusCliente === 'Cancelado' ? '-' : formatarMoeda(totaisVenda.vendas)}
                                 </TableCell>
-                                {podeVerFinanceiro && (
+                                {exibirComissaoVendedor && (
                                   <TableCell align="right" sx={{ fontWeight: 700, fontSize: '0.85rem', color: theme.palette.success.main, bgcolor: theme.palette.mode === 'dark' ? 'rgba(16, 185, 129, 0.05)' : 'rgba(16, 185, 129, 0.02)' }}>
                                     {venda.statusCliente === 'Cancelado' ? '-' : formatarMoeda(totaisVenda.comissoes)}
                                   </TableCell>
@@ -996,7 +1010,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                             >
                               {tot.faturamento > 0 ? formatarMoeda(tot.faturamento) : '-'}
                             </TableCell>
-                            {podeVerFinanceiro && (
+                            {exibirComissaoVendedor && (
                               <TableCell
                                 align="right"
                                 sx={{
@@ -1063,7 +1077,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                             >
                               {formatarMoeda(totalGeralVendas)}
                             </TableCell>
-                            {podeVerFinanceiro && (
+                            {exibirComissaoVendedor && (
                               <TableCell
                                 align="right"
                                 sx={{

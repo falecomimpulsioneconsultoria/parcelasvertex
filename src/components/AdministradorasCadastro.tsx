@@ -18,12 +18,18 @@ import {
   TextField,
   Chip,
   useTheme,
+  alpha,
   Alert,
   Switch,
   FormControlLabel,
   Tooltip,
   CircularProgress,
-  InputAdornment
+  InputAdornment,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
+  FormHelperText
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -34,7 +40,9 @@ import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import BlockIcon from '@mui/icons-material/Block';
-import type { Administradora, RegraMaster, LancamentoVenda } from '../types';
+import BusinessIcon from '@mui/icons-material/Business';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import type { Administradora, Empresa, RegraMaster, LancamentoVenda } from '../types';
 import {
   obterAdministradorasSupabase,
   salvarAdministradoraSupabase,
@@ -45,12 +53,20 @@ interface AdministradorasCadastroProps {
   regras?: RegraMaster[];
   vendas?: LancamentoVenda[];
   onAdministradorasChange?: (administradoras: Administradora[]) => void;
+  empresaAtivaId?: string;
+  empresaMaeId?: string;
+  isSuperMaster?: boolean;
+  empresas?: Empresa[];
 }
 
 export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = ({
   regras = [],
   vendas = [],
-  onAdministradorasChange
+  onAdministradorasChange,
+  empresaAtivaId,
+  empresaMaeId,
+  isSuperMaster = false,
+  empresas = [],
 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -59,14 +75,22 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
   const [loading, setLoading] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [buscaTexto, setBuscaTexto] = useState('');
+  const [empresaFiltro, setEmpresaFiltro] = useState<string>(empresaAtivaId || '');
 
   // Dialog estados
   const [openDialog, setOpenDialog] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [nome, setNome] = useState('');
   const [ativo, setAtivo] = useState(true);
+  const [empresaIdForm, setEmpresaIdForm] = useState<string>(empresaAtivaId || '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isSuperMaster) {
+      setEmpresaFiltro(empresaAtivaId || '');
+    }
+  }, [empresaAtivaId, isSuperMaster]);
 
   const carregarAdministradoras = async () => {
     setLoading(true);
@@ -91,6 +115,11 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
   const resetForm = () => {
     setNome('');
     setAtivo(true);
+    setEmpresaIdForm(
+      isSuperMaster
+        ? (empresaFiltro && empresaFiltro !== '__global__' ? empresaFiltro : (empresaAtivaId || ''))
+        : (empresaAtivaId || '')
+    );
     setErrors({});
     setEditId(null);
   };
@@ -104,6 +133,7 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
     setEditId(adm.id);
     setNome(adm.nome);
     setAtivo(adm.ativo);
+    setEmpresaIdForm(adm.empresaId || '');
     setErrors({});
     setOpenDialog(true);
   };
@@ -113,16 +143,28 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
     resetForm();
   };
 
+  const podeGerenciarAdministradora = (adm: Administradora): boolean => {
+    if (isSuperMaster) return true;
+    if (!empresaAtivaId) return true;
+    return adm.empresaId === empresaAtivaId;
+  };
+
   const validar = (): boolean => {
     const e: Record<string, string> = {};
     if (!nome.trim() || nome.trim().length < 2) {
       e.nome = 'Nome da administradora deve ter pelo menos 2 caracteres.';
     }
+    const empresaIdTarget = isSuperMaster
+      ? (empresaIdForm || '')
+      : (empresaAtivaId || '');
     const jaExiste = administradoras.some(
-      a => a.id !== editId && a.nome.trim().toLowerCase() === nome.trim().toLowerCase()
+      a =>
+        a.id !== editId &&
+        (a.empresaId || '') === empresaIdTarget &&
+        a.nome.trim().toLowerCase() === nome.trim().toLowerCase()
     );
     if (jaExiste) {
-      e.nome = 'Já existe uma administradora com este nome cadastrado.';
+      e.nome = 'Já existe uma administradora com este nome cadastrada para esta empresa.';
     }
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -136,7 +178,8 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
       const nova: Administradora = {
         id,
         nome: nome.trim(),
-        ativo
+        ativo,
+        empresaId: isSuperMaster ? (empresaIdForm || undefined) : (empresaAtivaId || undefined),
       };
       await salvarAdministradoraSupabase(nova);
       await carregarAdministradoras();
@@ -149,12 +192,14 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
   };
 
   const handleToggleAtivo = async (adm: Administradora) => {
+    if (!podeGerenciarAdministradora(adm)) return;
     const atualizada = { ...adm, ativo: !adm.ativo };
     try {
       await salvarAdministradoraSupabase(atualizada);
-      setAdministradoras(prev => prev.map(a => a.id === adm.id ? atualizada : a));
+      const proximas = administradoras.map(a => a.id === adm.id ? atualizada : a);
+      setAdministradoras(proximas);
       if (onAdministradorasChange) {
-        onAdministradorasChange(administradoras.map(a => a.id === adm.id ? atualizada : a));
+        onAdministradorasChange(proximas);
       }
     } catch (e) {
       console.error('Erro ao alternar status da administradora:', e);
@@ -178,25 +223,45 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
     }
   };
 
+  const administradorasEscopadas = useMemo(() => {
+    if (isSuperMaster) {
+      if (empresaFiltro === '__global__') {
+        return administradoras.filter(a => !a.empresaId);
+      }
+      if (empresaFiltro) {
+        return administradoras.filter(a => a.empresaId === empresaFiltro);
+      }
+      return administradoras;
+    }
+
+    if (!empresaAtivaId) {
+      return administradoras;
+    }
+
+    return administradoras.filter(
+      a =>
+        a.empresaId === empresaAtivaId ||
+        Boolean(empresaMaeId && a.empresaId === empresaMaeId) ||
+        !a.empresaId
+    );
+  }, [administradoras, isSuperMaster, empresaFiltro, empresaAtivaId, empresaMaeId]);
+
   const administradorasFiltradas = useMemo(() => {
-    if (!buscaTexto.trim()) return administradoras;
+    if (!buscaTexto.trim()) return administradorasEscopadas;
     const termo = buscaTexto.toLowerCase().trim();
-    return administradoras.filter(a => a.nome.toLowerCase().includes(termo));
-  }, [administradoras, buscaTexto]);
+    return administradorasEscopadas.filter(a => a.nome.toLowerCase().includes(termo));
+  }, [administradorasEscopadas, buscaTexto]);
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
       {/* Header */}
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 2 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
         <Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <AccountBalanceIcon sx={{ color: theme.palette.primary.main, fontSize: 28 }} />
-            <Typography variant="h5" sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif' }}>
-              Administradoras de Consórcio
-            </Typography>
-          </Box>
-          <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
-            Cadastre e gerencie as administradoras parceiras para vincular às tabelas de comissão e lançamentos de vendas.
+          <Typography variant="h6" sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif' }}>
+            Administradoras de Consórcio
+          </Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.25 }}>
+            Cadastre e gerencie as administradoras parceiras vinculadas às tabelas de comissão e vendas.
           </Typography>
         </Box>
 
@@ -205,12 +270,9 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
           startIcon={<AddIcon />}
           onClick={handleOpenNova}
           sx={{
-            background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-            borderRadius: 2.5,
-            fontWeight: 700,
+            borderRadius: 2,
+            fontWeight: 600,
             textTransform: 'none',
-            boxShadow: '0 4px 12px rgba(99,102,241,0.25)',
-            fontFamily: 'Outfit, sans-serif',
           }}
         >
           Nova Administradora
@@ -218,48 +280,82 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
       </Box>
 
       {dbError && (
-        <Alert severity="error" onClose={() => setDbError(null)} sx={{ borderRadius: 2 }}>
+        <Alert severity="error" onClose={() => setDbError(null)} sx={{ borderRadius: 2.5 }}>
           {dbError}
         </Alert>
       )}
 
-      {/* Barra de Filtros e Busca */}
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-        <TextField
-          size="small"
-          placeholder="Buscar administradora..."
-          value={buscaTexto}
-          onChange={e => setBuscaTexto(e.target.value)}
-          sx={{
-            minWidth: { xs: '100%', sm: 300 },
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 2.5,
-              bgcolor: isDark ? 'rgba(30, 41, 59, 0.6)' : '#ffffff',
-            }
-          }}
-          slotProps={{
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
-                </InputAdornment>
-              ),
-              endAdornment: buscaTexto ? (
-                <InputAdornment position="end">
-                  <IconButton size="small" onClick={() => setBuscaTexto('')} edge="end">
-                    <ClearIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </InputAdornment>
-              ) : null
-            }
-          }}
-        />
+      {/* Barra de Filtros, Busca e Resumo */}
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, flex: 1 }}>
+          <TextField
+            size="small"
+            placeholder="Buscar administradora..."
+            value={buscaTexto}
+            onChange={e => setBuscaTexto(e.target.value)}
+            sx={{ minWidth: { xs: '100%', sm: 260 } }}
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                  </InputAdornment>
+                ),
+                endAdornment: buscaTexto ? (
+                  <InputAdornment position="end">
+                    <IconButton size="small" onClick={() => setBuscaTexto('')} edge="end">
+                      <ClearIcon sx={{ fontSize: 16 }} />
+                    </IconButton>
+                  </InputAdornment>
+                ) : null
+              }
+            }}
+          />
 
-        <Chip
-          label={`${administradoras.length} administradora(s) cadastrada(s)`}
-          variant="outlined"
-          sx={{ fontWeight: 600, borderRadius: 2 }}
-        />
+          {isSuperMaster && (
+            <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 220 } }}>
+              <InputLabel>Filtrar por Empresa</InputLabel>
+              <Select
+                value={empresaFiltro}
+                label="Filtrar por Empresa"
+                onChange={e => setEmpresaFiltro(e.target.value)}
+              >
+                <MenuItem value=""><em>Todas</em></MenuItem>
+                <MenuItem value="__global__"><em>Global (legado)</em></MenuItem>
+                {empresas.map(emp => (
+                  <MenuItem key={emp.id} value={emp.id}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                      <BusinessIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
+                      <span>{emp.nome}{emp.empresaMaeId ? ' (Filial)' : ''}</span>
+                    </Box>
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Chip
+            label={`Total: ${administradorasEscopadas.length}`}
+            size="small"
+            variant="outlined"
+            sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+          />
+          <Chip
+            label={`Ativas: ${administradorasEscopadas.filter(a => a.ativo).length}`}
+            size="small"
+            color="success"
+            variant="outlined"
+            sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+          />
+          <Chip
+            label={`Inativas: ${administradorasEscopadas.filter(a => !a.ativo).length}`}
+            size="small"
+            variant="outlined"
+            sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+          />
+        </Box>
       </Box>
 
       {/* Tabela de Administradoras */}
@@ -270,19 +366,21 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
       ) : (
         <TableContainer
           component={Paper}
-          elevation={0}
+          variant="outlined"
           sx={{
-            borderRadius: 3,
-            border: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
-            bgcolor: isDark ? '#1e293b' : '#ffffff',
+            borderRadius: 2.5,
+            bgcolor: 'background.paper',
             overflow: 'hidden'
           }}
         >
-          <Table sx={{ minWidth: 650 }}>
-            <TableHead sx={{ bgcolor: isDark ? '#0f172a' : '#f8fafc' }}>
+          <Table size="small" sx={{ minWidth: 680 }}>
+            <TableHead sx={{ bgcolor: alpha(theme.palette.text.primary, 0.03) }}>
               <TableRow>
                 <TableCell sx={{ fontWeight: 700, fontSize: '0.8rem', color: 'text.secondary', textTransform: 'uppercase' }}>
                   Administradora
+                </TableCell>
+                <TableCell sx={{ fontWeight: 700, fontSize: '0.8rem', color: 'text.secondary', textTransform: 'uppercase', textAlign: 'center' }}>
+                  Empresa / Escopo
                 </TableCell>
                 <TableCell sx={{ fontWeight: 700, fontSize: '0.8rem', color: 'text.secondary', textTransform: 'uppercase', textAlign: 'center' }}>
                   Tabelas Vinculadas
@@ -301,7 +399,7 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
             <TableBody>
               {administradorasFiltradas.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={6} sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
                     {buscaTexto ? `Nenhuma administradora encontrada para "${buscaTexto}".` : 'Nenhuma administradora cadastrada.'}
                   </TableCell>
                 </TableRow>
@@ -309,6 +407,16 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
                 administradorasFiltradas.map(adm => {
                   const qtdRegras = regras.filter(r => r.administradoraId === adm.id || r.administradoraNome === adm.nome).length;
                   const qtdVendas = vendas.filter(v => v.administradoraId === adm.id || v.administradoraNome === adm.nome).length;
+                  const podeGerenciar = podeGerenciarAdministradora(adm);
+                  const empresaAdm = adm.empresaId ? empresas.find(e => e.id === adm.empresaId) : undefined;
+                  const ehGlobal = !adm.empresaId;
+                  const ehMatriz = Boolean(!isSuperMaster && empresaMaeId && adm.empresaId === empresaMaeId);
+
+                  const escopoLabel = ehGlobal
+                    ? (isSuperMaster ? 'Global (legado)' : 'Global')
+                    : ehMatriz
+                      ? `Matriz${empresaAdm ? ` (${empresaAdm.nome})` : ''}`
+                      : (empresaAdm?.nome || adm.empresaId || 'Própria');
 
                   return (
                     <TableRow
@@ -347,6 +455,17 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
 
                       <TableCell sx={{ textAlign: 'center' }}>
                         <Chip
+                          icon={<BusinessIcon sx={{ fontSize: 13 }} />}
+                          label={escopoLabel}
+                          size="small"
+                          variant="outlined"
+                          color={ehGlobal ? 'default' : ehMatriz ? 'info' : 'primary'}
+                          sx={{ fontWeight: 600, fontSize: '0.73rem' }}
+                        />
+                      </TableCell>
+
+                      <TableCell sx={{ textAlign: 'center' }}>
+                        <Chip
                           label={`${qtdRegras} tabela(s)`}
                           size="small"
                           sx={{
@@ -374,14 +493,20 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
                       </TableCell>
 
                       <TableCell sx={{ textAlign: 'center' }}>
-                        <Tooltip title={adm.ativo ? 'Clique para desativar' : 'Clique para ativar'}>
+                        <Tooltip
+                          title={
+                            podeGerenciar
+                              ? (adm.ativo ? 'Clique para desativar' : 'Clique para ativar')
+                              : 'Somente leitura: gerenciada pela matriz ou escopo global'
+                          }
+                        >
                           <Chip
                             icon={adm.ativo ? <CheckCircleIcon sx={{ fontSize: 14 }} /> : <BlockIcon sx={{ fontSize: 14 }} />}
                             label={adm.ativo ? 'Ativa' : 'Inativa'}
                             size="small"
-                            onClick={() => handleToggleAtivo(adm)}
+                            onClick={podeGerenciar ? () => handleToggleAtivo(adm) : undefined}
                             sx={{
-                              cursor: 'pointer',
+                              cursor: podeGerenciar ? 'pointer' : 'default',
                               fontWeight: 700,
                               fontSize: '0.75rem',
                               bgcolor: adm.ativo ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)',
@@ -393,25 +518,39 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
                       </TableCell>
 
                       <TableCell sx={{ textAlign: 'right' }}>
-                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
-                          <Tooltip title="Editar Administradora">
-                            <IconButton
-                              size="small"
-                              onClick={() => handleOpenEditar(adm)}
-                              sx={{ color: 'text.secondary', '&:hover': { color: 'primary.main' } }}
+                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 0.5 }}>
+                          {podeGerenciar ? (
+                            <>
+                              <Tooltip title="Editar Administradora">
+                                <IconButton
+                                  size="small"
+                                  onClick={() => handleOpenEditar(adm)}
+                                  sx={{ color: 'text.secondary', '&:hover': { color: 'primary.main' } }}
+                                >
+                                  <EditIcon sx={{ fontSize: 18 }} />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title="Excluir Administradora">
+                                <IconButton
+                                  size="small"
+                                  onClick={() => setConfirmDeleteId(adm.id)}
+                                  sx={{ color: 'text.secondary', '&:hover': { color: 'error.main' } }}
+                                >
+                                  <DeleteIcon sx={{ fontSize: 18 }} />
+                                </IconButton>
+                              </Tooltip>
+                            </>
+                          ) : (
+                            <Tooltip
+                              title={
+                                ehGlobal
+                                  ? 'Administradora global (legado). Edição somente pelo Super Admin.'
+                                  : 'Administradora herdada da matriz. Somente leitura neste tenant.'
+                              }
                             >
-                              <EditIcon sx={{ fontSize: 18 }} />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Excluir Administradora">
-                            <IconButton
-                              size="small"
-                              onClick={() => setConfirmDeleteId(adm.id)}
-                              sx={{ color: 'text.secondary', '&:hover': { color: 'error.main' } }}
-                            >
-                              <DeleteIcon sx={{ fontSize: 18 }} />
-                            </IconButton>
-                          </Tooltip>
+                              <InfoOutlinedIcon sx={{ fontSize: 19, color: 'text.disabled' }} />
+                            </Tooltip>
+                          )}
                         </Box>
                       </TableCell>
                     </TableRow>
@@ -433,7 +572,7 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
           paper: {
             sx: {
               borderRadius: 3,
-              bgcolor: isDark ? '#1e293b' : '#ffffff',
+              backgroundImage: 'none',
               p: 1
             }
           }
@@ -453,6 +592,30 @@ export const AdministradorasCadastro: React.FC<AdministradorasCadastroProps> = (
 
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: '12px !important' }}>
           {errors.geral && <Alert severity="error">{errors.geral}</Alert>}
+
+          {isSuperMaster && (
+            <FormControl fullWidth size="small">
+              <InputLabel>Empresa Proprietária</InputLabel>
+              <Select
+                value={empresaIdForm}
+                label="Empresa Proprietária"
+                onChange={e => setEmpresaIdForm(e.target.value)}
+              >
+                <MenuItem value=""><em>Global (legado — visível para todos)</em></MenuItem>
+                {empresas.map(emp => (
+                  <MenuItem key={emp.id} value={emp.id}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                      <BusinessIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
+                      <span>{emp.nome}{emp.empresaMaeId ? ' (Filial)' : ''}</span>
+                    </Box>
+                  </MenuItem>
+                ))}
+              </Select>
+              <FormHelperText>
+                Defina a empresa dona desta administradora ou mantenha como Global.
+              </FormHelperText>
+            </FormControl>
+          )}
 
           <TextField
             label="Nome da Administradora *"

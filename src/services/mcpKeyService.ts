@@ -3,6 +3,7 @@ import { supabase } from '../utils/supabase';
 export interface McpApiKey {
   id: string;
   userId: string;
+  empresaId?: string | null;
   name: string;
   keyPrefix: string;
   isActive: boolean;
@@ -35,6 +36,7 @@ function mapKeyRow(row: any): McpApiKey {
   return {
     id: row.id,
     userId: row.user_id,
+    empresaId: row.empresa_id ?? null,
     name: row.name,
     keyPrefix: row.key_prefix,
     isActive: Boolean(row.is_active),
@@ -43,15 +45,36 @@ function mapKeyRow(row: any): McpApiKey {
   };
 }
 
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    Boolean(error.message?.includes('empresa_id'))
+  );
+}
+
 export const mcpKeyService = {
   async listKeys(userId: string): Promise<McpApiKey[]> {
     const { data, error } = await supabase
       .from('mcp_api_keys')
-      .select('id, user_id, name, key_prefix, is_active, last_used_at, created_at')
+      .select('id, user_id, empresa_id, name, key_prefix, is_active, last_used_at, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false });
 
     if (error) {
+      if (isMissingColumnError(error)) {
+        const { data: fallbackData, error: fallbackError } = await supabase
+          .from('mcp_api_keys')
+          .select('id, user_id, name, key_prefix, is_active, last_used_at, created_at')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false });
+
+        if (fallbackError) {
+          throw new Error(fallbackError.message);
+        }
+        return (fallbackData || []).map(mapKeyRow);
+      }
       throw new Error(error.message);
     }
 
@@ -60,7 +83,8 @@ export const mcpKeyService = {
 
   async createKey(
     userId: string,
-    name: string
+    name: string,
+    empresaId?: string
   ): Promise<{ key: McpApiKey; plaintextKey: string }> {
     const trimmedName = name.trim() || 'Minha IA (MCP)';
     const plaintextKey = generatePlaintextKey();
@@ -68,22 +92,43 @@ export const mcpKeyService = {
     const keyPrefix = `${plaintextKey.slice(0, 14)}...`;
     const id = `mcptok_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
+    const baseRow = {
+      id,
+      user_id: userId,
+      name: trimmedName,
+      key_prefix: keyPrefix,
+      key_hash: keyHash,
+      is_active: true,
+    };
+
     const { data, error } = await supabase
       .from('mcp_api_keys')
       .insert([
         {
-          id,
-          user_id: userId,
-          name: trimmedName,
-          key_prefix: keyPrefix,
-          key_hash: keyHash,
-          is_active: true,
+          ...baseRow,
+          empresa_id: empresaId || null,
         },
       ])
-      .select('id, user_id, name, key_prefix, is_active, last_used_at, created_at')
+      .select('id, user_id, empresa_id, name, key_prefix, is_active, last_used_at, created_at')
       .single();
 
     if (error) {
+      if (isMissingColumnError(error)) {
+        const { data: fallbackData, error: fallbackError } = await supabase
+          .from('mcp_api_keys')
+          .insert([baseRow])
+          .select('id, user_id, name, key_prefix, is_active, last_used_at, created_at')
+          .single();
+
+        if (fallbackError) {
+          throw new Error(fallbackError.message);
+        }
+
+        return {
+          key: mapKeyRow(fallbackData),
+          plaintextKey,
+        };
+      }
       throw new Error(error.message);
     }
 

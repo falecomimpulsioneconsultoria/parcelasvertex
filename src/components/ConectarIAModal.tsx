@@ -56,6 +56,7 @@ export const ConectarIAModal: React.FC<ConectarIAModalProps> = ({
   empresas,
 }) => {
   const theme = useTheme();
+  const isVendedor = usuarioLogado?.role === 'vendedor';
   const [keys, setKeys] = useState<McpApiKey[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -95,12 +96,12 @@ export const ConectarIAModal: React.FC<ConectarIAModalProps> = ({
   };
 
   useEffect(() => {
-    if (open) {
+    if (open && !isVendedor) {
       setNewlyCreatedUrl(null);
       setNewKeyName('');
       loadKeys();
     }
-  }, [open, usuarioLogado.id]);
+  }, [open, usuarioLogado.id, isVendedor]);
 
   const handleCopy = async (value: string) => {
     try {
@@ -119,7 +120,8 @@ export const ConectarIAModal: React.FC<ConectarIAModalProps> = ({
     try {
       const { key, plaintextKey } = await mcpKeyService.createKey(
         usuarioLogado.id,
-        newKeyName || 'Minha IA (MCP)'
+        newKeyName || 'Minha IA (MCP)',
+        usuarioLogado.empresaId
       );
       setKeys((prev) => [key, ...prev]);
       setNewlyCreatedUrl(`${mcpBaseUrl}?api_key=${plaintextKey}`);
@@ -165,6 +167,10 @@ export const ConectarIAModal: React.FC<ConectarIAModalProps> = ({
       setErrorMsg(err?.message || 'Erro ao excluir registro.');
     }
   };
+
+  if (isVendedor) {
+    return null;
+  }
 
   return (
     <Dialog
@@ -253,10 +259,11 @@ export const ConectarIAModal: React.FC<ConectarIAModalProps> = ({
                 size="small"
                 variant="outlined"
                 label={`Empresa: ${
-                  usuarioLogado.role === 'super_master' ||
-                  usuarioLogado.role === 'financeiro_master'
+                  usuarioLogado.role === 'super_master'
                     ? 'Todas as empresas'
-                    : empresaUsuario?.nome || usuarioLogado.empresaId || 'Vertex'
+                    : usuarioLogado.role === 'financeiro_master'
+                      ? `${empresaUsuario?.nome || usuarioLogado.empresaId || 'Matriz'} + Filhas`
+                      : empresaUsuario?.nome || usuarioLogado.empresaId || 'Vertex'
                 }`}
               />
               {usuarioLogado.role === 'vendedor' && (
@@ -268,6 +275,13 @@ export const ConectarIAModal: React.FC<ConectarIAModalProps> = ({
                 />
               )}
             </Stack>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block', mt: 1.25 }}
+            >
+              As chaves MCP respeitam o status ativo do tenant: se a empresa for desativada pelo Super Admin, o acesso da IA é bloqueado automaticamente.
+            </Typography>
           </Paper>
 
           {/* Passo a passo igual ao modelo Finances AI */}

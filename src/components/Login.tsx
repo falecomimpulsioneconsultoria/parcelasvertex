@@ -9,28 +9,67 @@ import {
   InputAdornment,
   IconButton,
   Alert,
-  CircularProgress
+  CircularProgress,
+  useTheme,
 } from '@mui/material';
 import EmailIcon from '@mui/icons-material/Email';
 import LockIcon from '@mui/icons-material/Lock';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import AssessmentIcon from '@mui/icons-material/Assessment';
+import LightModeIcon from '@mui/icons-material/LightMode';
+import DarkModeIcon from '@mui/icons-material/DarkMode';
 import { APP_VERSION } from '../version';
-import { supabase, obterUsuariosLocais } from '../utils/supabase';
+import { GEMINI_ACCENT_GRADIENT, getGeminiSurfaceTokens } from '../theme/geminiTheme';
+import { supabase, obterUsuariosLocais, verificarStatusEmpresaSupabase } from '../utils/supabase';
 import type { Usuario } from '../types';
 
 interface LoginProps {
   onLoginSuccess: (usuario: Usuario) => void;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
 }
 
-export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
+const SUPER_ADMIN_FALLBACK: Usuario = {
+  id: 'u_superadmin',
+  nome: 'Super Admin Plataforma',
+  email: 'superadmin@apex.com',
+  role: 'super_master',
+  permissoes: {
+    visualizar: true,
+    editarVendas: true,
+    cadastrarVendedores: true,
+    cadastrarRegras: true,
+    receberParcelas: true,
+    visualizarDashboardVendedores: true,
+    editarParcelas: true,
+  },
+};
+
+export const Login: React.FC<LoginProps> = ({ onLoginSuccess, darkMode = true, onToggleDarkMode }) => {
+  const theme = useTheme();
+  const surface = getGeminiSurfaceTokens(theme.palette.mode === 'dark');
 
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const concluirLoginComVerificacaoTenant = async (usuario: Usuario): Promise<void> => {
+    if (usuario.role !== 'super_master') {
+      const { ativa, empresa } = await verificarStatusEmpresaSupabase(usuario.empresaId || 'emp_vertex');
+      if (!ativa) {
+        setError(
+          `O acesso da empresa "${empresa?.nome || 'vinculada'}" está desativado pelo administrador da plataforma.${
+            empresa?.motivoSuspensao ? ` Motivo: ${empresa.motivoSuspensao}` : ''
+          }`
+        );
+        return;
+      }
+    }
+    onLoginSuccess(usuario);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,12 +81,14 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
     setLoading(true);
     setError(null);
 
+    const emailNormalizado = email.trim().toLowerCase();
+
     try {
       // Faz a consulta na tabela customizada de usuarios no Supabase
       const { data, error: fetchError } = await supabase
         .from('usuarios')
         .select('*')
-        .eq('email', email.trim().toLowerCase())
+        .eq('email', emailNormalizado)
         .maybeSingle();
 
       if (fetchError) {
@@ -59,54 +100,40 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         // Tenta ver se existe nos usuários salvos localmente
         const locais = obterUsuariosLocais();
         const usuarioLocal = locais.find(
-          u => u.email.toLowerCase() === email.trim().toLowerCase() && u.senha === senha
+          u => u.email.toLowerCase() === emailNormalizado && u.senha === senha
         );
 
         if (usuarioLocal) {
-          onLoginSuccess(usuarioLocal);
-          setLoading(false);
+          await concluirLoginComVerificacaoTenant(usuarioLocal);
           return;
         }
 
-        // Se for o primeiro acesso do master padrão
-        if (email.trim().toLowerCase() === 'master@apex.com' && senha === 'master123') {
-          const masterFallback: Usuario = {
-            id: 'u_master',
-            nome: 'Super Administrador Master',
-            email: 'master@apex.com',
-            role: 'super_master',
-            permissoes: {
-              visualizar: true,
-              editarVendas: true,
-              cadastrarVendedores: true,
-              cadastrarRegras: true
-            }
-          };
-          onLoginSuccess(masterFallback);
-          setLoading(false);
+        // Fallback offline / primeiro acesso do Super Admin padrão (apenas quando não existe registro no banco)
+        if (!data && emailNormalizado === 'superadmin@apex.com' && senha === 'SuperAdmin@2026') {
+          onLoginSuccess(SUPER_ADMIN_FALLBACK);
           return;
         }
 
         setError('E-mail ou senha incorretos.');
-        setLoading(false);
         return;
       }
 
       // Login efetuado com sucesso via Supabase!
-      const isSuperMaster = data.email.toLowerCase() === 'master@apex.com' || data.role === 'super_master';
+      const isSuperMaster = data.role === 'super_master';
       const permissoesSeguras = data.permissoes ?? {
         visualizar: true,
         editarVendas: isSuperMaster || data.role === 'master' || data.role === 'editor' || data.role === 'representante',
         cadastrarVendedores: isSuperMaster || data.role === 'master' || data.role === 'editor' || data.role === 'representante',
         cadastrarRegras: isSuperMaster || data.role === 'master' || data.role === 'editor' || data.role === 'representante'
       };
-      onLoginSuccess({
+      await concluirLoginComVerificacaoTenant({
         id: data.id,
         nome: data.nome,
         email: data.email,
-        role: isSuperMaster ? 'super_master' : data.role,
+        role: data.role,
         permissoes: permissoesSeguras,
-        empresaId: isSuperMaster ? undefined : (data.empresa_id || undefined)
+        empresaId: isSuperMaster ? undefined : (data.empresa_id || undefined),
+        vendedorId: data.vendedor_id || undefined
       });
     } catch (err: any) {
       console.error('Erro de autenticação no Supabase, verificando usuários locais:', err);
@@ -114,31 +141,16 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       // Fallback local
       const locais = obterUsuariosLocais();
       const usuarioLocal = locais.find(
-        u => u.email.toLowerCase() === email.trim().toLowerCase() && u.senha === senha
+        u => u.email.toLowerCase() === emailNormalizado && u.senha === senha
       );
 
       if (usuarioLocal) {
-        if (usuarioLocal.email.toLowerCase() === 'master@apex.com') {
-          usuarioLocal.role = 'super_master';
-        }
-        onLoginSuccess(usuarioLocal);
-        setLoading(false);
+        await concluirLoginComVerificacaoTenant(usuarioLocal);
         return;
       }
 
-      if (email.trim().toLowerCase() === 'master@apex.com' && senha === 'master123') {
-        onLoginSuccess({
-          id: 'u_master',
-          nome: 'Super Administrador Master',
-          email: 'master@apex.com',
-          role: 'super_master',
-          permissoes: {
-            visualizar: true,
-            editarVendas: true,
-            cadastrarVendedores: true,
-            cadastrarRegras: true
-          }
-        });
+      if (emailNormalizado === 'superadmin@apex.com' && senha === 'SuperAdmin@2026') {
+        onLoginSuccess(SUPER_ADMIN_FALLBACK);
       } else {
         setError('E-mail ou senha incorretos.');
       }
@@ -149,88 +161,80 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
   return (
     <Box
+      className="bg-[radial-gradient(ellipse_at_top,_rgba(37,99,235,0.12),_transparent_55%)] dark:bg-[radial-gradient(ellipse_at_top,_rgba(59,130,246,0.14),_transparent_55%)] transition-colors duration-300"
       sx={{
         minHeight: '100vh',
         width: '100vw',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: '#0b0f19', // Fundo azul profundo premium
+        bgcolor: 'background.default',
+        color: 'text.primary',
         position: 'relative',
         overflow: 'hidden',
-        fontFamily: 'Inter, sans-serif'
+        px: 2,
       }}
     >
-      {/* Orbes decorativos dinâmicos de luz de fundo (WOW Design) */}
-      <Box
-        sx={{
-          position: 'absolute',
-          top: '15%',
-          left: '10%',
-          width: '350px',
-          height: '350px',
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(99, 102, 241, 0.15) 0%, rgba(99, 102, 241, 0) 70%)',
-          filter: 'blur(40px)',
-          zIndex: 1
-        }}
-      />
-      <Box
-        sx={{
-          position: 'absolute',
-          bottom: '15%',
-          right: '10%',
-          width: '400px',
-          height: '400px',
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(16, 185, 129, 0.1) 0%, rgba(16, 185, 129, 0) 70%)',
-          filter: 'blur(50px)',
-          zIndex: 1
-        }}
-      />
+      {/* Alternador rápido de tema Claro / Escuro na tela de login */}
+      {onToggleDarkMode && (
+        <Box sx={{ position: 'absolute', top: 20, right: 20, zIndex: 20 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={darkMode ? <LightModeIcon fontSize="small" /> : <DarkModeIcon fontSize="small" />}
+            onClick={onToggleDarkMode}
+            sx={{
+              bgcolor: surface.pillBg,
+              borderColor: 'divider',
+              color: 'text.primary',
+              px: 2,
+            }}
+          >
+            {darkMode ? 'Modo Claro' : 'Modo Escuro'}
+          </Button>
+        </Box>
+      )}
 
-      {/* Login Card Glassmorphism */}
+      {/* Card Clean M3 */}
       <Card
-        elevation={0}
+        variant="outlined"
+        className="shadow-xl shadow-slate-900/5 dark:shadow-black/45 backdrop-blur-sm transition-all duration-200"
         sx={{
           width: '100%',
-          maxWidth: 440,
-          mx: 2,
-          borderRadius: 4,
-          background: 'rgba(17, 24, 39, 0.7)',
-          backdropFilter: 'blur(16px)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+          maxWidth: 420,
+          borderRadius: 2,
+          bgcolor: 'background.paper',
+          borderColor: 'divider',
           zIndex: 10,
-          position: 'relative'
         }}
       >
-        <CardContent sx={{ p: 4.5 }}>
+        <CardContent sx={{ p: { xs: 3, sm: 4 } }}>
           {/* Logo APEX */}
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', mb: 4 }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', mb: 3.5 }}>
             <Box
+              className="shadow-md shadow-blue-500/25 ring-1 ring-white/20"
               sx={{
-                p: 1.8,
-                borderRadius: 3.5,
-                background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-                color: '#ffffff',
-                boxShadow: '0 8px 20px rgba(99, 102, 241, 0.35)',
+                width: 56,
+                height: 56,
+                borderRadius: 2,
+                background: GEMINI_ACCENT_GRADIENT,
+                color: '#FFFFFF',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                mb: 2
+                mb: 1.75,
               }}
             >
-              <AssessmentIcon sx={{ fontSize: 32 }} />
+              <AssessmentIcon sx={{ fontSize: 30 }} />
             </Box>
             <Typography
               variant="h4"
               sx={{
                 fontWeight: 800,
                 fontFamily: 'Outfit, sans-serif',
-                color: '#ffffff',
-                letterSpacing: '-1px',
-                lineHeight: 1
+                color: 'text.primary',
+                letterSpacing: '-0.02em',
+                lineHeight: 1,
               }}
             >
               APEX
@@ -239,36 +243,27 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
               variant="caption"
               sx={{
                 fontWeight: 600,
-                color: '#818cf8',
+                color: 'primary.main',
                 fontSize: '0.72rem',
-                letterSpacing: '1.5px',
+                letterSpacing: '1.2px',
                 textTransform: 'uppercase',
-                mt: 1
+                mt: 0.75,
               }}
             >
-              Comissão & Projeção Linear
+              CRM & Gestão de Comissões
             </Typography>
           </Box>
 
           {/* Mensagem de Erro */}
           {error && (
-            <Alert
-              severity="error"
-              sx={{
-                borderRadius: 2.5,
-                mb: 3,
-                bgcolor: 'rgba(239, 68, 68, 0.1)',
-                color: '#fca5a5',
-                border: '1px solid rgba(239, 68, 68, 0.2)'
-              }}
-            >
+            <Alert severity="error" sx={{ borderRadius: 2.5, mb: 2.5 }}>
               {error}
             </Alert>
           )}
 
           {/* Formulário */}
           <form onSubmit={handleSubmit}>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
               <TextField
                 fullWidth
                 label="E-mail corporativo"
@@ -279,30 +274,10 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                   input: {
                     startAdornment: (
                       <InputAdornment position="start">
-                        <EmailIcon sx={{ color: '#64748b', fontSize: 20 }} />
+                        <EmailIcon fontSize="small" color="action" />
                       </InputAdornment>
-                    )
-                  }
-                }}
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    color: '#f8fafc',
-                    borderRadius: 2.5,
-                    bgcolor: 'rgba(255, 255, 255, 0.02)',
-                    borderColor: 'rgba(255, 255, 255, 0.08)',
-                    '&:hover fieldset': {
-                      borderColor: 'rgba(99, 102, 241, 0.5)'
-                    },
-                    '&.Mui-focused fieldset': {
-                      borderColor: '#6366f1'
-                    }
+                    ),
                   },
-                  '& .MuiInputLabel-root': {
-                    color: '#64748b',
-                    '&.Mui-focused': {
-                      color: '#818cf8'
-                    }
-                  }
                 }}
               />
 
@@ -317,7 +292,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                   input: {
                     startAdornment: (
                       <InputAdornment position="start">
-                        <LockIcon sx={{ color: '#64748b', fontSize: 20 }} />
+                        <LockIcon fontSize="small" color="action" />
                       </InputAdornment>
                     ),
                     endAdornment: (
@@ -325,61 +300,28 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                         <IconButton
                           onClick={() => setShowPassword(!showPassword)}
                           edge="end"
-                          sx={{ color: '#64748b' }}
+                          aria-label="Mostrar ou ocultar senha"
                         >
-                          {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                          {showPassword ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
                         </IconButton>
                       </InputAdornment>
-                    )
-                  }
-                }}
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    color: '#f8fafc',
-                    borderRadius: 2.5,
-                    bgcolor: 'rgba(255, 255, 255, 0.02)',
-                    borderColor: 'rgba(255, 255, 255, 0.08)',
-                    '&:hover fieldset': {
-                      borderColor: 'rgba(99, 102, 241, 0.5)'
-                    },
-                    '&.Mui-focused fieldset': {
-                      borderColor: '#6366f1'
-                    }
+                    ),
                   },
-                  '& .MuiInputLabel-root': {
-                    color: '#64748b',
-                    '&.Mui-focused': {
-                      color: '#818cf8'
-                    }
-                  }
                 }}
               />
 
               <Button
                 type="submit"
                 variant="contained"
+                size="large"
                 disabled={loading}
-                sx={{
-                  mt: 1.5,
-                  py: 1.6,
-                  borderRadius: 2.5,
-                  fontWeight: 700,
-                  fontSize: '0.95rem',
-                  background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-                  boxShadow: '0 4px 15px rgba(99, 102, 241, 0.3)',
-                  textTransform: 'none',
-                  letterSpacing: '0.5px',
-                  '&:hover': {
-                    background: 'linear-gradient(135deg, #4f46e5 0%, #4338ca 100%)',
-                    boxShadow: '0 6px 20px rgba(99, 102, 241, 0.4)'
-                  }
-                }}
+                sx={{ mt: 1, py: 1.4, fontSize: '0.95rem' }}
               >
-                {loading ? <CircularProgress size={24} sx={{ color: '#ffffff' }} /> : 'Entrar no Sistema'}
+                {loading ? <CircularProgress size={22} color="inherit" /> : 'Entrar no Sistema'}
               </Button>
 
-              <Box sx={{ mt: 2, textAlign: 'center' }}>
-                <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600 }}>
+              <Box sx={{ mt: 1.5, textAlign: 'center' }}>
+                <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.72rem', fontWeight: 600 }}>
                   Versão {APP_VERSION.version} • Build {APP_VERSION.buildNumber} ({APP_VERSION.releaseDate})
                 </Typography>
               </Box>

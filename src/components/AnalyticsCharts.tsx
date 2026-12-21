@@ -1,5 +1,5 @@
-import React from 'react';
-import { Box, Grid, Paper, Typography, useTheme } from '@mui/material';
+import React, { useState } from 'react';
+import { useTheme } from '@mui/material';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -12,8 +12,10 @@ import {
   Legend,
   PieChart,
   Pie,
-  Cell
+  Cell,
 } from 'recharts';
+import { Card } from '@/components/ui/card';
+import { cn } from '@/lib/utils';
 import { type LancamentoVenda } from '../types';
 import { formatarMoeda, formatarMoedaEixo, formatarChaveMesExibicao, obterStatusEfetivo } from '../utils/formatters';
 
@@ -21,14 +23,23 @@ interface AnalyticsChartsProps {
   vendas: LancamentoVenda[];
   dataInicio: string;
   dataFim: string;
+  podeVerFinanceiro?: boolean;
 }
 
-export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataInicio, dataFim }) => {
+export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
+  vendas,
+  dataInicio,
+  dataFim,
+  podeVerFinanceiro = true,
+}) => {
   const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
+  const [modoGraficoPrincipal, setModoGraficoPrincipal] = useState<'vendas' | 'comissoes'>('vendas');
+  const graficoAtivo = podeVerFinanceiro ? modoGraficoPrincipal : 'vendas';
 
   // Tratamento robusto para datas de entrada
-  const dInicioValid = (dataInicio && dataInicio.length >= 10 && !dataInicio.includes('d')) ? dataInicio : '2026-01-01';
-  const dFimValid = (dataFim && dataFim.length >= 10 && !dataFim.includes('d')) ? dataFim : '2026-12-31';
+  const dInicioValid = dataInicio && dataInicio.length >= 10 && !dataInicio.includes('d') ? dataInicio : '2026-01-01';
+  const dFimValid = dataFim && dataFim.length >= 10 && !dataFim.includes('d') ? dataFim : '2026-12-31';
 
   const mesInicioChave = dInicioValid.substring(0, 7);
   const mesFimChave = dFimValid.substring(0, 7);
@@ -39,11 +50,24 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
     const dataF = new Date(dFimValid + 'T00:00:00');
 
     if (isNaN(dataI.getTime()) || isNaN(dataF.getTime()) || dataI > dataF) {
-      return ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+      return [
+        '2026-01',
+        '2026-02',
+        '2026-03',
+        '2026-04',
+        '2026-05',
+        '2026-06',
+        '2026-07',
+        '2026-08',
+        '2026-09',
+        '2026-10',
+        '2026-11',
+        '2026-12',
+      ];
     }
 
     const meses: string[] = [];
-    let dataAtual = new Date(dataI.getFullYear(), dataI.getMonth(), 15);
+    const dataAtual = new Date(dataI.getFullYear(), dataI.getMonth(), 15);
     const dataLimite = new Date(dataF.getFullYear(), dataF.getMonth(), 15);
 
     while (dataAtual <= dataLimite) {
@@ -52,7 +76,22 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
       meses.push(`${ano}-${mes}`);
       dataAtual.setMonth(dataAtual.getMonth() + 1);
     }
-    return meses.length > 0 ? meses : ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+    return meses.length > 0
+      ? meses
+      : [
+          '2026-01',
+          '2026-02',
+          '2026-03',
+          '2026-04',
+          '2026-05',
+          '2026-06',
+          '2026-07',
+          '2026-08',
+          '2026-09',
+          '2026-10',
+          '2026-11',
+          '2026-12',
+        ];
   };
 
   const chavesMesesGrafico = obterMesesEvolucao();
@@ -70,7 +109,12 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
         v.statusCliente?.toLowerCase() === 'cancelado' ||
         (v.projecaoMensal &&
           Object.values(v.projecaoMensal).length > 0 &&
-          !Object.values(v.projecaoMensal).some((p) => p.status?.toLowerCase() !== 'cancelada' && p.status?.toLowerCase() !== 'estornada' && (p.valorVenda || 0) > 0));
+          !Object.values(v.projecaoMensal).some(
+            (p) =>
+              p.status?.toLowerCase() !== 'cancelada' &&
+              p.status?.toLowerCase() !== 'estornada' &&
+              (p.valorVenda || 0) > 0
+          ));
 
       if (cotaCancelada) {
         return;
@@ -81,11 +125,11 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
         const celula = v.projecaoMensal[mesChave];
         if (celula) {
           const statusEfetivo = obterStatusEfetivo(celula.status, celula.dataVencimento || `${mesChave}-15`);
-          
+
           if (statusEfetivo?.toLowerCase() !== 'cancelada' && statusEfetivo?.toLowerCase() !== 'estornada') {
             const comissao = Number(celula.comissaoGerada || 0);
             totalComissaoMes += comissao;
-            
+
             if (statusEfetivo?.toLowerCase() === 'paga') {
               comissaoPagaMes += comissao;
             } else if (statusEfetivo?.toLowerCase() === 'vencida') {
@@ -96,7 +140,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
       }
 
       // Volume de vendas (VGV) no mês da contratação/venda
-      const mesVenda = v.dataVenda ? v.dataVenda.substring(0, 7) : (v.mesInicio || '');
+      const mesVenda = v.dataVenda ? v.dataVenda.substring(0, 7) : v.mesInicio || '';
       if (mesVenda === mesChave) {
         totalVendaMes += Number(v.valorVenda || 0);
       }
@@ -107,15 +151,15 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
       Vendas: totalVendaMes,
       'Comissões (Total)': totalComissaoMes,
       'Comissões (Pagas)': comissaoPagaMes,
-      'Comissões (Vencidas)': comissaoVencidaMes
+      'Comissões (Vencidas)': comissaoVencidaMes,
     };
   });
 
   // 2. Preparar dados para o gráfico de distribuição por segmento no período filtrado
   const segmentosMap: Record<string, number> = {
-    'Imóveis': 0,
+    Imóveis: 0,
     'Autos Leves': 0,
-    'Pesados': 0
+    Pesados: 0,
   };
 
   vendas.forEach((v) => {
@@ -123,10 +167,15 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
       v.statusCliente?.toLowerCase() === 'cancelado' ||
       (v.projecaoMensal &&
         Object.values(v.projecaoMensal).length > 0 &&
-        !Object.values(v.projecaoMensal).some((p) => p.status?.toLowerCase() !== 'cancelada' && p.status?.toLowerCase() !== 'estornada' && (p.valorVenda || 0) > 0));
+        !Object.values(v.projecaoMensal).some(
+          (p) =>
+            p.status?.toLowerCase() !== 'cancelada' &&
+            p.status?.toLowerCase() !== 'estornada' &&
+            (p.valorVenda || 0) > 0
+        ));
 
     if (!cotaCancelada) {
-      const mesVenda = v.dataVenda ? v.dataVenda.substring(0, 7) : (v.mesInicio || '');
+      const mesVenda = v.dataVenda ? v.dataVenda.substring(0, 7) : v.mesInicio || '';
       if (!mesInicioChave || !mesFimChave || (mesVenda >= mesInicioChave && mesVenda <= mesFimChave)) {
         const seg = v.segmento || 'Imóveis';
         segmentosMap[seg] = (segmentosMap[seg] || 0) + Number(v.valorVenda || 0);
@@ -134,224 +183,189 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
     }
   });
 
-  const dadosSegmento = Object.keys(segmentosMap).map((key) => ({
-    name: key,
-    value: segmentosMap[key]
-  })).filter(d => d.value > 0);
+  const dadosSegmento = Object.keys(segmentosMap)
+    .map((key) => ({
+      name: key,
+      value: segmentosMap[key],
+    }))
+    .filter((d) => d.value > 0);
+
+  const totalVendasGlobal = dadosSegmento.reduce((acc, d) => acc + d.value, 0);
 
   // Paleta de cores para os segmentos
   const CORES_SEGMENTOS = [
-    theme.palette.primary.main,    // Imóveis - Azul/Indigo
-    theme.palette.success.main,    // Autos Leves - Verde
-    theme.palette.warning.main     // Pesados - Âmbar
+    theme.palette.primary.main, // Imóveis
+    theme.palette.success.main, // Autos Leves
+    theme.palette.warning.main, // Pesados
   ];
 
-
+  const tooltipStyle = {
+    backgroundColor: theme.palette.background.paper,
+    borderColor: theme.palette.divider,
+    borderRadius: 8,
+    color: theme.palette.text.primary,
+    boxShadow: isDark ? '0 8px 24px rgba(0,0,0,0.45)' : '0 8px 24px rgba(15,23,42,0.08)',
+  };
 
   return (
-    <Grid container spacing={4}>
-      {/* Gráfico 1: Evolução de Vendas */}
-      <Grid size={{ xs: 12, lg: 6 }}>
-        <Paper
-          elevation={0}
-          sx={{
-            p: 3,
-            borderRadius: 4,
-            border: `1px solid ${theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'}`,
-            background: theme.palette.mode === 'dark' ? '#1e293b' : '#ffffff'
-          }}
-        >
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight: 700,
-              fontFamily: 'Outfit, sans-serif',
-              mb: 3,
-              color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a'
-            }}
-          >
-            Evolução Mensal: Volume de Vendas
-          </Typography>
-          <Box sx={{ width: '100%', height: 350 }}>
-            {vendas.length === 0 ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <Typography sx={{ color: '#64748b' }}>Sem dados suficientes para gerar gráficos</Typography>
-              </Box>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={dadosMensais} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'} />
-                  <XAxis
-                    dataKey="name"
-                    stroke={theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b'}
-                    fontSize={12}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    yAxisId="left"
-                    stroke={theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b'}
-                    fontSize={11}
-                    tickFormatter={formatarMoedaEixo}
-                    tickLine={false}
-                  />
-                  <ChartTooltip
-                    formatter={(value: any, name: any) => [formatarMoeda(value), name]}
-                    contentStyle={{
-                      backgroundColor: theme.palette.mode === 'dark' ? '#0f172a' : '#ffffff',
-                      borderColor: theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0',
-                      borderRadius: 8,
-                      color: theme.palette.mode === 'dark' ? '#f1f5f9' : '#0f172a'
-                    }}
-                  />
-                  <Legend verticalAlign="top" height={36} iconType="circle" />
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {/* Card Esquerdo: Evolução Mensal com Seletor Segmentado shadcn */}
+      <Card className="tw-surface-card flex h-full flex-col gap-5 rounded-lg p-5 shadow-none lg:col-span-8">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h3 className="font-[Outfit,sans-serif] text-base font-bold tracking-tight text-foreground">
+              {graficoAtivo === 'vendas'
+                ? 'Evolução Mensal: Volume de Vendas'
+                : 'Evolução Mensal: Receita de Comissões'}
+            </h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {graficoAtivo === 'vendas'
+                ? 'Crédito contratado por mês no período selecionado'
+                : 'Comparativo entre comissões previstas, pagas e vencidas'}
+            </p>
+          </div>
+
+          {podeVerFinanceiro && (
+            <div
+              role="tablist"
+              aria-label="Tipo de evolução mensal"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={graficoAtivo === 'vendas'}
+                onClick={() => setModoGraficoPrincipal('vendas')}
+                className={cn(
+                  'rounded-sm px-3 py-1.5 text-xs transition-all',
+                  graficoAtivo === 'vendas'
+                    ? 'bg-background font-semibold text-foreground shadow-xs'
+                    : 'font-medium text-muted-foreground hover:text-foreground'
+                )}
+              >
+                Volume de Vendas
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={graficoAtivo === 'comissoes'}
+                onClick={() => setModoGraficoPrincipal('comissoes')}
+                className={cn(
+                  'rounded-sm px-3 py-1.5 text-xs transition-all',
+                  graficoAtivo === 'comissoes'
+                    ? 'bg-background font-semibold text-foreground shadow-xs'
+                    : 'font-medium text-muted-foreground hover:text-foreground'
+                )}
+              >
+                Receita de Comissões
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="h-[340px] w-full">
+          {vendas.length === 0 ? (
+            <div className="flex h-full items-center justify-center">
+              <span className="text-sm text-muted-foreground">Sem dados suficientes para gerar gráficos</span>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={dadosMensais} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={theme.palette.divider} vertical={false} />
+                <XAxis
+                  dataKey="name"
+                  stroke={theme.palette.text.secondary}
+                  fontSize={12}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  yAxisId="left"
+                  stroke={theme.palette.text.secondary}
+                  fontSize={11}
+                  tickFormatter={formatarMoedaEixo}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <ChartTooltip
+                  formatter={(value: any, name: any) => [formatarMoeda(value), name]}
+                  contentStyle={tooltipStyle}
+                  itemStyle={{ color: theme.palette.text.primary }}
+                  labelStyle={{ color: theme.palette.text.secondary, fontWeight: 600 }}
+                />
+                <Legend verticalAlign="top" height={36} iconType="circle" />
+                {graficoAtivo === 'vendas' ? (
                   <Bar
                     yAxisId="left"
                     dataKey="Vendas"
                     name="Volume de Vendas"
                     fill={theme.palette.primary.main}
                     radius={[4, 4, 0, 0]}
-                    maxBarSize={45}
+                    maxBarSize={42}
                   />
-                </ComposedChart>
-              </ResponsiveContainer>
-            )}
-          </Box>
-        </Paper>
-      </Grid>
+                ) : (
+                  <>
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="Comissões (Total)"
+                      name="Comissões (Total)"
+                      stroke={theme.palette.info.main}
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5 }}
+                      activeDot={{ r: 5.5 }}
+                    />
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="Comissões (Pagas)"
+                      name="Comissões (Pagas)"
+                      stroke={theme.palette.success.main}
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5 }}
+                      activeDot={{ r: 5.5 }}
+                    />
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="Comissões (Vencidas)"
+                      name="Comissões (Vencidas)"
+                      stroke={theme.palette.error.main}
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5 }}
+                      activeDot={{ r: 5.5 }}
+                    />
+                  </>
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      </Card>
 
-      {/* Gráfico 2: Evolução de Comissões */}
-      <Grid size={{ xs: 12, lg: 6 }}>
-        <Paper
-          elevation={0}
-          sx={{
-            p: 3,
-            borderRadius: 4,
-            border: `1px solid ${theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'}`,
-            background: theme.palette.mode === 'dark' ? '#1e293b' : '#ffffff'
-          }}
-        >
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight: 700,
-              fontFamily: 'Outfit, sans-serif',
-              mb: 3,
-              color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a'
-            }}
-          >
-            Evolução Mensal: Receita de Comissões
-          </Typography>
-          <Box sx={{ width: '100%', height: 350 }}>
-            {vendas.length === 0 ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <Typography sx={{ color: '#64748b' }}>Sem dados suficientes para gerar gráficos</Typography>
-              </Box>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={dadosMensais} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'} />
-                  <XAxis
-                    dataKey="name"
-                    stroke={theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b'}
-                    fontSize={12}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    yAxisId="left"
-                    stroke={theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b'}
-                    fontSize={11}
-                    tickFormatter={formatarMoedaEixo}
-                    tickLine={false}
-                  />
-                  <ChartTooltip
-                    formatter={(value: any, name: any) => [formatarMoeda(value), name]}
-                    contentStyle={{
-                      backgroundColor: theme.palette.mode === 'dark' ? '#0f172a' : '#ffffff',
-                      borderColor: theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0',
-                      borderRadius: 8,
-                      color: theme.palette.mode === 'dark' ? '#f1f5f9' : '#0f172a'
-                    }}
-                  />
-                  <Legend verticalAlign="top" height={36} iconType="circle" />
-                  <Line
-                    yAxisId="left"
-                    type="monotone"
-                    dataKey="Comissões (Total)"
-                    name="Comissões (Total)"
-                    stroke={theme.palette.info.main}
-                    strokeWidth={3}
-                    dot={{ r: 4, strokeWidth: 1 }}
-                    activeDot={{ r: 6 }}
-                  />
-                  <Line
-                    yAxisId="left"
-                    type="monotone"
-                    dataKey="Comissões (Pagas)"
-                    name="Comissões (Pagas)"
-                    stroke={theme.palette.success.main}
-                    strokeWidth={3}
-                    dot={{ r: 4, strokeWidth: 1 }}
-                    activeDot={{ r: 6 }}
-                  />
-                  <Line
-                    yAxisId="left"
-                    type="monotone"
-                    dataKey="Comissões (Vencidas)"
-                    name="Comissões (Vencidas)"
-                    stroke={theme.palette.error.main}
-                    strokeWidth={3}
-                    dot={{ r: 4, strokeWidth: 1 }}
-                    activeDot={{ r: 6 }}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            )}
-          </Box>
-        </Paper>
-      </Grid>
-
-      {/* Gráfico 3: Distribuição de Vendas por Segmento */}
-      <Grid size={{ xs: 12, lg: 6 }} offset={{ lg: 3 }}>
-        <Paper
-          elevation={0}
-          sx={{
-            p: 3,
-            borderRadius: 4,
-            border: `1px solid ${theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'}`,
-            background: theme.palette.mode === 'dark' ? '#1e293b' : '#ffffff',
-            display: 'flex',
-            flexDirection: 'column',
-            height: '100%'
-          }}
-        >
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight: 700,
-              fontFamily: 'Outfit, sans-serif',
-              mb: 1,
-              color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a'
-            }}
-          >
+      {/* Card Direito: Vendas por Segmento (Bento compacto) */}
+      <Card className="tw-surface-card flex h-full flex-col gap-4 rounded-lg p-5 shadow-none lg:col-span-4">
+        <div>
+          <h3 className="font-[Outfit,sans-serif] text-base font-bold tracking-tight text-foreground">
             Vendas por Segmento
-          </Typography>
-          <Typography variant="caption" sx={{ color: '#94a3b8', mb: 3 }}>
-            Proporção do volume total simulado
-          </Typography>
-          
-          <Box sx={{ width: '100%', height: 260, position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-            {dadosSegmento.length === 0 ? (
-              <Typography sx={{ color: '#64748b' }}>Sem dados cadastrados</Typography>
-            ) : (
+          </h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">Distribuição do volume por categoria</p>
+        </div>
+
+        <div className="relative flex h-[210px] w-full items-center justify-center">
+          {dadosSegmento.length === 0 ? (
+            <span className="text-sm text-muted-foreground">Sem dados cadastrados</span>
+          ) : (
+            <>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
                     data={dadosSegmento}
                     cx="50%"
                     cy="50%"
-                    innerRadius={60}
-                    outerRadius={85}
-                    paddingAngle={4}
+                    innerRadius={56}
+                    outerRadius={82}
+                    paddingAngle={3}
                     dataKey="value"
                   >
                     {dadosSegmento.map((_entry, index) => (
@@ -360,60 +374,57 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ vendas, dataIn
                   </Pie>
                   <ChartTooltip
                     formatter={(value: any) => formatarMoeda(value)}
-                    contentStyle={{
-                      backgroundColor: theme.palette.mode === 'dark' ? '#0f172a' : '#ffffff',
-                      borderColor: theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0',
-                      borderRadius: 8
-                    }}
+                    contentStyle={tooltipStyle}
+                    itemStyle={{ color: theme.palette.text.primary }}
                   />
                 </PieChart>
               </ResponsiveContainer>
-            )}
-          </Box>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
+                <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                  Total
+                </span>
+                <span className="font-[Outfit,sans-serif] text-base font-bold text-foreground tabular-nums">
+                  {formatarMoedaEixo(totalVendasGlobal)}
+                </span>
+              </div>
+            </>
+          )}
+        </div>
 
-          {/* Legenda Customizada com Valores */}
-          <Box sx={{ mt: 'auto', pt: 2 }}>
+        {dadosSegmento.length > 0 && (
+          <div className="mt-auto flex flex-col gap-3">
             {dadosSegmento.map((item, index) => {
-              const totalVendasGlobal = dadosSegmento.reduce((acc, d) => acc + d.value, 0);
               const pct = totalVendasGlobal > 0 ? (item.value / totalVendasGlobal) * 100 : 0;
+              const cor = CORES_SEGMENTOS[index % CORES_SEGMENTOS.length];
               return (
-                <Box
-                  key={item.name}
-                  sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    py: 0.8,
-                    borderBottom: index < dadosSegmento.length - 1 ? '1px dashed rgba(255,255,255,0.05)' : 'none'
-                  }}
-                >
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                    <Box
-                      sx={{
-                        width: 12,
-                        height: 12,
-                        borderRadius: '50%',
-                        bgcolor: CORES_SEGMENTOS[index % CORES_SEGMENTOS.length]
-                      }}
+                <div key={item.name}>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="size-2.5 shrink-0 rounded-sm"
+                        style={{ backgroundColor: cor }}
+                      />
+                      <span className="text-xs font-semibold text-foreground">{item.name}</span>
+                    </div>
+                    <div className="flex items-baseline gap-1.5 tabular-nums">
+                      <span className="text-xs font-bold text-foreground">{formatarMoeda(item.value)}</span>
+                      <span className="text-[11px] font-semibold text-muted-foreground">
+                        {pct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="h-1 w-full overflow-hidden rounded-sm bg-muted">
+                    <div
+                      className="h-full rounded-sm transition-all duration-300"
+                      style={{ width: `${pct}%`, backgroundColor: cor }}
                     />
-                    <Typography variant="body2" sx={{ fontWeight: 550, color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569' }}>
-                      {item.name}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ textAlign: 'right' }}>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: theme.palette.mode === 'dark' ? '#f1f5f9' : '#1e293b' }}>
-                      {formatarMoeda(item.value)}
-                    </Typography>
-                    <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
-                      {pct.toFixed(1)}% do total
-                    </Typography>
-                  </Box>
-                </Box>
+                  </div>
+                </div>
               );
             })}
-          </Box>
-        </Paper>
-      </Grid>
-    </Grid>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 };

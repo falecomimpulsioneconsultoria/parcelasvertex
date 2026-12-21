@@ -1,7 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ThemeProvider,
-  createTheme,
   CssBaseline,
   Box,
   Container,
@@ -9,35 +8,87 @@ import {
   Tabs,
   Tab,
   Button,
-  IconButton,
-  Tooltip,
-  TextField,
-  Divider,
-  Chip
+  Alert,
+  Snackbar,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
-import StorageIcon from '@mui/icons-material/Storage';
-import LightModeIcon from '@mui/icons-material/LightMode';
-import DarkModeIcon from '@mui/icons-material/DarkMode';
-import AssessmentIcon from '@mui/icons-material/Assessment';
-import FileDownloadIcon from '@mui/icons-material/FileDownload';
-import FilterAltIcon from '@mui/icons-material/FilterAlt';
-import DashboardIcon from '@mui/icons-material/Dashboard';
-import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
-import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
-import GroupIcon from '@mui/icons-material/Group';
-import BusinessIcon from '@mui/icons-material/Business';
-import AccountTreeIcon from '@mui/icons-material/AccountTree';
-import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
-import AddIcon from '@mui/icons-material/Add';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { ImportarRelatorioComissaoModal } from './components/ImportarRelatorioComissaoModal';
 import { EmpresasCadastro } from './components/EmpresasCadastro';
 import { RegrasFilha } from './components/RegrasFilha';
 import { AdministradorasCadastro } from './components/AdministradorasCadastro';
-import { NovaVendaDialog } from './components/NovaVenda';
+import { NovaVendaDialog, type NovaVendaPreFill } from './components/NovaVenda';
+import { Cliente360Drawer } from './components/Cliente360Drawer';
+import { CrmPipeline } from './components/CrmPipeline';
+import { CrmMeuDia } from './components/CrmMeuDia';
+import { ConfiguracoesLayout, type SubAbaConfiguracoes } from './components/ConfiguracoesLayout';
+import { createGeminiTheme } from './theme/geminiTheme';
+import { AppSidebar } from './components/layout/AppSidebar';
+import { AppHeader } from './components/layout/AppHeader';
+import { GlobalSearchDialog } from './components/layout/GlobalSearchDialog';
+import { TenantSuspensoScreen } from './components/TenantSuspensoScreen';
+import {
+  buildHashRoute,
+  getDefaultView,
+  getNavItem,
+  isViewAllowed,
+  parseHashRoute,
+  type NavViewId,
+} from './components/layout/navigationConfig';
 import { aplicarRecalculoVenda, type EscopoRecalculo } from './utils/recalculoRegra';
 
-import { type RegraMaster, type RegraFilha, type LancamentoVenda, type Vendedor, type Usuario, type StatusComissao, type Empresa, type Administradora, type Cliente } from './types';
+import {
+  type RegraMaster,
+  type RegraFilha,
+  type LancamentoVenda,
+  type Vendedor,
+  type Usuario,
+  type StatusComissao,
+  type Empresa,
+  type Administradora,
+  type Cliente,
+  type SegmentoType,
+  type CrmEtapaFunil,
+  type CrmOportunidade,
+  type CrmInteracao,
+  type CrmTarefa,
+  type CrmRegraAutomacao,
+  type CrmReguaDisparo,
+  type CrmAgendamento,
+  type CrmIntegracaoAtendeCon,
+  type CrmAutomacaoFilaItem,
+} from './types';
+import {
+  avaliarGatilhosFunilParaFila,
+  construirEtapasPadraoLocal,
+  construirRegrasReguaPadraoLocal,
+  dispararMensagemAtendeCon,
+  estaDentroHorarioComercial,
+  excluirAgendamentoCrm,
+  excluirItemFilaAutomacaoCrm,
+  excluirOportunidadeCrm,
+  excluirTarefaCrm,
+  garantirEtapasPadraoEmpresa,
+  garantirRegrasReguaEmpresa,
+  obterAgendamentosCrm,
+  obterDisparosReguaCrm,
+  obterFilaAutomacaoCrm,
+  obterIntegracaoAtendeCon,
+  obterInteracoesCrm,
+  obterOportunidadesCrm,
+  obterTarefasCrm,
+  salvarAgendamentoCrm,
+  salvarDisparoReguaCrm,
+  salvarIntegracaoAtendeCon,
+  salvarInteracaoCrm,
+  excluirRegraReguaCrm,
+  salvarItemFilaAutomacaoCrm,
+  salvarOportunidadeCrm,
+  salvarRegraReguaCrm,
+  salvarTarefaCrm,
+} from './services/crmService';
 import { INITIAL_VENDEDORES, calcularTotaisLinha } from './data/initialData';
 import { KPISection } from './components/KPISection';
 import { SimuladorVendas } from './components/SimuladorVendas';
@@ -53,6 +104,7 @@ import { RelatorioRecebimentos } from './components/RelatorioRecebimentos';
 import { RelatorioComissoes } from './components/RelatorioComissoes';
 import { RepasseEmpresas } from './components/RepasseEmpresas';
 import { DashboardVendedores } from './components/DashboardVendedores';
+import { DashboardComercial } from './components/DashboardComercial';
 import {
   obterVendedoresSupabase,
   obterRegrasSupabase,
@@ -67,6 +119,7 @@ import {
   obterRegrasFilhaLocal,
   inicializarUsuarioMaster,
   inicializarEmpresasPadrao,
+  obterEmpresasSupabase,
   obterAdministradorasLocais,
   obterAdministradorasSupabase,
   inicializarAdministradorasPadrao,
@@ -75,21 +128,8 @@ import {
   salvarClienteSupabase,
   excluirClienteSupabase
 } from './utils/supabase';
-import CloudQueueIcon from '@mui/icons-material/CloudQueue';
-import CloudDoneIcon from '@mui/icons-material/CloudDone';
-import CloudOffIcon from '@mui/icons-material/CloudOff';
-import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
-import LogoutIcon from '@mui/icons-material/Logout';
-import SettingsIcon from '@mui/icons-material/Settings';
-import TrendingDownIcon from '@mui/icons-material/TrendingDown';
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import PaymentsIcon from '@mui/icons-material/Payments';
-import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { ConectarIAModal } from './components/ConectarIAModal';
 import { SeletorPeriodoBarra } from './components/SeletorPeriodoBarra';
-import { APP_VERSION } from './version';
 const migrarDadosStatusRecebida = async (
   vendasOriginais: LancamentoVenda[],
   salvarNoSupabase: boolean = false
@@ -162,66 +202,8 @@ function App() {
     localStorage.setItem('apex_sidebar_collapsed', String(sidebarContraida));
   }, [sidebarContraida]);
 
-  // Tema Customizado Material UI v6
-  const theme = useMemo(() => createTheme({
-    palette: {
-      mode: darkMode ? 'dark' : 'light',
-      primary: {
-        main: '#6366f1', // Indigo elegante
-        dark: '#4f46e5',
-        light: '#818cf8',
-      },
-      secondary: {
-        main: '#f59e0b', // Âmbar / Ouro comercial
-      },
-      success: {
-        main: '#10b981', // Verde esmeralda para comissão
-        dark: '#059669',
-      },
-      background: {
-        default: darkMode ? '#0b0f19' : '#f8fafc', // Fundo azul profundo moderno ou cinza claro
-        paper: darkMode ? '#111827' : '#ffffff',
-      },
-      text: {
-        primary: darkMode ? '#f9fafb' : '#0f172a',
-        secondary: darkMode ? '#9ca3af' : '#475569',
-      },
-    },
-    typography: {
-      fontFamily: 'Inter, sans-serif',
-      h1: { fontFamily: 'Outfit, sans-serif' },
-      h2: { fontFamily: 'Outfit, sans-serif' },
-      h3: { fontFamily: 'Outfit, sans-serif' },
-      h4: { fontFamily: 'Outfit, sans-serif' },
-      h5: { fontFamily: 'Outfit, sans-serif' },
-      h6: { fontFamily: 'Outfit, sans-serif' },
-    },
-    components: {
-      MuiButton: {
-        styleOverrides: {
-          root: {
-            textTransform: 'none',
-            borderRadius: 8,
-            fontWeight: 600,
-          },
-        },
-      },
-      MuiTableCell: {
-        styleOverrides: {
-          root: {
-            borderColor: darkMode ? '#1f2937' : '#e5e7eb',
-          },
-        },
-      },
-      MuiPaper: {
-        styleOverrides: {
-          root: {
-            backgroundImage: 'none',
-          },
-        },
-      },
-    },
-  }), [darkMode]);
+  // Tema Clean inspirado no Gemini (Material Design 3 — Claro e Escuro)
+  const theme = useMemo(() => createGeminiTheme(darkMode), [darkMode]);
 
   // Estado do Usuário Autenticado (Sessão)
   const [usuarioLogado, setUsuarioLogado] = useState<Usuario | null>(() => {
@@ -266,8 +248,98 @@ function App() {
     return saved ? JSON.parse(saved) : [];
   });
 
-  const [abaAtiva, setAbaAtiva] = useState<'dashboard' | 'dashboard_vendedores' | 'vendas' | 'clientes' | 'comissoes' | 'relatorio' | 'relatorio_comissoes' | 'repasse_empresas' | 'configuracoes' | 'retencao_ltv' | 'conciliacao_pdf'>('dashboard');
-  const [subAbaAtiva, setSubAbaAtiva] = useState<'regras' | 'regras_filha' | 'vendedores' | 'acessos' | 'empresas' | 'administradoras'>('regras');
+  // Núcleo CRM (Etapas, Oportunidades, Interações)
+  const [etapasFunil, setEtapasFunil] = useState<CrmEtapaFunil[]>(() => {
+    const saved = localStorage.getItem('apex_crm_etapas');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
+    return construirEtapasPadraoLocal('emp_vertex');
+  });
+  const [oportunidadesCrm, setOportunidadesCrm] = useState<CrmOportunidade[]>(() => {
+    const saved = localStorage.getItem('apex_crm_oportunidades');
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+  });
+  const [interacoesCrm, setInteracoesCrm] = useState<CrmInteracao[]>(() => {
+    const saved = localStorage.getItem('apex_crm_interacoes');
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+  });
+  const [tarefasCrm, setTarefasCrm] = useState<CrmTarefa[]>(() => {
+    const saved = localStorage.getItem('apex_crm_tarefas');
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+  });
+  const [regrasRegua, setRegrasRegua] = useState<CrmRegraAutomacao[]>(() => {
+    const saved = localStorage.getItem('apex_crm_regua_regras');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
+    return construirRegrasReguaPadraoLocal('emp_vertex');
+  });
+  const [disparosRegua, setDisparosRegua] = useState<CrmReguaDisparo[]>(() => {
+    const saved = localStorage.getItem('apex_crm_regua_disparos');
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+  });
+  const [agendamentosCrm, setAgendamentosCrm] = useState<CrmAgendamento[]>(() => {
+    const saved = localStorage.getItem('apex_crm_agendamentos');
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+  });
+  const [integracaoAtendeCon, setIntegracaoAtendeCon] = useState<CrmIntegracaoAtendeCon | null>(() => {
+    const saved = localStorage.getItem('apex_crm_integracao_atendecon');
+    try {
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const sessao = localStorage.getItem('apex_usuario_sessao');
+        const empId = sessao ? JSON.parse(sessao)?.empresaId || 'emp_vertex' : 'emp_vertex';
+        return parsed.find((c: CrmIntegracaoAtendeCon) => c.empresaId === empId) || null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  const [filaAutomacaoCrm, setFilaAutomacaoCrm] = useState<CrmAutomacaoFilaItem[]>(() => {
+    const saved = localStorage.getItem('apex_crm_automacao_fila');
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+  });
+  const [crmModoLocal, setCrmModoLocal] = useState<boolean>(false);
+  const [reguaModoLocal, setReguaModoLocal] = useState<boolean>(false);
+
+  const [abaAtiva, setAbaAtiva] = useState<NavViewId>(() => parseHashRoute(window.location.hash).view);
+  const [subAbaAtiva, setSubAbaAtiva] = useState<SubAbaConfiguracoes>('regras');
+  const [dashboardSubAba, setDashboardSubAba] = useState<'executivo' | 'comercial' | 'vendedores'>('executivo');
+  const [comissoesSubAba, setComissoesSubAba] = useState<'extrato' | 'corretor'>('extrato');
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [cliente360Id, setCliente360Id] = useState<string | null>(() => {
+    const parsed = parseHashRoute(window.location.hash);
+    return parsed.clienteId ?? null;
+  });
+  const [clientePreSelecionadoVenda, setClientePreSelecionadoVenda] = useState<string | null>(null);
+  const [dadosPrePreenchidosVenda, setDadosPrePreenchidosVenda] = useState<NovaVendaPreFill | null>(null);
+  const [abrirModalNovoClienteSignal, setAbrirModalNovoClienteSignal] = useState(0);
+  const [abrirNovaOpSignal, setAbrirNovaOpSignal] = useState(0);
+  const [clienteNovaOpId, setClienteNovaOpId] = useState<string | null>(null);
+  const [abrirNovaTarefaSignal, setAbrirNovaTarefaSignal] = useState(0);
+  const [clienteNovaTarefaId, setClienteNovaTarefaId] = useState<string | null>(null);
+  const [abaInicialMeuDia, setAbaInicialMeuDia] = useState<'agenda' | 'regua'>('agenda');
+  const [confirmRecalcularOpen, setConfirmRecalcularOpen] = useState(false);
+  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'info' | 'warning' | 'error' }>({
+    open: false,
+    message: '',
+    severity: 'success',
+  });
+
+  const mostrarSnackbar = useCallback((message: string, severity: 'success' | 'info' | 'warning' | 'error' = 'success') => {
+    setSnackbar({ open: true, message, severity });
+  }, []);
 
   // Multi-tenant: empresas
   const [empresas, setEmpresas] = useState<Empresa[]>([]);
@@ -283,35 +355,137 @@ function App() {
     try { return obterRegrasFilhaLocal(); } catch { return []; }
   });
 
-  const isSuperMaster = usuarioLogado?.role === 'super_master' || usuarioLogado?.email?.toLowerCase() === 'master@apex.com';
-  const isAdminOuMaster = isSuperMaster || usuarioLogado?.role === 'master' || usuarioLogado?.role === 'editor' || usuarioLogado?.role === 'representante' || (usuarioLogado?.role as string) === 'admin';
-  const canFilterCompany = isSuperMaster || usuarioLogado?.role === 'financeiro_master';
-  const podeVerFinanceiro = isSuperMaster || usuarioLogado?.role === 'master' || usuarioLogado?.role === 'financeiro' || usuarioLogado?.role === 'financeiro_master' || usuarioLogado?.role === 'representante';
+  const isSuperMaster = usuarioLogado?.role === 'super_master';
+  const isMaster = usuarioLogado?.role === 'master';
+  const isEditor = usuarioLogado?.role === 'editor';
+  const isRepresentante = usuarioLogado?.role === 'representante';
+  const isFinanceiro = usuarioLogado?.role === 'financeiro';
+  const isFinanceiroMaster = usuarioLogado?.role === 'financeiro_master';
+  const isVendedor = usuarioLogado?.role === 'vendedor';
+  const canFilterCompany = isSuperMaster;
+  const empresaAtivaId = isSuperMaster
+    ? (empresaFiltroMaster || '')
+    : (usuarioLogado?.empresaId || '');
+  const empresaAtivaIdEfetiva = isSuperMaster
+    ? empresaFiltroMaster
+    : (empresaAtivaId || 'emp_vertex');
+  const podeVerFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster || isRepresentante;
+  const podeEditarFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster;
+  const podeReceberParcelas = Boolean(
+    podeEditarFinanceiro &&
+      (isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster || usuarioLogado?.permissoes?.receberParcelas)
+  );
+  const podeVerDashboardVendedores = Boolean(
+    isSuperMaster || isMaster || usuarioLogado?.permissoes?.visualizarDashboardVendedores
+  );
+  // Operação comercial diária e lançamento de vendas são exclusivos do perfil Vendas (vendedor)
+  const podeEditarVendas = isVendedor;
+  const podeUsarMcp = !isVendedor;
+  const podeVerRegrasConfig = Boolean(
+    isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarRegras)
+  );
+  const podeVerAdministradorasConfig = Boolean(
+    isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarRegras)
+  );
+  const podeVerAcessosConfig = Boolean(
+    isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarVendedores)
+  );
+  const podeGerenciarIntegracoes = isSuperMaster || isMaster;
+  const podeVerConfiguracoes = Boolean(
+    isSuperMaster || isMaster || (isEditor && (podeVerRegrasConfig || podeVerAcessosConfig))
+  );
   const [modalNovaVendaGlobal, setModalNovaVendaGlobal] = useState(false);
-  const [modalImportarPdfGlobal, setModalImportarPdfGlobal] = useState(false);
 
-  // Empresa do usuário logado
-  const empresaAtual = useMemo(() =>
-    empresas.find(e => e.id === (usuarioLogado?.empresaId || 'emp_vertex')),
-    [empresas, usuarioLogado]
+  // Empresa do usuário logado (ou tenant selecionado no filtro quando Super Admin; undefined quando vê "Todas as Empresas")
+  const empresaAtual = useMemo(() => {
+    if (isSuperMaster) {
+      return empresaFiltroMaster
+        ? empresas.find((e) => e.id === empresaFiltroMaster)
+        : undefined;
+    }
+    return empresas.find((e) => e.id === (usuarioLogado?.empresaId || 'emp_vertex'));
+  }, [empresas, isSuperMaster, empresaFiltroMaster, usuarioLogado?.empresaId]);
+
+  const empresasEscopoFinanceiroMaster = useMemo(() => {
+    if (!isFinanceiroMaster || !usuarioLogado?.empresaId) return new Set<string>();
+    const ids = new Set<string>([usuarioLogado.empresaId]);
+    empresas.forEach((e) => {
+      if (e.empresaMaeId === usuarioLogado.empresaId) {
+        ids.add(e.id);
+      }
+    });
+    return ids;
+  }, [isFinanceiroMaster, usuarioLogado?.empresaId, empresas]);
+
+  const empresaAtivaObj = useMemo(
+    () => empresas.find((e) => e.id === empresaAtivaIdEfetiva),
+    [empresas, empresaAtivaIdEfetiva]
+  );
+
+  // Revalida status das empresas quando a janela volta a ter foco (throttle mínimo de 15s)
+  const ultimaRevalidacaoEmpresasRef = useRef<number>(0);
+  useEffect(() => {
+    if (!usuarioLogado) return;
+    const revalidarEmpresas = async () => {
+      const agora = Date.now();
+      if (agora - ultimaRevalidacaoEmpresasRef.current < 15000) return;
+      ultimaRevalidacaoEmpresasRef.current = agora;
+      try {
+        const emps = await obterEmpresasSupabase();
+        if (Array.isArray(emps) && emps.length > 0) {
+          setEmpresas(emps);
+        }
+      } catch {
+        // Ignora erro transitório de rede durante revalidação por focus
+      }
+    };
+    const handleFocus = () => {
+      void revalidarEmpresas();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [usuarioLogado]);
+
+  const empresaMaeAtual = useMemo(
+    () => (empresaAtual?.empresaMaeId ? empresas.find((e) => e.id === empresaAtual.empresaMaeId) : undefined),
+    [empresas, empresaAtual?.empresaMaeId]
   );
 
   // Verifica se a empresa do usuário é uma filha
   const empresaAtualEhFilha = useMemo(() => !!empresaAtual?.empresaMaeId, [empresaAtual]);
 
-  // Controle de acesso à aba de Repasse às Empresas
+  const podeGerenciarFilhas = Boolean(
+    !isSuperMaster &&
+    usuarioLogado?.role === 'master' &&
+    !empresaAtualEhFilha &&
+    usuarioLogado?.empresaId
+  );
+
+  // Controle de acesso à aba de Repasse às Empresas (representante é somente leitura)
   const podeGerenciarRepasse = useMemo(() => {
     if (!usuarioLogado) return false;
-    if (isSuperMaster || usuarioLogado.role === 'financeiro_master') return true;
-    return !empresaAtualEhFilha && (usuarioLogado.role === 'master' || usuarioLogado.role === 'financeiro');
+    if (isSuperMaster) return true;
+    return !empresaAtualEhFilha && (usuarioLogado.role === 'master' || usuarioLogado.role === 'financeiro' || usuarioLogado.role === 'financeiro_master');
+  }, [usuarioLogado, isSuperMaster, empresaAtualEhFilha]);
+
+  const podeVerConciliacaoPdf = useMemo(() => {
+    if (!usuarioLogado) return false;
+    if (isSuperMaster) return true;
+    return !empresaAtualEhFilha && (usuarioLogado.role === 'master' || usuarioLogado.role === 'financeiro' || usuarioLogado.role === 'financeiro_master');
   }, [usuarioLogado, isSuperMaster, empresaAtualEhFilha]);
 
   const podeVerAbaRepasse = useMemo(() => {
     if (!usuarioLogado || usuarioLogado.role === 'vendedor') return false;
-    if (isSuperMaster || usuarioLogado.role === 'financeiro_master') return true;
+    if (isSuperMaster) return true;
     if (empresaAtualEhFilha) return true;
-    // Master/Financeiro de empresa mãe vê se tiver filhas vinculadas
-    return podeGerenciarRepasse && empresas.some(e => e.empresaMaeId === usuarioLogado.empresaId);
+    if (usuarioLogado.role === 'representante') {
+      return empresas.some((e) => e.empresaMaeId === usuarioLogado.empresaId);
+    }
+    // Master/Financeiro/Financeiro Master de empresa mãe vê se tiver filhas vinculadas (ou financeiro_master sempre vê na matriz)
+    return podeGerenciarRepasse && (
+      usuarioLogado.role === 'financeiro_master' ||
+      empresas.some(e => e.empresaMaeId === usuarioLogado.empresaId)
+    );
   }, [usuarioLogado, isSuperMaster, empresaAtualEhFilha, podeGerenciarRepasse, empresas]);
 
   // Regras efetivas para exibição no SimuladorVendas:
@@ -350,11 +524,41 @@ function App() {
     return [...regrasMaeEfetivas, ...regrasDaFilha];
   }, [regras, regrasFilha, empresas, usuarioLogado]);
 
-  // Para o super_master e financeiro_master que está filtrando por empresa, também precisa de regras filtradas
+  // Para o super_master vê tudo (filtro interno); financeiro_master vê apenas matriz + suas filhas
   const regrasParaExibicao = useMemo((): RegraMaster[] => {
-    if (canFilterCompany) return regras; // Super/Financeiro master vê tudo (filtro interno)
+    if (canFilterCompany) return regras;
+    if (isFinanceiroMaster) {
+      return regras.filter((r) => !r.empresaId || empresasEscopoFinanceiroMaster.has(r.empresaId));
+    }
     return regrasEfetivasParaEmpresaAtual;
-  }, [canFilterCompany, regras, regrasEfetivasParaEmpresaAtual]);
+  }, [canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, regras, regrasEfetivasParaEmpresaAtual]);
+
+  // Resolve o vendedor efetivo apenas quando o usuário logado tem perfil 'vendedor'
+  const vendedorEfetivo = useMemo(() => {
+    if (usuarioLogado?.role !== 'vendedor') {
+      return {
+        vendedorIdEfetivo: undefined,
+        vendedorNomeEfetivo: '',
+      };
+    }
+    const empId = usuarioLogado.empresaId || 'emp_vertex';
+    const vendEncontrado =
+      vendedores.find(
+        (v) => v.id === usuarioLogado.vendedorId && (v.empresaId || 'emp_vertex') === empId
+      ) ||
+      vendedores.find(
+        (v) =>
+          (v.empresaId || 'emp_vertex') === empId &&
+          (v.email.toLowerCase() === usuarioLogado.email.toLowerCase() ||
+            v.nome.trim().toLowerCase() === usuarioLogado.nome.trim().toLowerCase())
+      );
+    return {
+      vendedorIdEfetivo: usuarioLogado.vendedorId || vendEncontrado?.id,
+      vendedorNomeEfetivo: vendEncontrado?.nome || usuarioLogado.nome,
+    };
+  }, [usuarioLogado, vendedores]);
+
+  const { vendedorIdEfetivo, vendedorNomeEfetivo } = vendedorEfetivo;
 
   // Vendas e Vendedores filtrados por empresa e por vendedor
   const vendasFiltradas = useMemo(() => {
@@ -363,6 +567,11 @@ function App() {
     if (canFilterCompany) {
       if (empresaFiltroMaster) {
         base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter(v => empresasEscopoFinanceiroMaster.has(v.empresaId || 'emp_vertex'));
+      if (empresaAtualEhFilha) {
+        base = base.filter(v => !v.isVendaEspelho);
       }
     } else {
       const empId = usuarioLogado.empresaId || 'emp_vertex';
@@ -373,15 +582,69 @@ function App() {
       }
     }
     // Se o usuário logado for um Vendedor, filtra estritamente as suas próprias vendas
-    if (usuarioLogado.role === 'vendedor' || usuarioLogado.vendedorId) {
-      const vId = usuarioLogado.vendedorId;
-      const vNome = usuarioLogado.nome.toLowerCase();
-      base = base.filter(v => !v.isVendaEspelho && ((vId && v.vendedorId === vId) || v.vendedorNome?.toLowerCase() === vNome));
+    if (usuarioLogado.role === 'vendedor') {
+      const vNome = vendedorNomeEfetivo.trim().toLowerCase();
+      base = base.filter(
+        (v) =>
+          !v.isVendaEspelho &&
+          ((vendedorIdEfetivo && v.vendedorId === vendedorIdEfetivo) ||
+            (v.vendedorNome && v.vendedorNome.trim().toLowerCase() === vNome))
+      );
     }
     return base;
-  }, [vendas, usuarioLogado, empresaFiltroMaster, canFilterCompany, empresaAtualEhFilha]);
+  }, [vendas, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, empresaAtualEhFilha, vendedorIdEfetivo, vendedorNomeEfetivo]);
 
-  // Clientes filtrados por empresa
+  const oportunidadesFiltradas = useMemo(() => {
+    if (!usuarioLogado) return oportunidadesCrm;
+    let base = oportunidadesCrm;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        base = base.filter((o) => (o.empresaId || 'emp_vertex') === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter((o) => empresasEscopoFinanceiroMaster.has(o.empresaId || 'emp_vertex'));
+    } else {
+      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      base = base.filter((o) => (o.empresaId || 'emp_vertex') === empId);
+    }
+    if (usuarioLogado.role === 'vendedor') {
+      const vNome = vendedorNomeEfetivo.trim().toLowerCase();
+      base = base.filter(
+        (o) =>
+          (vendedorIdEfetivo && o.vendedorId === vendedorIdEfetivo) ||
+          (o.vendedorNome && o.vendedorNome.trim().toLowerCase() === vNome)
+      );
+    }
+    return base;
+  }, [oportunidadesCrm, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
+
+  const tarefasFiltradas = useMemo(() => {
+    if (!usuarioLogado) return tarefasCrm;
+    let base = tarefasCrm;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        base = base.filter((t) => (t.empresaId || 'emp_vertex') === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter((t) => empresasEscopoFinanceiroMaster.has(t.empresaId || 'emp_vertex'));
+    } else {
+      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      base = base.filter((t) => (t.empresaId || 'emp_vertex') === empId);
+    }
+    if (usuarioLogado.role === 'vendedor') {
+      const uId = usuarioLogado.id;
+      const vNome = vendedorNomeEfetivo.trim().toLowerCase();
+      base = base.filter(
+        (t) =>
+          (vendedorIdEfetivo && t.responsavelId === vendedorIdEfetivo) ||
+          (uId && t.responsavelId === uId) ||
+          (t.responsavelNome && t.responsavelNome.trim().toLowerCase() === vNome)
+      );
+    }
+    return base;
+  }, [tarefasCrm, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
+
+  // Clientes filtrados por empresa e estritamente pela carteira do vendedor
   const clientesFiltrados = useMemo(() => {
     if (!usuarioLogado) return clientes;
     let base = clientes;
@@ -389,12 +652,189 @@ function App() {
       if (empresaFiltroMaster) {
         base = base.filter(c => (c.empresaId || 'emp_vertex') === empresaFiltroMaster);
       }
+    } else if (isFinanceiroMaster) {
+      base = base.filter(c => empresasEscopoFinanceiroMaster.has(c.empresaId || 'emp_vertex'));
     } else {
       const empId = usuarioLogado.empresaId || 'emp_vertex';
       base = base.filter(c => (c.empresaId || 'emp_vertex') === empId);
     }
+    if (usuarioLogado.role === 'vendedor') {
+      const idsNaCarteira = new Set<string>();
+      const nomesSemIdNaCarteira = new Set<string>();
+      vendasFiltradas.forEach((v) => {
+        if (v.clienteId) idsNaCarteira.add(v.clienteId);
+        else if (v.cliente) nomesSemIdNaCarteira.add(v.cliente.trim().toLowerCase());
+      });
+      oportunidadesFiltradas.forEach((o) => {
+        if (o.clienteId) idsNaCarteira.add(o.clienteId);
+      });
+      tarefasFiltradas.forEach((t) => {
+        if (t.clienteId) idsNaCarteira.add(t.clienteId);
+      });
+      base = base.filter(
+        (c) =>
+          (vendedorIdEfetivo && c.vendedorId === vendedorIdEfetivo) ||
+          idsNaCarteira.has(c.id) ||
+          nomesSemIdNaCarteira.has(c.nome.trim().toLowerCase())
+      );
+    }
     return base;
-  }, [clientes, usuarioLogado, empresaFiltroMaster, canFilterCompany]);
+  }, [clientes, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendasFiltradas, oportunidadesFiltradas, tarefasFiltradas]);
+
+  const interacoesFiltradas = useMemo(() => {
+    if (!usuarioLogado) return interacoesCrm;
+    let base = interacoesCrm;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        base = base.filter((i) => (i.empresaId || 'emp_vertex') === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter((i) => empresasEscopoFinanceiroMaster.has(i.empresaId || 'emp_vertex'));
+    } else {
+      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      base = base.filter((i) => (i.empresaId || 'emp_vertex') === empId);
+    }
+    if (usuarioLogado.role === 'vendedor') {
+      const cliIds = new Set(clientesFiltrados.map((c) => c.id));
+      base = base.filter(
+        (i) => cliIds.has(i.clienteId) || i.usuarioId === usuarioLogado.id
+      );
+    }
+    return base;
+  }, [interacoesCrm, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, clientesFiltrados]);
+
+  const regrasReguaFiltradas = useMemo(() => {
+    if (!usuarioLogado) return regrasRegua;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        return regrasRegua.filter((r) => r.empresaId === empresaFiltroMaster);
+      }
+      return regrasRegua;
+    }
+    if (isFinanceiroMaster) {
+      return regrasRegua.filter((r) => empresasEscopoFinanceiroMaster.has(r.empresaId));
+    }
+    const empId = usuarioLogado.empresaId || 'emp_vertex';
+    return regrasRegua.filter((r) => r.empresaId === empId);
+  }, [regrasRegua, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster]);
+
+  const disparosReguaFiltrados = useMemo(() => {
+    if (!usuarioLogado) return disparosRegua;
+    let base = disparosRegua;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        base = base.filter((d) => d.empresaId === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter((d) => empresasEscopoFinanceiroMaster.has(d.empresaId));
+    } else {
+      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      base = base.filter((d) => d.empresaId === empId);
+    }
+    if (usuarioLogado.role === 'vendedor') {
+      const cliIds = new Set(clientesFiltrados.map((c) => c.id));
+      const vendaIds = new Set(vendasFiltradas.map((v) => v.id));
+      const vNome = vendedorNomeEfetivo.trim().toLowerCase();
+      base = base.filter(
+        (d) =>
+          (d.clienteId && cliIds.has(d.clienteId)) ||
+          (d.vendaId && vendaIds.has(d.vendaId)) ||
+          (d.usuarioNome && d.usuarioNome.trim().toLowerCase() === vNome)
+      );
+    }
+    return base;
+  }, [disparosRegua, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, clientesFiltrados, vendasFiltradas, vendedorNomeEfetivo]);
+
+  const agendamentosFiltrados = useMemo(() => {
+    if (!usuarioLogado) return agendamentosCrm;
+    let base = agendamentosCrm;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        base = base.filter((a) => (a.empresaId || 'emp_vertex') === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter((a) => empresasEscopoFinanceiroMaster.has(a.empresaId || 'emp_vertex'));
+    } else {
+      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      base = base.filter((a) => (a.empresaId || 'emp_vertex') === empId);
+    }
+    if (usuarioLogado.role === 'vendedor') {
+      const cliIds = new Set(clientesFiltrados.map((c) => c.id));
+      const vNome = vendedorNomeEfetivo.trim().toLowerCase();
+      base = base.filter(
+        (a) =>
+          (vendedorIdEfetivo && a.vendedorId === vendedorIdEfetivo) ||
+          (a.vendedorNome && a.vendedorNome.trim().toLowerCase() === vNome) ||
+          (a.clienteId && cliIds.has(a.clienteId))
+      );
+    }
+    return base;
+  }, [
+    agendamentosCrm,
+    usuarioLogado,
+    empresaFiltroMaster,
+    canFilterCompany,
+    isFinanceiroMaster,
+    empresasEscopoFinanceiroMaster,
+    clientesFiltrados,
+    vendedorIdEfetivo,
+    vendedorNomeEfetivo,
+  ]);
+
+  const filaAutomacaoFiltrada = useMemo(() => {
+    if (!usuarioLogado) return filaAutomacaoCrm;
+    let base = filaAutomacaoCrm;
+    if (canFilterCompany) {
+      if (empresaFiltroMaster) {
+        base = base.filter((f) => (f.empresaId || 'emp_vertex') === empresaFiltroMaster);
+      }
+    } else if (isFinanceiroMaster) {
+      base = base.filter((f) => empresasEscopoFinanceiroMaster.has(f.empresaId || 'emp_vertex'));
+    } else {
+      const empId = usuarioLogado.empresaId || 'emp_vertex';
+      base = base.filter((f) => (f.empresaId || 'emp_vertex') === empId);
+    }
+    if (usuarioLogado.role === 'vendedor') {
+      const cliIds = new Set(clientesFiltrados.map((c) => c.id));
+      const oppIds = new Set(oportunidadesFiltradas.map((o) => o.id));
+      const agdIds = new Set(agendamentosFiltrados.map((a) => a.id));
+      base = base.filter(
+        (f) =>
+          (f.clienteId && cliIds.has(f.clienteId)) ||
+          (f.oportunidadeId && oppIds.has(f.oportunidadeId)) ||
+          (f.agendamentoId && agdIds.has(f.agendamentoId))
+      );
+    }
+    return base;
+  }, [
+    filaAutomacaoCrm,
+    usuarioLogado,
+    empresaFiltroMaster,
+    canFilterCompany,
+    isFinanceiroMaster,
+    empresasEscopoFinanceiroMaster,
+    clientesFiltrados,
+    oportunidadesFiltradas,
+    agendamentosFiltrados,
+  ]);
+
+  const badgeMeuDia = useMemo(() => {
+    const d = new Date();
+    const hojeStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    let totalUrgentes = 0;
+    let temAtrasadas = false;
+    tarefasFiltradas.forEach((t) => {
+      if (t.status === 'pendente' || t.status === 'em_andamento') {
+        if (t.dataVencimento < hojeStr) {
+          totalUrgentes += 1;
+          temAtrasadas = true;
+        } else if (t.dataVencimento === hojeStr) {
+          totalUrgentes += 1;
+        }
+      }
+    });
+    return { totalUrgentes, temAtrasadas };
+  }, [tarefasFiltradas]);
 
   const vendedoresFiltrados = useMemo(() => {
     if (!usuarioLogado) return vendedores;
@@ -403,17 +843,93 @@ function App() {
       if (empresaFiltroMaster) {
         base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaFiltroMaster);
       }
+    } else if (isFinanceiroMaster) {
+      base = base.filter(v => empresasEscopoFinanceiroMaster.has(v.empresaId || 'emp_vertex'));
     } else {
       const empId = usuarioLogado.empresaId || 'emp_vertex';
       base = base.filter(v => (v.empresaId || 'emp_vertex') === empId);
     }
-    if (usuarioLogado.role === 'vendedor' || usuarioLogado.vendedorId) {
-      const vId = usuarioLogado.vendedorId;
-      const vNome = usuarioLogado.nome.toLowerCase();
-      base = base.filter(v => (vId && v.id === vId) || v.nome?.toLowerCase() === vNome);
+    if (usuarioLogado.role === 'vendedor') {
+      const vNome = vendedorNomeEfetivo.trim().toLowerCase();
+      base = base.filter(
+        (v) =>
+          (vendedorIdEfetivo && v.id === vendedorIdEfetivo) ||
+          (v.nome && v.nome.trim().toLowerCase() === vNome)
+      );
     }
     return base;
-  }, [vendedores, usuarioLogado, empresaFiltroMaster, canFilterCompany]);
+  }, [vendedores, usuarioLogado, empresaFiltroMaster, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, vendedorIdEfetivo, vendedorNomeEfetivo]);
+
+  const administradorasFiltradas = useMemo(() => {
+    if (!usuarioLogado) return administradoras;
+    if (canFilterCompany) {
+      if (!empresaFiltroMaster) return administradoras;
+      const empSel = empresas.find((e) => e.id === empresaFiltroMaster);
+      return administradoras.filter(
+        (a) =>
+          a.empresaId === empresaFiltroMaster ||
+          !a.empresaId ||
+          Boolean(empSel?.empresaMaeId && a.empresaId === empSel.empresaMaeId)
+      );
+    }
+    if (isFinanceiroMaster) {
+      return administradoras.filter(
+        (a) =>
+          !a.empresaId ||
+          empresasEscopoFinanceiroMaster.has(a.empresaId) ||
+          Boolean(empresaAtual?.empresaMaeId && a.empresaId === empresaAtual.empresaMaeId)
+      );
+    }
+    const empId = usuarioLogado.empresaId || 'emp_vertex';
+    const empObj = empresas.find((e) => e.id === empId);
+    return administradoras.filter(
+      (a) =>
+        a.empresaId === empId ||
+        !a.empresaId ||
+        Boolean(empObj?.empresaMaeId && a.empresaId === empObj.empresaMaeId)
+    );
+  }, [administradoras, usuarioLogado, canFilterCompany, isFinanceiroMaster, empresasEscopoFinanceiroMaster, empresaAtual?.empresaMaeId, empresaFiltroMaster, empresas]);
+
+  const etapasFunilFiltradas = useMemo(() => {
+    if (!canFilterCompany || empresaFiltroMaster) {
+      return etapasFunil.filter(
+        (e) => (e.empresaId || 'emp_vertex') === empresaAtivaIdEfetiva
+      );
+    }
+    return etapasFunil;
+  }, [etapasFunil, canFilterCompany, empresaFiltroMaster, empresaAtivaIdEfetiva]);
+
+  const metricasPorEmpresa = useMemo(() => {
+    const mapa: Record<string, { regras: number; administradoras: number; vendas: number; vendedores: number }> = {};
+    const garantir = (empId: string) => {
+      if (!mapa[empId]) {
+        mapa[empId] = { regras: 0, administradoras: 0, vendas: 0, vendedores: 0 };
+      }
+      return mapa[empId];
+    };
+    empresas.forEach((emp) => {
+      garantir(emp.id);
+    });
+    regras.forEach((r) => {
+      garantir(r.empresaId || 'emp_vertex').regras += 1;
+    });
+    administradoras.forEach((a) => {
+      if (a.empresaId) {
+        garantir(a.empresaId).administradoras += 1;
+      } else if (empresas.length > 0) {
+        empresas.forEach((emp) => {
+          garantir(emp.id).administradoras += 1;
+        });
+      }
+    });
+    vendas.forEach((v) => {
+      garantir(v.empresaId || 'emp_vertex').vendas += 1;
+    });
+    vendedores.forEach((v) => {
+      garantir(v.empresaId || 'emp_vertex').vendedores += 1;
+    });
+    return mapa;
+  }, [empresas, regras, administradoras, vendas, vendedores]);
 
   // Helper para formatar data ISO YYYY-MM-DD
   const formatarDataISO = (d: Date) => {
@@ -439,42 +955,14 @@ function App() {
   });
 
   // Ciclos de faturamento (mês a mês)
-  const [ciclos, setCiclos] = useState<Record<string, [number, number]>>(() => {
+  const [ciclos] = useState<Record<string, [number, number]>>(() => {
     const saved = localStorage.getItem('apex_ciclos_faturamento');
     return saved ? JSON.parse(saved) : {
       'padrao': [10, 25]
     };
   });
 
-  // Estados temporários para os inputs de data antes do clique no botão Filtrar
-  const [tempDataInicio, setTempDataInicio] = useState<string>(() => {
-    const salvo = localStorage.getItem('apex_filtro_data_inicio');
-    if (salvo && salvo.length >= 10 && !salvo.includes('d')) return salvo;
-    const d = new Date();
-    return formatarDataISO(new Date(d.getFullYear(), d.getMonth(), 1));
-  });
-
-  const [tempDataFim, setTempDataFim] = useState<string>(() => {
-    const salvo = localStorage.getItem('apex_filtro_data_fim');
-    if (salvo && salvo.length >= 10 && !salvo.includes('d')) return salvo;
-    const d = new Date();
-    return formatarDataISO(new Date(d.getFullYear(), d.getMonth() + 1, 0));
-  });
-
-  const handleFiltrar = () => {
-    const ini = (tempDataInicio && tempDataInicio.length >= 10 && !tempDataInicio.includes('d')) ? tempDataInicio : '2026-08-01';
-    const fim = (tempDataFim && tempDataFim.length >= 10 && !tempDataFim.includes('d')) ? tempDataFim : '2026-08-31';
-    setDataInicio(ini);
-    setDataFim(fim);
-    setTempDataInicio(ini);
-    setTempDataFim(fim);
-    localStorage.setItem('apex_filtro_data_inicio', ini);
-    localStorage.setItem('apex_filtro_data_fim', fim);
-  };
-
   const handleAlterarPeriodoBarra = (ini: string, fim: string) => {
-    setTempDataInicio(ini);
-    setTempDataFim(fim);
     setDataInicio(ini);
     setDataFim(fim);
     localStorage.setItem('apex_filtro_data_inicio', ini);
@@ -586,7 +1074,60 @@ function App() {
         const vendasComEmpresa = vendasData.map(v => ({ ...v, empresaId: v.empresaId || 'emp_vertex' }));
         const { novasVendas } = await migrarDadosStatusRecebida(vendasComEmpresa, true);
         setVendas(novasVendas.map(v => ({ ...v, empresaId: v.empresaId || 'emp_vertex' })));
-        
+
+        // Carrega dados do Núcleo CRM (etapas, oportunidades, interações)
+        let empInicial = 'emp_vertex';
+        try {
+          const sessao = localStorage.getItem('apex_usuario_sessao');
+          if (sessao) {
+            empInicial = JSON.parse(sessao)?.empresaId || 'emp_vertex';
+          }
+        } catch { /* ignore */ }
+
+        const [
+          etapasRes,
+          oppsRes,
+          intsRes,
+          tarefasRes,
+          regrasReguaRes,
+          disparosRes,
+          agendamentosRes,
+          atendeconRes,
+          filaRes,
+        ] = await Promise.all([
+          garantirEtapasPadraoEmpresa(empInicial),
+          obterOportunidadesCrm(),
+          obterInteracoesCrm(),
+          obterTarefasCrm(),
+          garantirRegrasReguaEmpresa(empInicial),
+          obterDisparosReguaCrm(),
+          obterAgendamentosCrm(),
+          obterIntegracaoAtendeCon(empInicial),
+          obterFilaAutomacaoCrm(),
+        ]);
+        setEtapasFunil(etapasRes.etapas);
+        setOportunidadesCrm(oppsRes.oportunidades);
+        setInteracoesCrm(intsRes.interacoes);
+        setCrmModoLocal(
+          etapasRes.usandoLocal ||
+            oppsRes.usandoLocal ||
+            intsRes.usandoLocal ||
+            agendamentosRes.usandoLocal
+        );
+        setTarefasCrm(tarefasRes.tarefas);
+        setRegrasRegua(regrasReguaRes.regras);
+        setDisparosRegua(disparosRes.disparos);
+        setAgendamentosCrm(agendamentosRes.agendamentos);
+        setIntegracaoAtendeCon(atendeconRes.config);
+        setFilaAutomacaoCrm(filaRes.fila);
+        setReguaModoLocal(
+          tarefasRes.usandoLocal ||
+            regrasReguaRes.usandoLocal ||
+            disparosRes.usandoLocal ||
+            atendeconRes.usandoLocal ||
+            filaRes.usandoLocal
+        );
+
         setStatusSincronizacao('sincronizado');
       } catch (err) {
         console.error('Erro ao conectar ao Supabase, mantendo dados locais:', err);
@@ -613,6 +1154,36 @@ function App() {
     carregarDadosSupabase();
   }, []);
 
+  // Sincroniza configuração AtendeCon, regras (pós-venda + funil), etapas, agendamentos e fila ao trocar usuário/empresa ativa
+  const usuarioLogadoId = usuarioLogado?.id;
+  useEffect(() => {
+    if (!usuarioLogadoId || !empresaAtivaIdEfetiva) return;
+    let cancelado = false;
+    const sincronizarEmpresaAtivaCrm = async () => {
+      try {
+        const [etapasRes, regrasRes, atendeconRes, agendamentosRes, filaRes] = await Promise.all([
+          garantirEtapasPadraoEmpresa(empresaAtivaIdEfetiva),
+          garantirRegrasReguaEmpresa(empresaAtivaIdEfetiva),
+          obterIntegracaoAtendeCon(empresaAtivaIdEfetiva),
+          obterAgendamentosCrm(),
+          obterFilaAutomacaoCrm(),
+        ]);
+        if (cancelado) return;
+        setEtapasFunil(etapasRes.etapas);
+        setRegrasRegua(regrasRes.regras);
+        setIntegracaoAtendeCon(atendeconRes.config);
+        setAgendamentosCrm(agendamentosRes.agendamentos);
+        setFilaAutomacaoCrm(filaRes.fila);
+      } catch (err) {
+        console.warn('Aviso ao sincronizar CRM da empresa ativa:', err);
+      }
+    };
+    sincronizarEmpresaAtivaCrm();
+    return () => {
+      cancelado = true;
+    };
+  }, [usuarioLogadoId, empresaAtivaIdEfetiva]);
+
   // Persistência local
   useEffect(() => {
     localStorage.setItem('apex_regras_master', JSON.stringify(regras));
@@ -632,33 +1203,146 @@ function App() {
 
   useEffect(() => {
     localStorage.setItem('apex_dark_mode', String(darkMode));
+    document.body.classList.toggle('dark-mode-active', darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
     localStorage.setItem('apex_ciclos_faturamento', JSON.stringify(ciclos));
   }, [ciclos]);
 
-  // Redireciona automaticamente o vendedor para a aba de vendas ao logar
+  const navPermissions = useMemo(
+    () => ({
+      role: usuarioLogado?.role,
+      podeVerFinanceiro,
+      podeVerAbaRepasse,
+      podeVerConciliacaoPdf,
+      podeVerConfiguracoes,
+    }),
+    [usuarioLogado?.role, podeVerFinanceiro, podeVerAbaRepasse, podeVerConciliacaoPdf, podeVerConfiguracoes]
+  );
+
+  const navegarPara = useCallback(
+    (view: NavViewId, clienteId?: string | null) => {
+      const destino = isViewAllowed(view, navPermissions)
+        ? view
+        : getDefaultView(usuarioLogado?.role);
+      setAbaAtiva(destino);
+      if (clienteId !== undefined && !isSuperMaster && isViewAllowed('clientes', navPermissions)) {
+        setCliente360Id(clienteId);
+      } else if (destino !== 'clientes') {
+        setCliente360Id(null);
+      }
+      const nextHash = buildHashRoute(destino, clienteId || undefined);
+      if (window.location.hash !== nextHash) {
+        window.location.hash = nextHash;
+      }
+    },
+    [navPermissions, usuarioLogado?.role, isSuperMaster]
+  );
+
+  // Sincroniza hashchange (botão Voltar / deep-link) e garante guarda de permissão ao logar
   useEffect(() => {
-    if (usuarioLogado?.role === 'vendedor') {
-      setAbaAtiva('vendas');
+    const syncFromHash = () => {
+      const parsed = parseHashRoute(window.location.hash);
+      const permitida = isViewAllowed(parsed.view, navPermissions)
+        ? parsed.view
+        : getDefaultView(usuarioLogado?.role);
+      setAbaAtiva(permitida);
+      setCliente360Id(
+        !isSuperMaster && isViewAllowed('clientes', navPermissions)
+          ? (parsed.clienteId ?? null)
+          : null
+      );
+    };
+
+    if (usuarioLogado) {
+      syncFromHash();
     }
-  }, [usuarioLogado]);
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [usuarioLogado, navPermissions, isSuperMaster]);
+
+  // Quando Super Admin entra no sistema (login ou restauração de sessão), direciona para Configurações > Tenants (Empresas)
+  const prevSuperMasterUserRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (isSuperMaster && usuarioLogado?.id) {
+      if (prevSuperMasterUserRef.current !== usuarioLogado.id) {
+        prevSuperMasterUserRef.current = usuarioLogado.id;
+        setAbaAtiva('configuracoes');
+        setSubAbaAtiva('empresas');
+        const targetHash = buildHashRoute('configuracoes');
+        if (window.location.hash !== targetHash) {
+          window.location.hash = targetHash;
+        }
+      }
+    } else {
+      prevSuperMasterUserRef.current = null;
+    }
+  }, [isSuperMaster, usuarioLogado?.id]);
+
+  const abrirCliente360PorIdOuNome = useCallback(
+    (clienteId?: string, clienteNome?: string) => {
+      let alvo: Cliente | undefined;
+      if (clienteId) {
+        alvo = clientesFiltrados.find((c) => c.id === clienteId);
+      }
+      if (!alvo && clienteNome) {
+        const nomeNorm = clienteNome.trim().toLowerCase();
+        alvo = clientesFiltrados.find((c) => c.nome.trim().toLowerCase() === nomeNorm);
+      }
+      if (alvo) {
+        setCliente360Id(alvo.id);
+      } else {
+        mostrarSnackbar('Cliente não localizado na base filtrada desta empresa.', 'warning');
+      }
+    },
+    [clientesFiltrados, mostrarSnackbar]
+  );
+
+  const cliente360Selecionado = useMemo(
+    () => (cliente360Id ? clientesFiltrados.find((c) => c.id === cliente360Id) || null : null),
+    [cliente360Id, clientesFiltrados]
+  );
 
 
 
   // Ações de Clientes
   const handleAdicionarCliente = (cliente: Cliente) => {
-    setClientes(prev => [...prev, cliente]);
-    salvarClienteSupabase(cliente).catch(err => console.error('Erro ao salvar cliente:', err));
+    const empId = canFilterCompany
+      ? (cliente.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+      : (usuarioLogado?.empresaId || 'emp_vertex');
+    const clienteAjustado: Cliente = {
+      ...cliente,
+      empresaId: empId,
+      vendedorId:
+        usuarioLogado?.role === 'vendedor'
+          ? (vendedorIdEfetivo || cliente.vendedorId)
+          : cliente.vendedorId,
+    };
+    setClientes(prev => [...prev, clienteAjustado]);
+    salvarClienteSupabase(clienteAjustado).catch(err => console.error('Erro ao salvar cliente:', err));
   };
 
   const handleAtualizarCliente = (cliente: Cliente) => {
-    setClientes(prev => prev.map(c => c.id === cliente.id ? cliente : c));
-    salvarClienteSupabase(cliente).catch(err => console.error('Erro ao atualizar cliente:', err));
+    const empId = canFilterCompany
+      ? (cliente.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+      : (usuarioLogado?.empresaId || 'emp_vertex');
+    const clienteAjustado: Cliente = {
+      ...cliente,
+      empresaId: empId,
+      vendedorId:
+        usuarioLogado?.role === 'vendedor'
+          ? (vendedorIdEfetivo || cliente.vendedorId)
+          : cliente.vendedorId,
+    };
+    setClientes(prev => prev.map(c => c.id === clienteAjustado.id ? clienteAjustado : c));
+    salvarClienteSupabase(clienteAjustado).catch(err => console.error('Erro ao atualizar cliente:', err));
     
     // Propagar mudança de nome para as vendas
     setVendas(prev => {
       const novasVendas = prev.map(v => {
-        if (v.clienteId === cliente.id && v.cliente !== cliente.nome) {
-          const vendaAtualizada = { ...v, cliente: cliente.nome };
+        if (v.clienteId === clienteAjustado.id && v.cliente !== clienteAjustado.nome) {
+          const vendaAtualizada = { ...v, cliente: clienteAjustado.nome };
           salvarVendaSupabase(vendaAtualizada).catch(err => console.error('Erro atualizar venda:', err));
           return vendaAtualizada;
         }
@@ -677,7 +1361,8 @@ function App() {
   const handleAdicionarRegra = (novaRegra: Omit<RegraMaster, 'id'>) => {
     const regra: RegraMaster = {
       ...novaRegra,
-      id: `r_${Date.now()}`
+      id: `r_${Date.now()}`,
+      empresaId: isSuperMaster ? novaRegra.empresaId : (usuarioLogado?.empresaId || 'emp_vertex'),
     };
     setRegras((prev) => [...prev, regra]);
     salvarRegraSupabase(regra).catch((err) => console.error('Erro Supabase Regras:', err));
@@ -750,7 +1435,7 @@ function App() {
   };
 
   const handleRecalcularTudo = async () => {
-    if (!window.confirm("Deseja recalcular TODAS as comissões de todas as vendas e salvar no banco?")) return;
+    setConfirmRecalcularOpen(false);
     try {
       const novasVendas = await Promise.all(
         vendas.map(async (venda) => {
@@ -775,10 +1460,10 @@ function App() {
         })
       );
       setVendas(novasVendas);
-      alert("Comissões recalculadas com sucesso!");
+      mostrarSnackbar('Comissões recalculadas com sucesso!', 'success');
     } catch (err) {
       console.error(err);
-      alert("Erro ao recalcular.");
+      mostrarSnackbar('Erro ao recalcular comissões.', 'error');
     }
   };
 
@@ -787,15 +1472,857 @@ function App() {
     excluirRegraSupabase(id).catch((err) => console.error('Erro Supabase Regras (Exclusão):', err));
   };
 
+  // Ações CRM (Oportunidades e Interações)
+  const handleSalvarOportunidade = useCallback(
+    (op: CrmOportunidade) => {
+      const agora = new Date().toISOString();
+      const empId = canFilterCompany
+        ? (op.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+        : (usuarioLogado?.empresaId || 'emp_vertex');
+      const ehVendedor = usuarioLogado?.role === 'vendedor';
+      const opComTimestamp: CrmOportunidade = {
+        ...op,
+        empresaId: empId,
+        vendedorId: ehVendedor ? (vendedorIdEfetivo || op.vendedorId) : op.vendedorId,
+        vendedorNome: ehVendedor ? (vendedorNomeEfetivo || op.vendedorNome) : op.vendedorNome,
+        etapaAlteradaEm: op.etapaAlteradaEm || agora,
+        createdAt: op.createdAt || agora,
+        updatedAt: agora,
+      };
+      setOportunidadesCrm((prev) => {
+        const idx = prev.findIndex((o) => o.id === opComTimestamp.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = opComTimestamp;
+          return copy;
+        }
+        return [opComTimestamp, ...prev];
+      });
+      salvarOportunidadeCrm(opComTimestamp).catch((err) =>
+        console.error('Erro ao salvar oportunidade CRM:', err)
+      );
+    },
+    [canFilterCompany, empresaFiltroMaster, usuarioLogado?.empresaId, usuarioLogado?.role, vendedorIdEfetivo, vendedorNomeEfetivo]
+  );
+
+  const handleExcluirOportunidade = useCallback(
+    (id: string) => {
+      setOportunidadesCrm((prev) => prev.filter((o) => o.id !== id));
+      excluirOportunidadeCrm(id).catch((err) =>
+        console.error('Erro ao excluir oportunidade CRM:', err)
+      );
+      mostrarSnackbar('Oportunidade removida do pipeline.', 'info');
+    },
+    [mostrarSnackbar]
+  );
+
+  const handleAdicionarInteracao = useCallback((interacao: CrmInteracao) => {
+    const agora = new Date().toISOString();
+    const registro: CrmInteracao = {
+      ...interacao,
+      ocorridoEm: interacao.ocorridoEm || agora,
+      createdAt: interacao.createdAt || agora,
+    };
+    setInteracoesCrm((prev) => [registro, ...prev]);
+    salvarInteracaoCrm(registro).catch((err) =>
+      console.error('Erro ao salvar interação CRM:', err)
+    );
+  }, []);
+
+  // Ações Fase 3 (Tarefas / Meu Dia e Régua Pós-Venda)
+  const handleSalvarTarefa = useCallback(
+    (tarefa: CrmTarefa) => {
+      const agora = new Date().toISOString();
+      const empId = canFilterCompany
+        ? (tarefa.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+        : (usuarioLogado?.empresaId || 'emp_vertex');
+      const ehVendedor = usuarioLogado?.role === 'vendedor';
+      const registro: CrmTarefa = {
+        ...tarefa,
+        empresaId: empId,
+        responsavelId: ehVendedor
+          ? (vendedorIdEfetivo || usuarioLogado?.id || tarefa.responsavelId)
+          : tarefa.responsavelId,
+        responsavelNome: ehVendedor
+          ? (vendedorNomeEfetivo || tarefa.responsavelNome)
+          : tarefa.responsavelNome,
+        createdAt: tarefa.createdAt || agora,
+        updatedAt: agora,
+      };
+      setTarefasCrm((prev) => {
+        if (registro.chaveDeduplicacao && (registro.status === 'pendente' || registro.status === 'em_andamento')) {
+          const dup = prev.find(
+            (t) =>
+              t.id !== registro.id &&
+              t.empresaId === registro.empresaId &&
+              t.chaveDeduplicacao === registro.chaveDeduplicacao &&
+              (t.status === 'pendente' || t.status === 'em_andamento')
+          );
+          if (dup) return prev;
+        }
+        const idx = prev.findIndex((t) => t.id === registro.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = registro;
+          return copy;
+        }
+        return [registro, ...prev];
+      });
+      salvarTarefaCrm(registro).catch((err) =>
+        console.error('Erro ao salvar tarefa CRM:', err)
+      );
+    },
+    [canFilterCompany, empresaFiltroMaster, usuarioLogado?.empresaId, usuarioLogado?.role, usuarioLogado?.id, vendedorIdEfetivo, vendedorNomeEfetivo]
+  );
+
+  const handleConcluirTarefa = useCallback(
+    (tarefa: CrmTarefa) => {
+      const vaiConcluir = tarefa.status !== 'concluida';
+      const agora = new Date().toISOString();
+      const atualizada: CrmTarefa = {
+        ...tarefa,
+        status: vaiConcluir ? 'concluida' : 'pendente',
+        concluidaEm: vaiConcluir ? agora : undefined,
+        updatedAt: agora,
+      };
+      setTarefasCrm((prev) => prev.map((t) => (t.id === atualizada.id ? atualizada : t)));
+      salvarTarefaCrm(atualizada).catch((err) =>
+        console.error('Erro ao concluir tarefa CRM:', err)
+      );
+
+      if (vaiConcluir && atualizada.clienteId) {
+        handleAdicionarInteracao({
+          id: `int_tsk_${Date.now()}`,
+          empresaId: atualizada.empresaId,
+          clienteId: atualizada.clienteId,
+          oportunidadeId: atualizada.oportunidadeId,
+          vendaId: atualizada.vendaId,
+          usuarioId: usuarioLogado?.id,
+          usuarioNome: usuarioLogado?.nome || atualizada.responsavelNome,
+          tipo: atualizada.tipo === 'whatsapp' ? 'whatsapp' : atualizada.tipo === 'ligacao' ? 'ligacao' : 'nota',
+          direcao: 'saida',
+          resumo: `Tarefa concluída: ${atualizada.titulo}`,
+          detalhes: atualizada.descricao,
+          ocorridoEm: agora,
+        });
+      }
+      mostrarSnackbar(
+        vaiConcluir ? 'Tarefa concluída e registrada na timeline!' : 'Tarefa reaberta.',
+        vaiConcluir ? 'success' : 'info'
+      );
+    },
+    [handleAdicionarInteracao, mostrarSnackbar, usuarioLogado?.id, usuarioLogado?.nome]
+  );
+
+  const handleExcluirTarefa = useCallback((id: string) => {
+    setTarefasCrm((prev) => prev.filter((t) => t.id !== id));
+    excluirTarefaCrm(id).catch((err) =>
+      console.error('Erro ao excluir tarefa CRM:', err)
+    );
+  }, []);
+
+  const handleSalvarRegraRegua = useCallback((regra: CrmRegraAutomacao) => {
+    const agora = new Date().toISOString();
+    const registro: CrmRegraAutomacao = { ...regra, updatedAt: agora };
+    setRegrasRegua((prev) => {
+      const idx = prev.findIndex((r) => r.id === registro.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = registro;
+        return copy;
+      }
+      return [...prev, registro];
+    });
+    salvarRegraReguaCrm(registro).catch((err) =>
+      console.error('Erro ao salvar regra da régua:', err)
+    );
+  }, []);
+
+  const handleExcluirRegraRegua = useCallback((id: string) => {
+    setRegrasRegua((prev) => prev.filter((r) => r.id !== id));
+    excluirRegraReguaCrm(id).catch((err) =>
+      console.error('Erro ao excluir regra da régua:', err)
+    );
+    mostrarSnackbar('Regra de automação excluída.', 'info');
+  }, [mostrarSnackbar]);
+
+  const handleRegistrarDisparoRegua = useCallback((disparo: CrmReguaDisparo) => {
+    setDisparosRegua((prev) => [disparo, ...prev].slice(0, 200));
+    salvarDisparoReguaCrm(disparo).catch((err) =>
+      console.error('Erro ao salvar disparo da régua:', err)
+    );
+  }, []);
+
+  // Ações Fase 2 & 3 (Agendamentos, Integração AtendeCon e Automação do Funil)
+  const handleSalvarAgendamento = useCallback(
+    (ag: CrmAgendamento) => {
+      const agora = new Date().toISOString();
+      const empId = canFilterCompany
+        ? (empresaFiltroMaster || ag.empresaId || usuarioLogado?.empresaId || 'emp_vertex')
+        : (usuarioLogado?.empresaId || 'emp_vertex');
+      const ehVendedor = usuarioLogado?.role === 'vendedor';
+      const registro: CrmAgendamento = {
+        ...ag,
+        empresaId: empId,
+        vendedorId: ehVendedor ? (vendedorIdEfetivo || ag.vendedorId) : ag.vendedorId,
+        vendedorNome: ehVendedor ? (vendedorNomeEfetivo || ag.vendedorNome) : ag.vendedorNome,
+        createdAt: ag.createdAt || agora,
+        updatedAt: agora,
+      };
+      setAgendamentosCrm((prev) => {
+        const idx = prev.findIndex((a) => a.id === registro.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = registro;
+          return copy;
+        }
+        return [registro, ...prev];
+      });
+      salvarAgendamentoCrm(registro).catch((err) =>
+        console.error('Erro ao salvar agendamento CRM:', err)
+      );
+    },
+    [
+      canFilterCompany,
+      empresaFiltroMaster,
+      usuarioLogado?.empresaId,
+      usuarioLogado?.role,
+      vendedorIdEfetivo,
+      vendedorNomeEfetivo,
+    ]
+  );
+
+  const handleExcluirAgendamento = useCallback((id: string) => {
+    setAgendamentosCrm((prev) => prev.filter((a) => a.id !== id));
+    excluirAgendamentoCrm(id).catch((err) =>
+      console.error('Erro ao excluir agendamento CRM:', err)
+    );
+  }, []);
+
+  const handleSalvarIntegracaoAtendeCon = useCallback(
+    (config: CrmIntegracaoAtendeCon) => {
+      const registro: CrmIntegracaoAtendeCon = {
+        ...config,
+        empresaId: config.empresaId || empresaAtivaIdEfetiva,
+        updatedAt: new Date().toISOString(),
+      };
+      setIntegracaoAtendeCon(registro);
+      salvarIntegracaoAtendeCon(registro).catch((err) =>
+        console.error('Erro ao salvar integração AtendeCon:', err)
+      );
+      mostrarSnackbar('Configuração WhatsApp / AtendeCon salva com sucesso!', 'success');
+    },
+    [empresaAtivaIdEfetiva, mostrarSnackbar]
+  );
+
+  const processarNovosItensFilaAutomacao = useCallback(
+    async (novosItens: CrmAutomacaoFilaItem[]): Promise<{ enviados: number; enfileirados: number; erros: number }> => {
+      if (empresaAtivaObj?.ativo === false) return { enviados: 0, enfileirados: 0, erros: 0 };
+      if (novosItens.length === 0) return { enviados: 0, enfileirados: 0, erros: 0 };
+
+      let enviados = 0;
+      let enfileirados = 0;
+      let erros = 0;
+
+      for (const item of novosItens) {
+        const empresaItemObj = empresas.find((e) => e.id === (item.empresaId || empresaAtivaIdEfetiva));
+        if (empresaItemObj?.ativo === false) continue;
+
+        const digitosFone = (item.telefone || '').replace(/\D/g, '');
+        const podeAutoDisparar =
+          item.modoEnvio === 'automatico' &&
+          Boolean(integracaoAtendeCon?.ativo) &&
+          estaDentroHorarioComercial(integracaoAtendeCon) &&
+          digitosFone.length >= 10;
+
+        if (podeAutoDisparar && integracaoAtendeCon) {
+          const res = await dispararMensagemAtendeCon(integracaoAtendeCon, {
+            telefone: item.telefone || '',
+            mensagem: item.mensagem,
+            clienteNome: item.clienteNome,
+            metadata: {
+              regraCodigo: item.regraCodigo,
+              oportunidadeId: item.oportunidadeId,
+              agendamentoId: item.agendamentoId,
+              clienteId: item.clienteId,
+              escopo: item.escopo,
+            },
+          });
+          const agora = new Date().toISOString();
+          const itemFinal: CrmAutomacaoFilaItem = {
+            ...item,
+            status: res.ok ? 'enviado' : 'erro',
+            enviadoEm: res.ok ? agora : undefined,
+            erroDetalhe: res.ok ? undefined : res.resposta,
+          };
+
+          setFilaAutomacaoCrm((prev) => {
+            const idx = prev.findIndex(
+              (f) =>
+                f.id === itemFinal.id ||
+                (itemFinal.chaveDeduplicacao && f.chaveDeduplicacao === itemFinal.chaveDeduplicacao)
+            );
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = itemFinal;
+              return copy;
+            }
+            return [itemFinal, ...prev].slice(0, 300);
+          });
+          salvarItemFilaAutomacaoCrm(itemFinal).catch((err) =>
+            console.error('Erro ao salvar item fila automação:', err)
+          );
+
+          handleRegistrarDisparoRegua({
+            id: `dsp_auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            empresaId: item.empresaId,
+            regraCodigo: item.regraCodigo,
+            clienteId: item.clienteId,
+            clienteNome: item.clienteNome,
+            oportunidadeId: item.oportunidadeId,
+            telefone: item.telefone,
+            canal: integracaoAtendeCon.provedor === 'n8n' ? 'n8n_webhook' : 'whatsapp_web',
+            provedor: integracaoAtendeCon.provedor,
+            externalMessageId: res.externalMessageId,
+            mensagem: item.mensagem,
+            status: res.ok ? 'enviado' : 'erro',
+            respostaWebhook: res.resposta,
+            usuarioNome: usuarioLogado?.nome || 'Automação AtendeCon',
+            disparadoEm: agora,
+          });
+
+          if (res.ok) {
+            enviados += 1;
+            if (item.clienteId) {
+              handleAdicionarInteracao({
+                id: `int_atendecon_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                empresaId: item.empresaId,
+                clienteId: item.clienteId,
+                oportunidadeId: item.oportunidadeId,
+                usuarioId: usuarioLogado?.id,
+                usuarioNome: usuarioLogado?.nome || 'Automação AtendeCon',
+                tipo: 'whatsapp',
+                direcao: 'saida',
+                resumo: `Automação WhatsApp (${item.regraCodigo}) enviada via ${integracaoAtendeCon.provedor.toUpperCase()}`,
+                detalhes: item.mensagem,
+                ocorridoEm: agora,
+              });
+            }
+          } else {
+            erros += 1;
+          }
+        } else {
+          const itemPendente: CrmAutomacaoFilaItem = {
+            ...item,
+            status: 'pendente',
+          };
+          setFilaAutomacaoCrm((prev) => {
+            const dup = prev.some(
+              (f) =>
+                f.id === itemPendente.id ||
+                (itemPendente.chaveDeduplicacao && f.chaveDeduplicacao === itemPendente.chaveDeduplicacao)
+            );
+            if (dup) return prev;
+            return [itemPendente, ...prev].slice(0, 300);
+          });
+          salvarItemFilaAutomacaoCrm(itemPendente).catch((err) =>
+            console.error('Erro ao salvar item pendente fila automação:', err)
+          );
+          enfileirados += 1;
+        }
+      }
+
+      return { enviados, enfileirados, erros };
+    },
+    [
+      empresaAtivaObj?.ativo,
+      empresas,
+      empresaAtivaIdEfetiva,
+      integracaoAtendeCon,
+      handleRegistrarDisparoRegua,
+      handleAdicionarInteracao,
+      usuarioLogado?.id,
+      usuarioLogado?.nome,
+    ]
+  );
+
+  const dispararAutomacaoEntradaEtapa = useCallback(
+    async (op: CrmOportunidade, etapaAnteriorId?: string, clienteExtra?: Cliente) => {
+      if (etapaAnteriorId && etapaAnteriorId === op.etapaId) return;
+      if (op.status !== 'aberta') return;
+
+      const empId = op.empresaId || empresaAtivaIdEfetiva;
+      const empresaAlvoObj = empresas.find((e) => e.id === empId);
+      if (empresaAtivaObj?.ativo === false || empresaAlvoObj?.ativo === false) return;
+      const opAvaliada: CrmOportunidade = {
+        ...op,
+        empresaId: empId,
+        etapaAlteradaEm: op.etapaAlteradaEm || new Date().toISOString(),
+      };
+      const listaClientes =
+        clienteExtra && !clientes.some((c) => c.id === clienteExtra.id)
+          ? [clienteExtra, ...clientes]
+          : clientes;
+
+      const novosItens = avaliarGatilhosFunilParaFila({
+        empresaId: empId,
+        regras: regrasRegua.filter((r) => r.gatilho === 'etapa_entrou'),
+        oportunidades: [opAvaliada],
+        etapas: etapasFunil,
+        clientes: listaClientes,
+        agendamentos: [],
+        filaExistente: filaAutomacaoCrm,
+        configAtendeCon: integracaoAtendeCon,
+      });
+
+      if (novosItens.length === 0) return;
+
+      const { enviados, enfileirados, erros } = await processarNovosItensFilaAutomacao(novosItens);
+      if (enviados > 0) {
+        mostrarSnackbar(
+          `${enviados} mensagem(ns) de automação disparada(s) automaticamente via WhatsApp!`,
+          'success'
+        );
+      } else if (enfileirados > 0) {
+        mostrarSnackbar(
+          `${enfileirados} follow-up(s) aguardando aprovação em Tarefas & Follow-ups.`,
+          'info'
+        );
+      } else if (erros > 0) {
+        mostrarSnackbar(
+          `Erro no envio automático de ${erros} mensagem(ns). Revise na fila em Tarefas & Follow-ups.`,
+          'warning'
+        );
+      }
+    },
+    [
+      empresaAtivaIdEfetiva,
+      empresaAtivaObj?.ativo,
+      empresas,
+      clientes,
+      regrasRegua,
+      etapasFunil,
+      filaAutomacaoCrm,
+      integracaoAtendeCon,
+      processarNovosItensFilaAutomacao,
+      mostrarSnackbar,
+    ]
+  );
+
+  const handleOportunidadeMudouEtapa = useCallback(
+    (op: CrmOportunidade, etapaAnteriorId?: string) => {
+      void dispararAutomacaoEntradaEtapa(op, etapaAnteriorId);
+    },
+    [dispararAutomacaoEntradaEtapa]
+  );
+
+  const handleCriarOportunidadeRapida = useCallback(
+    (dados: { cliente: Cliente; segmento: SegmentoType; valorCreditoEstimado: number }) => {
+      const { cliente, segmento, valorCreditoEstimado } = dados;
+      const agora = new Date().toISOString();
+      const empId = canFilterCompany
+        ? (cliente.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+        : (usuarioLogado?.empresaId || 'emp_vertex');
+
+      const etapasEmpresa = etapasFunil
+        .filter((e) => e.empresaId === empId && e.tipo === 'aberto')
+        .sort((a, b) => a.ordem - b.ordem);
+      const primeiraEtapa =
+        etapasEmpresa[0] ||
+        etapasFunil
+          .filter((e) => e.tipo === 'aberto')
+          .sort((a, b) => a.ordem - b.ordem)[0] ||
+        etapasFunil[0];
+
+      const ehVendedor = usuarioLogado?.role === 'vendedor';
+      const vendId = ehVendedor ? (vendedorIdEfetivo || cliente.vendedorId) : cliente.vendedorId;
+      const vendObj = vendId ? vendedores.find((v) => v.id === vendId) : undefined;
+      const vendNome = ehVendedor
+        ? (vendedorNomeEfetivo || vendObj?.nome)
+        : vendObj?.nome;
+
+      const novaOp: CrmOportunidade = {
+        id: `opp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        empresaId: empId,
+        clienteId: cliente.id,
+        clienteNome: cliente.nome,
+        vendedorId: vendId,
+        vendedorNome: vendNome,
+        etapaId: primeiraEtapa?.id || `etp_${empId}_1`,
+        titulo: `${segmento} — ${cliente.nome}`,
+        segmento,
+        valorCreditoEstimado: valorCreditoEstimado || 0,
+        probabilidade: 15,
+        temperatura: cliente.temperatura || 'morno',
+        origem: cliente.origem || 'Manual',
+        status: 'aberta',
+        etapaAlteradaEm: agora,
+        createdAt: agora,
+        updatedAt: agora,
+      };
+
+      handleSalvarOportunidade(novaOp);
+      mostrarSnackbar(
+        `Oportunidade aberta em "${primeiraEtapa?.nome || 'Novo Lead'}" para ${cliente.nome}!`,
+        'success'
+      );
+      void dispararAutomacaoEntradaEtapa(novaOp, undefined, cliente);
+    },
+    [
+      canFilterCompany,
+      empresaFiltroMaster,
+      usuarioLogado?.empresaId,
+      usuarioLogado?.role,
+      etapasFunil,
+      vendedorIdEfetivo,
+      vendedorNomeEfetivo,
+      vendedores,
+      handleSalvarOportunidade,
+      mostrarSnackbar,
+      dispararAutomacaoEntradaEtapa,
+    ]
+  );
+
+  const handleRegistrarComparecimento = useCallback(
+    (ag: CrmAgendamento) => {
+      const agora = ag.realizadoEm || new Date().toISOString();
+      if (ag.clienteId) {
+        handleAdicionarInteracao({
+          id: `int_cmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          empresaId: ag.empresaId || empresaAtivaIdEfetiva,
+          clienteId: ag.clienteId,
+          oportunidadeId: ag.oportunidadeId,
+          usuarioId: usuarioLogado?.id,
+          usuarioNome: usuarioLogado?.nome || ag.vendedorNome,
+          tipo: 'reuniao',
+          direcao: 'interno',
+          resumo: `Compareceu ao atendimento: ${ag.titulo}`,
+          detalhes: `${ag.modalidade === 'presencial' ? 'Presencial' : 'Online'}${ag.primeiroAtendimento ? ' · 1º Atendimento' : ''}${ag.localOuObs ? ` · ${ag.localOuObs}` : ''}`,
+          modalidadeAtendimento: ag.modalidade,
+          primeiroAtendimento: Boolean(ag.primeiroAtendimento),
+          statusComparecimento: 'compareceu',
+          ocorridoEm: agora,
+        });
+      }
+      mostrarSnackbar(
+        `Comparecimento registrado para ${ag.clienteNome || ag.titulo} na Timeline 360°!`,
+        'success'
+      );
+    },
+    [
+      handleAdicionarInteracao,
+      empresaAtivaIdEfetiva,
+      usuarioLogado?.id,
+      usuarioLogado?.nome,
+      mostrarSnackbar,
+    ]
+  );
+
+  const handleRegistrarNaoComparecimento = useCallback(
+    (ag: CrmAgendamento) => {
+      const agora = new Date().toISOString();
+      const empId = ag.empresaId || empresaAtivaIdEfetiva;
+      if (ag.clienteId) {
+        handleAdicionarInteracao({
+          id: `int_nocmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          empresaId: empId,
+          clienteId: ag.clienteId,
+          oportunidadeId: ag.oportunidadeId,
+          usuarioId: usuarioLogado?.id,
+          usuarioNome: usuarioLogado?.nome || ag.vendedorNome,
+          tipo: 'reuniao',
+          direcao: 'interno',
+          resumo: `Não compareceu ao atendimento: ${ag.titulo}`,
+          detalhes: `${ag.modalidade === 'presencial' ? 'Presencial' : 'Online'}${ag.primeiroAtendimento ? ' · 1º Atendimento' : ''}${ag.localOuObs ? ` · ${ag.localOuObs}` : ''}`,
+          modalidadeAtendimento: ag.modalidade,
+          primeiroAtendimento: Boolean(ag.primeiroAtendimento),
+          statusComparecimento: 'nao_compareceu',
+          ocorridoEm: agora,
+        });
+      }
+
+      const empresaAlvoObj = empresas.find((e) => e.id === empId);
+      if (empresaAtivaObj?.ativo === false || empresaAlvoObj?.ativo === false) {
+        mostrarSnackbar(
+          `Não comparecimento registrado para ${ag.clienteNome || ag.titulo} na Timeline 360°.`,
+          'warning'
+        );
+        return;
+      }
+
+      const agNoShow: CrmAgendamento = {
+        ...ag,
+        empresaId: empId,
+        status: 'nao_compareceu',
+        updatedAt: agora,
+      };
+      const novosItens = avaliarGatilhosFunilParaFila({
+        empresaId: empId,
+        regras: regrasRegua.filter((r) => r.gatilho === 'agendamento_nao_compareceu'),
+        oportunidades: [],
+        etapas: etapasFunil,
+        clientes,
+        agendamentos: [agNoShow],
+        filaExistente: filaAutomacaoCrm,
+        configAtendeCon: integracaoAtendeCon,
+      });
+
+      if (novosItens.length > 0) {
+        void processarNovosItensFilaAutomacao(novosItens).then(({ enviados, enfileirados, erros }) => {
+          if (enviados > 0) {
+            mostrarSnackbar(
+              `No-show registrado e mensagem de remarcação enviada automaticamente para ${ag.clienteNome || ag.titulo}!`,
+              'success'
+            );
+          } else if (enfileirados > 0) {
+            mostrarSnackbar(
+              `No-show registrado! Follow-up de remarcação adicionado à fila em Tarefas & Follow-ups.`,
+              'warning'
+            );
+          } else if (erros > 0) {
+            mostrarSnackbar(
+              `No-show registrado, mas houve falha no envio automático. Revise a fila em Tarefas & Follow-ups.`,
+              'warning'
+            );
+          }
+        });
+      } else {
+        mostrarSnackbar(
+          `Não comparecimento registrado para ${ag.clienteNome || ag.titulo} na Timeline 360°.`,
+          'warning'
+        );
+      }
+    },
+    [
+      empresaAtivaIdEfetiva,
+      empresaAtivaObj?.ativo,
+      empresas,
+      handleAdicionarInteracao,
+      usuarioLogado?.id,
+      usuarioLogado?.nome,
+      regrasRegua,
+      etapasFunil,
+      clientes,
+      filaAutomacaoCrm,
+      integracaoAtendeCon,
+      processarNovosItensFilaAutomacao,
+      mostrarSnackbar,
+    ]
+  );
+
+  const handleAprovarEnviarFila = useCallback(
+    async (item: CrmAutomacaoFilaItem) => {
+      const empresaItemObj = empresas.find((e) => e.id === (item.empresaId || empresaAtivaIdEfetiva));
+      if (empresaAtivaObj?.ativo === false || empresaItemObj?.ativo === false) {
+        mostrarSnackbar('Disparo bloqueado: a empresa selecionada está desativada.', 'warning');
+        return;
+      }
+
+      const agora = new Date().toISOString();
+      const digitos = (item.telefone || '').replace(/\D/g, '');
+
+      if (integracaoAtendeCon?.ativo) {
+        if (digitos.length < 10) {
+          mostrarSnackbar('Cliente sem telefone válido cadastrado para disparo via AtendeCon.', 'warning');
+          return;
+        }
+        const res = await dispararMensagemAtendeCon(integracaoAtendeCon, {
+          telefone: item.telefone || '',
+          mensagem: item.mensagem,
+          clienteNome: item.clienteNome,
+          metadata: {
+            regraCodigo: item.regraCodigo,
+            oportunidadeId: item.oportunidadeId,
+            agendamentoId: item.agendamentoId,
+            clienteId: item.clienteId,
+            aprovadoPor: usuarioLogado?.nome,
+          },
+        });
+
+        const atualizado: CrmAutomacaoFilaItem = {
+          ...item,
+          status: res.ok ? 'enviado' : 'erro',
+          enviadoEm: res.ok ? agora : undefined,
+          erroDetalhe: res.ok ? undefined : res.resposta,
+        };
+        setFilaAutomacaoCrm((prev) => prev.map((f) => (f.id === atualizado.id ? atualizado : f)));
+        salvarItemFilaAutomacaoCrm(atualizado).catch((err) =>
+          console.error('Erro ao atualizar item da fila:', err)
+        );
+
+        handleRegistrarDisparoRegua({
+          id: `dsp_fila_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          empresaId: item.empresaId,
+          regraCodigo: item.regraCodigo,
+          clienteId: item.clienteId,
+          clienteNome: item.clienteNome,
+          oportunidadeId: item.oportunidadeId,
+          telefone: item.telefone,
+          canal: integracaoAtendeCon.provedor === 'n8n' ? 'n8n_webhook' : 'whatsapp_web',
+          provedor: integracaoAtendeCon.provedor,
+          externalMessageId: res.externalMessageId,
+          mensagem: item.mensagem,
+          status: res.ok ? 'enviado' : 'erro',
+          respostaWebhook: res.resposta,
+          usuarioNome: usuarioLogado?.nome || 'Operador',
+          disparadoEm: agora,
+        });
+
+        if (res.ok && item.clienteId) {
+          handleAdicionarInteracao({
+            id: `int_fila_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            empresaId: item.empresaId,
+            clienteId: item.clienteId,
+            oportunidadeId: item.oportunidadeId,
+            usuarioId: usuarioLogado?.id,
+            usuarioNome: usuarioLogado?.nome || 'Operador',
+            tipo: 'whatsapp',
+            direcao: 'saida',
+            resumo: `Follow-up (${item.regraCodigo}) enviado via ${integracaoAtendeCon.provedor.toUpperCase()}`,
+            detalhes: item.mensagem,
+            ocorridoEm: agora,
+          });
+        }
+
+        mostrarSnackbar(
+          res.ok
+            ? `Mensagem enviada via ${integracaoAtendeCon.provedor.toUpperCase()} para ${item.clienteNome || 'o cliente'}!`
+            : `Erro no disparo: ${res.resposta}`,
+          res.ok ? 'success' : 'error'
+        );
+        return;
+      }
+
+      // Fallback WhatsApp Web quando AtendeCon não estiver ativa
+      if (digitos.length >= 10) {
+        const fone = digitos.startsWith('55') ? digitos : `55${digitos}`;
+        const url = `https://wa.me/${fone}?text=${encodeURIComponent(item.mensagem)}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else {
+        navigator.clipboard?.writeText(item.mensagem);
+      }
+
+      const atualizado: CrmAutomacaoFilaItem = {
+        ...item,
+        status: 'enviado',
+        enviadoEm: agora,
+        erroDetalhe: undefined,
+      };
+      setFilaAutomacaoCrm((prev) => prev.map((f) => (f.id === atualizado.id ? atualizado : f)));
+      salvarItemFilaAutomacaoCrm(atualizado).catch((err) =>
+        console.error('Erro ao marcar item da fila como enviado:', err)
+      );
+
+      handleRegistrarDisparoRegua({
+        id: `dsp_wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        empresaId: item.empresaId,
+        regraCodigo: item.regraCodigo,
+        clienteId: item.clienteId,
+        clienteNome: item.clienteNome,
+        oportunidadeId: item.oportunidadeId,
+        telefone: item.telefone,
+        canal: 'whatsapp_web',
+        provedor: 'whatsapp_link',
+        mensagem: item.mensagem,
+        status: 'enviado',
+        respostaWebhook: digitos.length >= 10 ? 'Aberto no WhatsApp Web pelo operador' : 'Mensagem copiada (sem telefone)',
+        usuarioNome: usuarioLogado?.nome || 'Operador',
+        disparadoEm: agora,
+      });
+
+      if (item.clienteId) {
+        handleAdicionarInteracao({
+          id: `int_wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          empresaId: item.empresaId,
+          clienteId: item.clienteId,
+          oportunidadeId: item.oportunidadeId,
+          usuarioId: usuarioLogado?.id,
+          usuarioNome: usuarioLogado?.nome || 'Operador',
+          tipo: 'whatsapp',
+          direcao: 'saida',
+          resumo: `Follow-up (${item.regraCodigo}) enviado via WhatsApp`,
+          detalhes: item.mensagem,
+          ocorridoEm: agora,
+        });
+      }
+
+      mostrarSnackbar(
+        digitos.length >= 10
+          ? `WhatsApp aberto e envio registrado para ${item.clienteNome || 'o cliente'}!`
+          : 'Cliente sem telefone — mensagem copiada e marcada como enviada.',
+        digitos.length >= 10 ? 'success' : 'info'
+      );
+    },
+    [
+      empresaAtivaIdEfetiva,
+      empresaAtivaObj?.ativo,
+      empresas,
+      integracaoAtendeCon,
+      handleRegistrarDisparoRegua,
+      handleAdicionarInteracao,
+      mostrarSnackbar,
+      usuarioLogado?.id,
+      usuarioLogado?.nome,
+    ]
+  );
+
+  const handleDescartarItemFila = useCallback((id: string) => {
+    setFilaAutomacaoCrm((prev) => prev.filter((f) => f.id !== id));
+    excluirItemFilaAutomacaoCrm(id).catch((err) =>
+      console.error('Erro ao descartar item da fila de automação:', err)
+    );
+  }, []);
+
   // Ações de Vendas
   const handleAdicionarVenda = (novaVenda: LancamentoVenda) => {
-    // Injeta a empresa: super_master e financeiro_master usam a do filtro; masters de empresa usam a sua empresa
+    // Injeta a empresa: super_master e financeiro_master usam a do filtro ou a selecionada no modal; masters de empresa usam a sua empresa
     const empId = canFilterCompany
-      ? (empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+      ? (empresaFiltroMaster || novaVenda.empresaId || usuarioLogado?.empresaId || 'emp_vertex')
       : (usuarioLogado?.empresaId || 'emp_vertex');
-    const vendaComEmpresa: LancamentoVenda = { ...novaVenda, empresaId: empId };
+    const ehVendedor = usuarioLogado?.role === 'vendedor';
+    const vendaComEmpresa: LancamentoVenda = {
+      ...novaVenda,
+      empresaId: empId,
+      vendedorId: ehVendedor ? (vendedorIdEfetivo || novaVenda.vendedorId) : novaVenda.vendedorId,
+      vendedorNome: ehVendedor ? (vendedorNomeEfetivo || novaVenda.vendedorNome) : novaVenda.vendedorNome,
+    };
     setVendas((prev) => [...prev, vendaComEmpresa]);
     salvarVendaSupabase(vendaComEmpresa).catch((err) => console.error('Erro Supabase Vendas:', err));
+
+    // Se a venda veio da conversão de uma oportunidade do Pipeline CRM, marca como Ganha + loga timeline
+    if (vendaComEmpresa.oportunidadeId) {
+      const opOrigem = oportunidadesCrm.find((o) => o.id === vendaComEmpresa.oportunidadeId);
+      if (opOrigem) {
+        const etapaGanho = etapasFunil.find(
+          (e) => e.empresaId === (opOrigem.empresaId || empId) && e.tipo === 'ganho'
+        ) || etapasFunil.find((e) => e.tipo === 'ganho');
+
+        handleSalvarOportunidade({
+          ...opOrigem,
+          etapaId: etapaGanho?.id || opOrigem.etapaId,
+          status: 'ganha',
+          probabilidade: 100,
+          vendaGeradaId: vendaComEmpresa.id,
+        });
+
+        if (vendaComEmpresa.clienteId) {
+          handleAdicionarInteracao({
+            id: `int_conv_${Date.now()}`,
+            empresaId: empId,
+            clienteId: vendaComEmpresa.clienteId,
+            oportunidadeId: opOrigem.id,
+            vendaId: vendaComEmpresa.id,
+            usuarioId: usuarioLogado?.id,
+            usuarioNome: usuarioLogado?.nome,
+            tipo: 'sistema',
+            direcao: 'interno',
+            resumo: `Oportunidade "${opOrigem.titulo}" convertida em venda`,
+            detalhes: vendaComEmpresa.pac ? `PAC ${vendaComEmpresa.pac} · ${vendaComEmpresa.segmento}` : vendaComEmpresa.segmento,
+            ocorridoEm: new Date().toISOString(),
+          });
+        }
+      }
+    }
 
     // ===== Lógica de geração de venda espelho para a empresa mãe =====
     const empresaFilhaObj = empresas.find(e => e.id === empId);
@@ -919,6 +2446,57 @@ function App() {
   };
 
   const handleAtualizarVenda = (vendaAtualizada: LancamentoVenda) => {
+    const vendaAnterior = vendas.find((v) => v.id === vendaAtualizada.id);
+    if (
+      vendaAnterior &&
+      vendaAtualizada.clienteId &&
+      vendaAtualizada.statusPosVenda &&
+      vendaAnterior.statusPosVenda !== vendaAtualizada.statusPosVenda
+    ) {
+      handleAdicionarInteracao({
+        id: `int_pv_${Date.now()}`,
+        empresaId: vendaAtualizada.empresaId || usuarioLogado?.empresaId || 'emp_vertex',
+        clienteId: vendaAtualizada.clienteId,
+        vendaId: vendaAtualizada.id,
+        usuarioId: usuarioLogado?.id,
+        usuarioNome: usuarioLogado?.nome,
+        tipo: 'status_pos_venda',
+        direcao: 'interno',
+        resumo: `Pós-venda alterado para "${vendaAtualizada.statusPosVenda}"`,
+        detalhes: vendaAtualizada.pac ? `Contrato PAC ${vendaAtualizada.pac}` : undefined,
+        ocorridoEm: new Date().toISOString(),
+      });
+
+      if (
+        vendaAtualizada.statusPosVenda === 'Vai Atrasar' ||
+        vendaAtualizada.statusPosVenda === 'Vai Cancelar'
+      ) {
+        const hoje = new Date();
+        const hojeISO = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+        const mesYM = hojeISO.slice(0, 7);
+        const ehCancelar = vendaAtualizada.statusPosVenda === 'Vai Cancelar';
+        handleSalvarTarefa({
+          id: `tsk_pv_${Date.now()}`,
+          empresaId: vendaAtualizada.empresaId || usuarioLogado?.empresaId || 'emp_vertex',
+          clienteId: vendaAtualizada.clienteId,
+          clienteNome: vendaAtualizada.cliente,
+          vendaId: vendaAtualizada.id,
+          responsavelId: vendaAtualizada.vendedorId || usuarioLogado?.vendedorId || usuarioLogado?.id,
+          responsavelNome: vendaAtualizada.vendedorNome || usuarioLogado?.nome,
+          tipo: 'pos_venda',
+          titulo: ehCancelar
+            ? `Retenção urgente: ${vendaAtualizada.cliente} (Vai Cancelar)`
+            : `Acompanhar risco: ${vendaAtualizada.cliente} (Vai Atrasar)`,
+          descricao: `Gerada automaticamente ao atualizar pós-venda do contrato ${vendaAtualizada.pac ? `PAC ${vendaAtualizada.pac}` : vendaAtualizada.segmento}.`,
+          prioridade: ehCancelar ? 'urgente' : 'alta',
+          status: 'pendente',
+          dataVencimento: hojeISO,
+          origemRegra: ehCancelar ? 'alerta_vai_cancelar' : 'alerta_vai_atrasar',
+          chaveDeduplicacao: `posvenda_${vendaAtualizada.id}_${vendaAtualizada.statusPosVenda}_${mesYM}`,
+        });
+      }
+    }
+
     setVendas((prev) => {
       // 1. Atualiza a venda principal
       let nextVendas = prev.map((v) => (v.id === vendaAtualizada.id ? vendaAtualizada : v));
@@ -1062,960 +2640,136 @@ function App() {
     link.download = `apex_comissoes_backup_${new Date().toISOString().split('T')[0]}.json`;
     link.click();
     URL.revokeObjectURL(url);
+    mostrarSnackbar('Backup JSON exportado com sucesso.', 'success');
   };
 
   if (usuarioLogado === null) {
     return (
       <ThemeProvider theme={theme}>
         <CssBaseline />
-        <Login onLoginSuccess={(u) => setUsuarioLogado(u)} />
+        <Login
+          onLoginSuccess={(u) => {
+            setEmpresaFiltroMaster('');
+            setUsuarioLogado(u);
+            if (u.role === 'super_master') {
+              setAbaAtiva('configuracoes');
+              setSubAbaAtiva('empresas');
+            } else {
+              setAbaAtiva(getDefaultView(u.role));
+            }
+          }}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+        />
       </ThemeProvider>
     );
   }
 
+  if (
+    usuarioLogado &&
+    !isSuperMaster &&
+    ((empresaAtual && empresaAtual.ativo === false) || (empresaMaeAtual && empresaMaeAtual.ativo === false))
+  ) {
+    const empresaSuspensaExibir =
+      empresaAtual && empresaAtual.ativo === false ? empresaAtual : (empresaMaeAtual as Empresa);
+    return (
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <TenantSuspensoScreen
+          empresa={empresaSuspensaExibir}
+          onLogout={() => {
+            setUsuarioLogado(null);
+            setEmpresaFiltroMaster('');
+            localStorage.removeItem('apex_usuario_sessao');
+            window.location.hash = '';
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  const navConfigAtual = getNavItem(abaAtiva);
+
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      
+
       <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
-        {/* Sidebar Lateral Fixa */}
+        <AppSidebar
+          activeView={abaAtiva}
+          onSelectView={(view) => navegarPara(view)}
+          collapsed={sidebarContraida}
+          onToggleCollapse={() => setSidebarContraida((prev) => !prev)}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          permissions={navPermissions}
+          empresaNome={empresaAtual?.nome || (isSuperMaster ? 'Plataforma SaaS' : undefined)}
+          badgeMeuDiaCount={badgeMeuDia.totalUrgentes}
+          badgeMeuDiaAtrasadas={badgeMeuDia.temAtrasadas}
+        />
+
+        {/* Área de Conteúdo Principal */}
         <Box
           sx={{
-            width: sidebarContraida ? 80 : 280,
-            flexShrink: 0,
-            borderRight: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-            bgcolor: theme.palette.mode === 'dark' ? '#111827' : '#ffffff',
+            flexGrow: 1,
+            minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            position: 'fixed',
-            top: 0,
-            bottom: 0,
-            left: 0,
-            zIndex: 1200,
-            transition: 'width 0.2s ease-in-out'
+            pb: abaAtiva === 'conciliacao_pdf' ? 0 : 6,
           }}
         >
-          {/* Logo */}
-          <Box sx={{ 
-            p: sidebarContraida ? 2 : 3, 
-            display: 'flex', 
-            flexDirection: sidebarContraida ? 'column' : 'row',
-            alignItems: 'center', 
-            justifyContent: sidebarContraida ? 'center' : 'space-between',
-            gap: sidebarContraida ? 1.5 : 1.5, 
-            borderBottom: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-            transition: 'all 0.2s'
-          }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <Box
-                sx={{
-                  p: 1,
-                  borderRadius: 2,
-                  background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-                  color: '#ffffff',
-                  boxShadow: '0 4px 10px rgba(99, 102, 241, 0.25)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
-              >
-                <AssessmentIcon />
-              </Box>
-              {!sidebarContraida && (
-                <Box>
-                  <Typography
-                    variant="h6"
-                    sx={{
-                      fontWeight: 800,
-                      fontFamily: 'Outfit, sans-serif',
-                      color: theme.palette.mode === 'dark' ? '#f3f4f6' : '#0f172a',
-                      lineHeight: 1.1,
-                      letterSpacing: '-0.5px'
-                    }}
-                  >
-                    APEX
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontWeight: 600,
-                      color: theme.palette.primary.main,
-                      fontSize: '0.65rem',
-                      letterSpacing: '1px',
-                      textTransform: 'uppercase'
-                    }}
-                  >
-                    Comissão & Projeção
-                  </Typography>
-                  <Tooltip
-                    title={`Versão ${APP_VERSION.version} (${APP_VERSION.releaseDate}) - Build ${APP_VERSION.buildNumber}`}
-                    arrow
-                  >
-                    <Chip
-                      label={`v${APP_VERSION.version}`}
-                      size="small"
-                      sx={{
-                        height: 18,
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        fontFamily: 'monospace',
-                        color: theme.palette.primary.main,
-                        bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.15)' : 'rgba(99, 102, 241, 0.1)',
-                        border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.3)' : 'rgba(99, 102, 241, 0.2)'}`,
-                        mt: 0.3,
-                        cursor: 'default'
-                      }}
-                    />
-                  </Tooltip>
-                </Box>
-              )}
-            </Box>
-
-            <IconButton 
-              size="small" 
-              onClick={() => setSidebarContraida(!sidebarContraida)}
-              sx={{ 
-                color: 'text.secondary',
-              }}
-            >
-              {sidebarContraida ? <ChevronRightIcon /> : <ChevronLeftIcon />}
-            </IconButton>
-          </Box>
-
-          {/* Menu de Navegação da Sidebar */}
-          <Box sx={{ flexGrow: 1, px: sidebarContraida ? 1 : 2, py: 3, display: 'flex', flexDirection: 'column', gap: 1, overflowX: 'hidden', overflowY: 'auto', transition: 'all 0.2s' }}>
-            {usuarioLogado?.role === 'vendedor' && (
-              <Box sx={{ px: sidebarContraida ? 0 : 2, py: 1, bgcolor: 'rgba(245,158,11,0.1)', borderRadius: 2, mb: 1, display: 'flex', justifyContent: 'center' }}>
-                <Typography variant="caption" sx={{ color: '#f59e0b', fontWeight: 700, textAlign: 'center' }}>
-                  {sidebarContraida ? '👤' : '👤 Visão: Suas vendas apenas'}
-                </Typography>
-              </Box>
-            )}
-
-            {usuarioLogado?.role !== 'vendedor' && (
-              <Tooltip title="Dashboard" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'dashboard' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <DashboardIcon /> : undefined}
-                  onClick={() => setAbaAtiva('dashboard')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'dashboard' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'dashboard' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'dashboard' ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'dashboard' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'rgba(99, 102, 241, 0.08)',
-                      color: abaAtiva === 'dashboard' ? '#ffffff' : 'primary.main'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <DashboardIcon /> : 'Dashboard'}
-                </Button>
-              </Tooltip>
-            )}
-
-            {(!usuarioLogado || isSuperMaster || usuarioLogado.role === 'master' || usuarioLogado.permissoes?.visualizarDashboardVendedores) && (
-              <Tooltip title="Dashboard Vendedores" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'dashboard_vendedores' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <GroupIcon /> : undefined}
-                  onClick={() => setAbaAtiva('dashboard_vendedores')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'dashboard_vendedores' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'dashboard_vendedores' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'dashboard_vendedores' ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'dashboard_vendedores' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'rgba(99, 102, 241, 0.08)',
-                      color: abaAtiva === 'dashboard_vendedores' ? '#ffffff' : 'primary.main'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <GroupIcon /> : 'Dashboard Vendedores'}
-                </Button>
-              </Tooltip>
-            )}
-
-            <Tooltip title="Painel de Vendas" placement="right" disableHoverListener={!sidebarContraida}>
-              <Button
-                variant={abaAtiva === 'vendas' ? 'contained' : 'text'}
-                startIcon={!sidebarContraida ? <ReceiptLongIcon /> : undefined}
-                onClick={() => setAbaAtiva('vendas')}
-                fullWidth
-                sx={{
-                  justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                  py: 1.25,
-                  px: sidebarContraida ? 0 : 2,
-                  minWidth: sidebarContraida ? 48 : undefined,
-                  borderRadius: 2,
-                  fontWeight: 600,
-                  fontFamily: 'Outfit, sans-serif',
-                  fontSize: '0.9rem',
-                  color: abaAtiva === 'vendas' ? '#ffffff' : 'text.secondary',
-                  background: abaAtiva === 'vendas' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
-                  boxShadow: abaAtiva === 'vendas' ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
-                  '&:hover': {
-                    background: abaAtiva === 'vendas' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'rgba(99, 102, 241, 0.08)',
-                    color: abaAtiva === 'vendas' ? '#ffffff' : 'primary.main'
-                  }
-                }}
-              >
-                {sidebarContraida ? <ReceiptLongIcon /> : 'Painel de Vendas'}
-              </Button>
-            </Tooltip>
-
-            <Tooltip title="Clientes" placement="right" disableHoverListener={!sidebarContraida}>
-              <Button
-                variant={abaAtiva === 'clientes' ? 'contained' : 'text'}
-                startIcon={!sidebarContraida ? <GroupIcon /> : undefined}
-                onClick={() => setAbaAtiva('clientes')}
-                fullWidth
-                sx={{
-                  justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                  py: 1.25,
-                  px: sidebarContraida ? 0 : 2,
-                  minWidth: sidebarContraida ? 48 : undefined,
-                  borderRadius: 2,
-                  fontWeight: 600,
-                  fontFamily: 'Outfit, sans-serif',
-                  fontSize: '0.9rem',
-                  color: abaAtiva === 'clientes' ? '#ffffff' : 'text.secondary',
-                  background: abaAtiva === 'clientes' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
-                  boxShadow: abaAtiva === 'clientes' ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
-                  '&:hover': {
-                    background: abaAtiva === 'clientes' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'rgba(99, 102, 241, 0.08)',
-                    color: abaAtiva === 'clientes' ? '#ffffff' : 'primary.main'
-                  }
-                }}
-              >
-                {sidebarContraida ? <GroupIcon /> : 'Clientes'}
-              </Button>
-            </Tooltip>
-
-            {usuarioLogado?.role !== 'vendedor' && (
-              <Tooltip title="Comissões Vendedores" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'comissoes' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <AccountBalanceWalletIcon /> : undefined}
-                  onClick={() => setAbaAtiva('comissoes')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'comissoes' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'comissoes' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'comissoes' ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'comissoes' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'rgba(99, 102, 241, 0.08)',
-                      color: abaAtiva === 'comissoes' ? '#ffffff' : 'primary.main'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <AccountBalanceWalletIcon /> : 'Comissões Vendedores'}
-                </Button>
-              </Tooltip>
-            )}
-
-            {usuarioLogado?.role !== 'vendedor' && (
-              <Tooltip title="Previsão de Recebimentos" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'relatorio' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <AssessmentIcon /> : undefined}
-                  onClick={() => setAbaAtiva('relatorio')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'relatorio' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'relatorio' ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'relatorio' ? '0 4px 12px rgba(16, 185, 129, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'relatorio' ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(16, 185, 129, 0.08)',
-                      color: abaAtiva === 'relatorio' ? '#ffffff' : '#10b981'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <AssessmentIcon /> : 'Previsão de Recebimentos'}
-                </Button>
-              </Tooltip>
-            )}
-
-            {usuarioLogado?.role !== 'vendedor' && (
-              <Tooltip title="Relatório de Comissões" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'relatorio_comissoes' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <AccountBalanceWalletIcon /> : undefined}
-                  onClick={() => setAbaAtiva('relatorio_comissoes')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'relatorio_comissoes' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'relatorio_comissoes' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'relatorio_comissoes' ? '0 4px 12px rgba(245, 158, 11, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'relatorio_comissoes' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'rgba(245, 158, 11, 0.08)',
-                      color: abaAtiva === 'relatorio_comissoes' ? '#ffffff' : '#f59e0b'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <AccountBalanceWalletIcon /> : 'Relatório de Comissões'}
-                </Button>
-              </Tooltip>
-            )}
-
-            {podeVerAbaRepasse && (
-              <Tooltip title="Repasse às Empresas" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'repasse_empresas' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <PaymentsIcon /> : undefined}
-                  onClick={() => setAbaAtiva('repasse_empresas')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'repasse_empresas' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'repasse_empresas' ? 'linear-gradient(135deg, #14b8a6 0%, #0d9488 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'repasse_empresas' ? '0 4px 12px rgba(20, 184, 166, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'repasse_empresas' ? 'linear-gradient(135deg, #14b8a6 0%, #0d9488 100%)' : 'rgba(20, 184, 166, 0.08)',
-                      color: abaAtiva === 'repasse_empresas' ? '#ffffff' : '#14b8a6'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <PaymentsIcon /> : 'Repasse às Empresas'}
-                </Button>
-              </Tooltip>
-            )}
-
-            {usuarioLogado?.role !== 'vendedor' && (
-              <Tooltip title="Importar Relatório de Comissão (PDF)" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'conciliacao_pdf' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <UploadFileIcon /> : undefined}
-                  onClick={() => setAbaAtiva('conciliacao_pdf')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    mb: 1,
-                    fontWeight: 700,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'conciliacao_pdf' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'conciliacao_pdf' ? 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'conciliacao_pdf' ? '0 4px 12px rgba(14, 165, 233, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'conciliacao_pdf' ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' : 'rgba(14, 165, 233, 0.08)',
-                      color: abaAtiva === 'conciliacao_pdf' ? '#ffffff' : '#0ea5e9'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <UploadFileIcon /> : 'Importar Relatório PDF'}
-                </Button>
-              </Tooltip>
-            )}
-            {usuarioLogado?.role !== 'vendedor' && (
-              <Tooltip title="Retenção e LTV" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'retencao_ltv' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <TrendingDownIcon /> : undefined}
-                  onClick={() => setAbaAtiva('retencao_ltv')}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'retencao_ltv' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'retencao_ltv' ? 'linear-gradient(135deg, #ec4899 0%, #be185d 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'retencao_ltv' ? '0 4px 12px rgba(236, 72, 153, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'retencao_ltv' ? 'linear-gradient(135deg, #ec4899 0%, #be185d 100%)' : 'rgba(236, 72, 153, 0.08)',
-                      color: abaAtiva === 'retencao_ltv' ? '#ffffff' : '#ec4899'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <TrendingDownIcon /> : 'Retenção e LTV'}
-                </Button>
-              </Tooltip>
-            )}
-
-            {(isSuperMaster || usuarioLogado?.role === 'master' || usuarioLogado?.role === 'editor' || usuarioLogado?.role === 'representante') && (
-              <Tooltip title="Configurações" placement="right" disableHoverListener={!sidebarContraida}>
-                <Button
-                  variant={abaAtiva === 'configuracoes' ? 'contained' : 'text'}
-                  startIcon={!sidebarContraida ? <SettingsIcon /> : undefined}
-                  onClick={() => {
-                    setAbaAtiva('configuracoes');
-                    setSubAbaAtiva('regras');
-                  }}
-                  fullWidth
-                  sx={{
-                    justifyContent: sidebarContraida ? 'center' : 'flex-start',
-                    py: 1.25,
-                    px: sidebarContraida ? 0 : 2,
-                    minWidth: sidebarContraida ? 48 : undefined,
-                    borderRadius: 2,
-                    fontWeight: 600,
-                    fontFamily: 'Outfit, sans-serif',
-                    fontSize: '0.9rem',
-                    color: abaAtiva === 'configuracoes' ? '#ffffff' : 'text.secondary',
-                    background: abaAtiva === 'configuracoes' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
-                    boxShadow: abaAtiva === 'configuracoes' ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
-                    '&:hover': {
-                      background: abaAtiva === 'configuracoes' ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'rgba(99, 102, 241, 0.08)',
-                      color: abaAtiva === 'configuracoes' ? '#ffffff' : 'primary.main'
-                    }
-                  }}
-                >
-                  {sidebarContraida ? <SettingsIcon /> : 'Configurações'}
-                </Button>
-              </Tooltip>
-            )}
-          </Box>
-
-          {/* Rodapé da Sidebar - Configurações e Perfil do Usuário */}
-          <Box sx={{ p: sidebarContraida ? 1 : 2, borderTop: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`, transition: 'all 0.2s' }}>
-            {/* Versionador no rodapé da barra lateral */}
-            <Tooltip
-              arrow
-              placement="right"
-              title={
-                <Box sx={{ p: 0.5 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 800, display: 'block', mb: 0.5 }}>
-                    APEX v{APP_VERSION.version} (Build {APP_VERSION.buildNumber})
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 0.8 }}>
-                    Atualizado em {APP_VERSION.releaseDate}
-                  </Typography>
-                  {APP_VERSION.notes.map((nota, i) => (
-                    <Typography key={i} variant="caption" sx={{ display: 'block', fontSize: '0.68rem', mb: 0.3 }}>
-                      • {nota}
-                    </Typography>
-                  ))}
-                </Box>
-              }
-            >
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: sidebarContraida ? 'center' : 'space-between',
-                  px: sidebarContraida ? 0 : 1,
-                  py: 0.5,
-                  mb: 1.2,
-                  borderRadius: 1.5,
-                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-                  border: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-                  cursor: 'pointer'
-                }}
-              >
-                {!sidebarContraida ? (
-                  <>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                      <InfoOutlinedIcon sx={{ fontSize: 13, color: 'text.secondary' }} />
-                      <Typography variant="caption" sx={{ fontWeight: 700, fontSize: '0.68rem', color: 'text.secondary' }}>
-                        Versão do Sistema
-                      </Typography>
-                    </Box>
-                    <Chip
-                      size="small"
-                      label={`v${APP_VERSION.version}`}
-                      sx={{
-                        height: 18,
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        fontFamily: 'monospace',
-                        color: '#6366f1',
-                        bgcolor: 'rgba(99, 102, 241, 0.12)'
-                      }}
-                    />
-                  </>
-                ) : (
-                  <Chip
-                    size="small"
-                    label={`v${APP_VERSION.version}`}
-                    sx={{
-                      height: 16,
-                      fontSize: '0.58rem',
-                      fontWeight: 800,
-                      fontFamily: 'monospace',
-                      color: '#6366f1',
-                      bgcolor: 'rgba(99, 102, 241, 0.12)',
-                      px: 0
-                    }}
-                  />
-                )}
-              </Box>
-            </Tooltip>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: sidebarContraida ? 'center' : 'space-between', mb: 2, px: sidebarContraida ? 0 : 1 }}>
-              {!sidebarContraida && (
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: '0.72rem' }}>
-                  Modo {darkMode ? 'Escuro' : 'Claro'}
-                </Typography>
-              )}
-              <Tooltip title={`Alternar para modo ${darkMode ? 'Claro' : 'Escuro'}`} placement="right" disableHoverListener={!sidebarContraida}>
-                <IconButton onClick={() => setDarkMode(!darkMode)} size="small" sx={{ bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)' }}>
-                  {darkMode ? <LightModeIcon sx={{ fontSize: 16 }} /> : <DarkModeIcon sx={{ fontSize: 16 }} />}
-                </IconButton>
-              </Tooltip>
-            </Box>
-
-            {!sidebarContraida ? (
-              <Button
-                fullWidth
-                size="small"
-                variant="outlined"
-                startIcon={<AutoAwesomeIcon sx={{ fontSize: 16 }} />}
-                onClick={() => setModalConectarIA(true)}
-                sx={{
-                  mb: 1.5,
-                  borderRadius: 2,
-                  textTransform: 'none',
-                  fontWeight: 700,
-                  fontSize: '0.78rem',
-                  py: 0.75,
-                  borderColor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.45)' : 'rgba(99, 102, 241, 0.35)',
-                  color: 'primary.main',
-                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.08)' : 'rgba(99, 102, 241, 0.05)',
-                  '&:hover': {
-                    bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.16)' : 'rgba(99, 102, 241, 0.1)',
-                    borderColor: 'primary.main',
-                  },
-                }}
-              >
-                Conectar IA (MCP)
-              </Button>
-            ) : (
-              <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1.25 }}>
-                <Tooltip title="Conectar IA (MCP)" placement="right">
-                  <IconButton
-                    size="small"
-                    color="primary"
-                    onClick={() => setModalConectarIA(true)}
-                    sx={{
-                      bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.12)' : 'rgba(99, 102, 241, 0.08)',
-                      '&:hover': {
-                        bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.22)' : 'rgba(99, 102, 241, 0.16)',
-                      },
-                    }}
-                  >
-                    <AutoAwesomeIcon sx={{ fontSize: 17 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            )}
-
-            <Box
-              sx={{
-                display: 'flex',
-                flexDirection: sidebarContraida ? 'column' : 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: sidebarContraida ? 1.5 : 1,
-                bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)',
-                p: sidebarContraida ? 1 : 1.5,
-                borderRadius: 2.5,
-                transition: 'all 0.2s'
-              }}
-            >
-              {!sidebarContraida ? (
-                <>
-                  <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-                    <Typography variant="body2" noWrap sx={{ fontWeight: 700, color: 'text.primary', fontSize: '0.82rem' }}>
-                      {usuarioLogado.nome}
-                    </Typography>
-                    <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.68rem', fontWeight: 600 }}>
-                      {usuarioLogado.role.toUpperCase()}
-                    </Typography>
-                  </Box>
-                  <Tooltip title="Sair do Sistema">
-                    <IconButton
-                      onClick={() => setUsuarioLogado(null)}
-                      color="error"
-                      size="small"
-                      sx={{
-                        bgcolor: 'rgba(239, 68, 68, 0.05)',
-                        '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.15)' }
-                      }}
-                    >
-                      <LogoutIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
-                  </Tooltip>
-                </>
-              ) : (
-                <Tooltip title={`${usuarioLogado.nome} (${usuarioLogado.role.toUpperCase()}) - Sair`} placement="right">
-                  <IconButton
-                    onClick={() => setUsuarioLogado(null)}
-                    color="error"
-                    size="small"
-                    sx={{
-                      bgcolor: 'rgba(239, 68, 68, 0.05)',
-                      p: 1,
-                      '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.15)' }
-                    }}
-                  >
-                    <LogoutIcon sx={{ fontSize: 18 }} />
-                  </IconButton>
-                </Tooltip>
-              )}
-            </Box>
-          </Box>
-        </Box>
-
-        {/* Área de Conteúdo Principal (Direita) */}
-        <Box sx={{ 
-          flexGrow: 1, 
-          ml: sidebarContraida ? '80px' : '280px', 
-          minWidth: 0, 
-          display: 'flex', 
-          flexDirection: 'column', 
-          pb: abaAtiva === 'conciliacao_pdf' ? 0 : 6,
-          transition: 'margin-left 0.2s ease-in-out'
-        }}>
-          {/* Header Superior da Área de Conteúdo */}
-          <Box
-            sx={{
-              height: 70,
-              px: 4,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              borderBottom: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-              bgcolor: theme.palette.mode === 'dark' ? 'rgba(11, 15, 25, 0.8)' : 'rgba(255, 255, 255, 0.8)',
-              backdropFilter: 'blur(12px)',
-              position: 'sticky',
-              top: 0,
-              zIndex: 1100
+          <AppHeader
+            activeView={abaAtiva}
+            usuarioLogado={usuarioLogado}
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
+            canFilterCompany={canFilterCompany}
+            empresas={empresas}
+            empresaAtual={empresaAtual}
+            empresaFiltroMaster={empresaFiltroMaster}
+            onChangeEmpresaFiltro={(id) => setEmpresaFiltroMaster(id)}
+            statusSincronizacao={statusSincronizacao}
+            podeEditarVendas={podeEditarVendas}
+            podeUsarMcp={podeUsarMcp}
+            onNovaVenda={() => {
+              if (!podeEditarVendas) return;
+              setClientePreSelecionadoVenda(null);
+              setDadosPrePreenchidosVenda(null);
+              setModalNovaVendaGlobal(true);
             }}
-          >
-            <Typography variant="h6" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 750, color: 'text.primary' }}>
-              {abaAtiva === 'dashboard' && 'Dashboard de Performance'}
-              {abaAtiva === 'dashboard_vendedores' && 'Dashboard de Vendedores'}
-              {abaAtiva === 'vendas' && 'Painel de Vendas / Simulador'}
-              {abaAtiva === 'clientes' && 'Cadastro de Clientes'}
-              {abaAtiva === 'comissoes' && 'Comissões de Corretores'}
-              {abaAtiva === 'relatorio' && 'Relatório de Previsão de Recebimentos'}
-              {abaAtiva === 'relatorio_comissoes' && 'Relatório de Comissões'}
-              {abaAtiva === 'repasse_empresas' && 'Repasse de Comissões às Empresas'}
-              {abaAtiva === 'retencao_ltv' && 'Retenção de Clientes e LTV'}
-              {abaAtiva === 'conciliacao_pdf' && 'Importação e Conciliação de Relatórios PDF'}
-              {abaAtiva === 'configuracoes' && 'Configurações Administrativas'}
-            </Typography>
+            onNovoCliente={() => {
+              if (!isVendedor) return;
+              navegarPara('clientes');
+              setAbrirModalNovoClienteSignal((s) => s + 1);
+            }}
+            onNovaOportunidade={() => {
+              if (!isVendedor) return;
+              setClienteNovaOpId(null);
+              navegarPara('pipeline');
+              setAbrirNovaOpSignal((s) => s + 1);
+            }}
+            onNovaTarefa={() => {
+              if (!isVendedor) return;
+              setClienteNovaTarefaId(null);
+              setAbaInicialMeuDia('agenda');
+              navegarPara('meu_dia');
+              setAbrirNovaTarefaSignal((s) => s + 1);
+            }}
+            onOpenConectarIA={() => {
+              if (podeUsarMcp) setModalConectarIA(true);
+            }}
+            onLogout={() => {
+              setUsuarioLogado(null);
+              setEmpresaFiltroMaster('');
+              localStorage.removeItem('apex_usuario_sessao');
+              window.location.hash = '';
+            }}
+          />
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              {abaAtiva !== 'configuracoes' && abaAtiva !== 'conciliacao_pdf' && (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, mr: 1 }}>
-                  <TextField
-                    label="De"
-                    type="date"
-                    size="small"
-                    value={tempDataInicio}
-                    onChange={(e: any) => setTempDataInicio(e.target.value)}
-                    slotProps={{ inputLabel: { shrink: true } }}
-                    sx={{
-                      width: 160,
-                      '& .MuiInputBase-input': {
-                        fontSize: '0.85rem',
-                        py: 1
-                      }
-                    }}
-                  />
-                  <TextField
-                    label="Até"
-                    type="date"
-                    size="small"
-                    value={tempDataFim}
-                    onChange={(e: any) => setTempDataFim(e.target.value)}
-                    slotProps={{ inputLabel: { shrink: true } }}
-                    sx={{
-                      width: 160,
-                      '& .MuiInputBase-input': {
-                        fontSize: '0.85rem',
-                        py: 1
-                      }
-                    }}
-                  />
-                  <Button
-                    variant="contained"
-                    size="small"
-                    startIcon={<FilterAltIcon />}
-                    onClick={handleFiltrar}
-                    sx={{
-                      borderRadius: 2,
-                      textTransform: 'none',
-                      fontWeight: 600,
-                      fontFamily: 'Outfit, sans-serif',
-                      py: 1,
-                      px: 2,
-                      height: 40,
-                      background: `linear-gradient(135deg, ${theme.palette.primary.main} 0%, ${theme.palette.primary.dark} 100%)`,
-                      boxShadow: '0 4px 12px rgba(99, 102, 241, 0.15)',
-                    }}
-                  >
-                    Filtrar
-                  </Button>
-
-                  {podeVerFinanceiro && (
-                    <Button
-                      variant="contained"
-                      size="small"
-                      startIcon={<UploadFileIcon />}
-                      onClick={() => setAbaAtiva('conciliacao_pdf')}
-                      sx={{
-                        borderRadius: 2,
-                        textTransform: 'none',
-                        fontWeight: 700,
-                        fontFamily: 'Outfit, sans-serif',
-                        py: 1,
-                        px: 2,
-                        height: 40,
-                        background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
-                        boxShadow: '0 4px 12px rgba(14, 165, 233, 0.25)',
-                        '&:hover': {
-                          background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                          boxShadow: '0 6px 16px rgba(14, 165, 233, 0.35)',
-                        }
-                      }}
-                    >
-                      Importar Relatório PDF
-                    </Button>
-                  )}
-                  {(isAdminOuMaster || usuarioLogado?.permissoes?.editarVendas !== false) && (
-                    <Button
-                      variant="contained"
-                      size="small"
-                      startIcon={<AddIcon />}
-                      onClick={() => setModalNovaVendaGlobal(true)}
-                      sx={{
-                        borderRadius: 2,
-                        textTransform: 'none',
-                        fontWeight: 700,
-                        fontFamily: 'Outfit, sans-serif',
-                        py: 1,
-                        px: 2,
-                        height: 40,
-                        background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                        boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
-                        '&:hover': {
-                          background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                          boxShadow: '0 6px 16px rgba(16, 185, 129, 0.35)',
-                        }
-                      }}
-                    >
-                      Nova Venda
-                    </Button>
-                  )}
-                </Box>
-              )}
-
-              {/* Filtro de Empresa — visível para super_master e financeiro_master */}
-              {canFilterCompany && empresas.length > 0 && (() => {
-                // Ordenação: empresas mãe primeiro, depois suas filhas logo abaixo
-                const empresasMae = empresas.filter(e => !e.empresaMaeId);
-                const empresasFilha = empresas.filter(e => !!e.empresaMaeId);
-
-                // Monta lista ordenada: para cada mãe, injeta as filhas logo abaixo
-                const listaOrdenada: Array<{ emp: typeof empresas[0]; isFilha: boolean }> = [];
-                empresasMae.forEach(mae => {
-                  listaOrdenada.push({ emp: mae, isFilha: false });
-                  empresasFilha
-                    .filter(f => f.empresaMaeId === mae.id)
-                    .forEach(filha => listaOrdenada.push({ emp: filha, isFilha: true }));
-                });
-                // Empresas filhas cujas mães não existem na lista (edge case)
-                empresasFilha
-                  .filter(f => !empresasMae.some(m => m.id === f.empresaMaeId))
-                  .forEach(filha => listaOrdenada.push({ emp: filha, isFilha: true }));
-
-                return (
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mr: 1 }}>
-                    <BusinessIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
-                    <select
-                      value={empresaFiltroMaster}
-                      onChange={(e) => setEmpresaFiltroMaster(e.target.value)}
-                      style={{
-                        background: theme.palette.mode === 'dark' ? '#1f2937' : '#f8fafc',
-                        color: theme.palette.mode === 'dark' ? '#f9fafb' : '#0f172a',
-                        border: `1px solid ${theme.palette.mode === 'dark' ? '#374151' : '#d1d5db'}`,
-                        borderRadius: 8,
-                        padding: '7px 12px',
-                        fontSize: '0.82rem',
-                        fontWeight: 600,
-                        fontFamily: 'Inter, sans-serif',
-                        outline: 'none',
-                        cursor: 'pointer',
-                        minWidth: 160
-                      }}
-                    >
-                      <option value="">Todas as empresas</option>
-                      {listaOrdenada.map(({ emp, isFilha }) => (
-                        <option
-                          key={emp.id}
-                          value={emp.id}
-                          style={{
-                            paddingLeft: isFilha ? 20 : 0,
-                            fontWeight: isFilha ? 400 : 700,
-                            color: isFilha
-                              ? (theme.palette.mode === 'dark' ? '#9ca3af' : '#6b7280')
-                              : (theme.palette.mode === 'dark' ? '#f9fafb' : '#0f172a'),
-                          }}
-                        >
-                          {isFilha ? `  ↳ ${emp.nome}` : emp.nome}
-                        </option>
-                      ))}
-                    </select>
-                  </Box>
-                );
-              })()}
-
-              {/* Indicador de Sincronização Supabase — visível exclusivamente para Super Master */}
-              {isSuperMaster && (
-                <Tooltip
-                  title={
-                    statusSincronizacao === 'sincronizado'
-                      ? 'Conectado ao Supabase (Banco na Nuvem)'
-                      : statusSincronizacao === 'sincronizando'
-                      ? 'Sincronizando dados com a nuvem...'
-                      : 'Modo Offline (Usando Local Storage)'
-                  }
-                >
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 0.5,
-                      bgcolor:
-                        statusSincronizacao === 'sincronizado'
-                          ? 'rgba(16, 185, 129, 0.1)'
-                          : statusSincronizacao === 'sincronizando'
-                          ? 'rgba(99, 102, 241, 0.1)'
-                          : 'rgba(239, 68, 68, 0.1)',
-                      color:
-                        statusSincronizacao === 'sincronizado'
-                          ? '#10b981'
-                          : statusSincronizacao === 'sincronizando'
-                          ? '#6366f1'
-                          : '#ef4444',
-                      borderRadius: 2,
-                      py: 0.5,
-                      px: 1.2,
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px'
-                    }}
-                  >
-                    {statusSincronizacao === 'sincronizado' ? (
-                      <>
-                        <CloudDoneIcon sx={{ fontSize: 14 }} />
-                        <span>Sincronizado</span>
-                      </>
-                    ) : statusSincronizacao === 'sincronizando' ? (
-                      <>
-                        <CloudQueueIcon sx={{ fontSize: 14 }} />
-                        <span>Sincronizando</span>
-                      </>
-                    ) : (
-                      <>
-                        <CloudOffIcon sx={{ fontSize: 14 }} />
-                        <span>Offline</span>
-                      </>
-                    )}
-                  </Box>
-                </Tooltip>
-              )}
-
-              {isSuperMaster && (
-                <Button
-                  variant="outlined"
-                  color="warning"
-                  size="small"
-                  onClick={handleRecalcularTudo}
-                  sx={{ fontWeight: 'bold', fontSize: '0.7rem' }}
-                >
-                  RECALCULAR TUDO
-                </Button>
-              )}
-
-              {/* Botão de Backup */}
-              {isSuperMaster && (
-                <Button
-                  variant="outlined"
-                  size="small"
-                  startIcon={<FileDownloadIcon />}
-                  onClick={handleExportarDados}
-                  sx={{
-                    borderColor: theme.palette.mode === 'dark' ? '#374151' : '#d1d5db',
-                    color: theme.palette.mode === 'dark' ? '#cbd5e1' : '#475569',
-                    borderRadius: 2,
-                    textTransform: 'none',
-                    fontWeight: 600,
-                    fontSize: '0.8rem',
-                    py: 0.6,
-                    px: 1.5,
-                    '&:hover': {
-                      borderColor: theme.palette.primary.main,
-                      color: theme.palette.primary.main
-                    }
-                  }}
-                >
-                  Backup dos Dados
-                </Button>
-              )}
-            </Box>
-          </Box>
-
-          {/* Barra de Seleção de Ano e Meses Agrupáveis */}
-          {abaAtiva !== 'configuracoes' && abaAtiva !== 'conciliacao_pdf' && (
+          {/* Barra de Seleção de Período (apenas nas telas temporais) */}
+          {navConfigAtual.showPeriodBar && (
             <SeletorPeriodoBarra
               dataInicio={dataInicio}
               dataFim={dataFim}
@@ -2023,236 +2777,516 @@ function App() {
             />
           )}
 
-          {/* Container de Informações e Views */}
+          {/* Container de Views protegido por ErrorBoundary */}
           <Container
             maxWidth={false}
             disableGutters={abaAtiva === 'conciliacao_pdf'}
             sx={{
-              mt: abaAtiva === 'conciliacao_pdf' ? 0 : 4,
+              mt: abaAtiva === 'conciliacao_pdf' ? 0 : 3,
               px: abaAtiva === 'conciliacao_pdf' ? 0 : { xs: 2, md: 4 },
             }}
           >
-               {abaAtiva === 'dashboard' && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {/* KPI Section */}
-                <KPISection vendas={vendasFiltradas} dataInicio={dataInicio} dataFim={dataFim} podeVerFinanceiro={podeVerFinanceiro} />
-                
-                {/* Gráficos Analíticos */}
-                <AnalyticsCharts vendas={vendasFiltradas} dataInicio={dataInicio} dataFim={dataFim} />
-              </Box>
-            )}
+            <ErrorBoundary key={abaAtiva}>
+              {abaAtiva === 'dashboard' && isViewAllowed('dashboard', navPermissions) && (() => {
+                const subAbaDashboardEfetiva =
+                  dashboardSubAba === 'vendedores' && !podeVerDashboardVendedores
+                    ? 'executivo'
+                    : dashboardSubAba;
+                return (
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
+                      <Tabs
+                        value={subAbaDashboardEfetiva}
+                        onChange={(_, val) => setDashboardSubAba(val)}
+                        variant="scrollable"
+                        scrollButtons="auto"
+                      >
+                        <Tab value="executivo" label="Visão Executiva" />
+                        <Tab value="comercial" label="Dashboard Comercial" />
+                        {podeVerDashboardVendedores && (
+                          <Tab value="vendedores" label="Desempenho de Vendedores" />
+                        )}
+                      </Tabs>
+                    </Box>
 
-            {abaAtiva === 'dashboard_vendedores' && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <DashboardVendedores vendas={vendasFiltradas} vendedores={vendedoresFiltrados} dataInicio={dataInicio} dataFim={dataFim} podeVerFinanceiro={podeVerFinanceiro} />
-              </Box>
-            )}
+                    {subAbaDashboardEfetiva === 'executivo' && (
+                      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <KPISection
+                          vendas={vendasFiltradas}
+                          dataInicio={dataInicio}
+                          dataFim={dataFim}
+                          podeVerFinanceiro={podeVerFinanceiro}
+                          onVerRecebimentos={podeVerFinanceiro ? () => navegarPara('relatorio') : undefined}
+                          onVerClientes={() => navegarPara('clientes')}
+                        />
+                        <AnalyticsCharts
+                          vendas={vendasFiltradas}
+                          dataInicio={dataInicio}
+                          dataFim={dataFim}
+                          podeVerFinanceiro={podeVerFinanceiro}
+                        />
+                      </Box>
+                    )}
 
-            {abaAtiva === 'clientes' && (
-              <ClientesCadastro
-                clientes={clientesFiltrados}
-                vendas={vendasFiltradas}
-                empresas={empresas}
-                onAdicionar={handleAdicionarCliente}
-                onAtualizar={handleAtualizarCliente}
-                onExcluir={handleExcluirCliente}
-                onAtualizarVenda={handleAtualizarVenda}
-                isSuperMaster={usuarioLogado?.role === 'super_master'}
-                empresaAtiva={canFilterCompany && empresaFiltroMaster ? empresaFiltroMaster : (usuarioLogado?.empresaId || 'emp_vertex')}
-              />
-            )}
+                    {subAbaDashboardEfetiva === 'comercial' && (
+                      <DashboardComercial
+                        vendas={vendasFiltradas}
+                        clientes={clientesFiltrados}
+                        oportunidades={oportunidadesFiltradas}
+                        interacoes={interacoesFiltradas}
+                        tarefas={tarefasFiltradas}
+                        agendamentos={agendamentosFiltrados}
+                        etapas={etapasFunilFiltradas}
+                        dataInicio={dataInicio}
+                        dataFim={dataFim}
+                        onChangePeriodo={handleAlterarPeriodoBarra}
+                        onNavegarPara={navegarPara}
+                        mostrarAtalhosOperacionais={false}
+                        onAbrirCliente360={(cid) => {
+                          setCliente360Id(cid);
+                        }}
+                      />
+                    )}
 
-            {abaAtiva === 'vendas' && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {/* Tabela Timeline Principal */}
-                <SimuladorVendas
+                    {subAbaDashboardEfetiva === 'vendedores' && podeVerDashboardVendedores && (
+                      <DashboardVendedores
+                        vendas={vendasFiltradas}
+                        vendedores={vendedoresFiltrados}
+                        dataInicio={dataInicio}
+                        dataFim={dataFim}
+                        podeVerFinanceiro={podeVerFinanceiro}
+                      />
+                    )}
+                  </Box>
+                );
+              })()}
+
+              {abaAtiva === 'meu_dia' && isViewAllowed('meu_dia', navPermissions) && (
+                <CrmMeuDia
+                  tarefas={tarefasFiltradas}
+                  regrasRegua={regrasReguaFiltradas}
+                  disparosRegua={disparosReguaFiltrados}
                   vendas={vendasFiltradas}
+                  clientes={clientesFiltrados}
+                  oportunidades={oportunidadesFiltradas}
+                  vendedores={vendedoresFiltrados}
+                  empresaAtivaId={empresaAtivaIdEfetiva}
+                  usuarioLogado={usuarioLogado}
+                  podeConfigurarRegua={false}
+                  vendedorIdEfetivo={vendedorIdEfetivo}
+                  usandoArmazenamentoLocal={reguaModoLocal}
+                  abaInicial={abaInicialMeuDia}
+                  abrirModalNovaSignal={abrirNovaTarefaSignal}
+                  clienteInicialModalId={clienteNovaTarefaId}
+                  agendamentos={agendamentosFiltrados}
+                  onSalvarAgendamento={handleSalvarAgendamento}
+                  onExcluirAgendamento={handleExcluirAgendamento}
+                  onRegistrarComparecimento={handleRegistrarComparecimento}
+                  onRegistrarNaoComparecimento={handleRegistrarNaoComparecimento}
+                  filaAutomacao={filaAutomacaoFiltrada}
+                  integracaoAtendeCon={integracaoAtendeCon}
+                  onAprovarEnviarFila={handleAprovarEnviarFila}
+                  onDescartarItemFila={handleDescartarItemFila}
+                  onSalvarTarefa={handleSalvarTarefa}
+                  onConcluirTarefa={handleConcluirTarefa}
+                  onExcluirTarefa={handleExcluirTarefa}
+                  onSalvarRegraRegua={handleSalvarRegraRegua}
+                  onRegistrarDisparoRegua={handleRegistrarDisparoRegua}
+                  onAdicionarInteracao={handleAdicionarInteracao}
+                  onAbrirCliente360={abrirCliente360PorIdOuNome}
+                  onFeedback={mostrarSnackbar}
+                />
+              )}
+
+              {abaAtiva === 'pipeline' && isViewAllowed('pipeline', navPermissions) && (
+                <CrmPipeline
+                  etapas={etapasFunilFiltradas}
+                  oportunidades={oportunidadesFiltradas}
+                  clientes={clientesFiltrados}
+                  vendedores={vendedoresFiltrados}
                   regras={regrasParaExibicao}
+                  administradoras={administradorasFiltradas}
+                  empresaAtivaId={empresaAtivaIdEfetiva}
+                  usuarioLogado={usuarioLogado}
+                  vendedorIdEfetivo={vendedorIdEfetivo}
+                  podeVerFinanceiro={false}
+                  podeEditarVendas={podeEditarVendas}
+                  usandoArmazenamentoLocal={crmModoLocal}
+                  abrirModalNovaSignal={abrirNovaOpSignal}
+                  clienteInicialModalId={clienteNovaOpId}
+                  onSalvarOportunidade={handleSalvarOportunidade}
+                  onOportunidadeMudouEtapa={handleOportunidadeMudouEtapa}
+                  onExcluirOportunidade={handleExcluirOportunidade}
+                  onAdicionarCliente={(cli) => {
+                    handleAdicionarCliente(cli);
+                    mostrarSnackbar(`Cliente "${cli.nome}" cadastrado!`, 'success');
+                  }}
+                  onAbrirCliente360={(cliId) => setCliente360Id(cliId)}
+                  onConverterEmVenda={(dados) => {
+                    if (!podeEditarVendas) return;
+                    setDadosPrePreenchidosVenda(dados);
+                    setClientePreSelecionadoVenda(dados.clienteId || null);
+                    setModalNovaVendaGlobal(true);
+                  }}
+                  onFeedback={mostrarSnackbar}
+                />
+              )}
+
+              {abaAtiva === 'clientes' && isViewAllowed('clientes', navPermissions) && (
+                <ClientesCadastro
+                  clientes={clientesFiltrados}
+                  vendas={vendasFiltradas}
+                  vendedores={vendedoresFiltrados}
+                  empresas={empresas}
+                  onAdicionar={handleAdicionarCliente}
+                  onAtualizar={handleAtualizarCliente}
+                  onExcluir={handleExcluirCliente}
+                  onAtualizarVenda={handleAtualizarVenda}
+                  onAbrirCliente360={(cli) => setCliente360Id(cli.id)}
+                  onNovaVendaParaCliente={
+                    podeEditarVendas
+                      ? (cli) => {
+                          setClientePreSelecionadoVenda(cli.id);
+                          setModalNovaVendaGlobal(true);
+                        }
+                      : undefined
+                  }
+                  onCriarOportunidadeRapida={isVendedor ? handleCriarOportunidadeRapida : undefined}
+                  onFeedback={mostrarSnackbar}
+                  abrirModalNovoSignal={isVendedor ? abrirModalNovoClienteSignal : 0}
+                  isSuperMaster={isSuperMaster}
+                  isVendedor={isVendedor}
+                  vendedorIdEfetivo={vendedorIdEfetivo}
+                  empresaAtiva={empresaAtivaIdEfetiva}
+                  podeVerFinanceiro={podeVerFinanceiro}
+                  modoSomenteLeitura={!isVendedor}
+                  podeEditarVendas={podeEditarVendas}
+                />
+              )}
+
+              {abaAtiva === 'vendas' && isViewAllowed('vendas', navPermissions) && (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <SimuladorVendas
+                    vendas={vendasFiltradas}
+                    regras={regrasParaExibicao}
+                    vendedores={vendedoresFiltrados}
+                    clientes={clientesFiltrados}
+                    onAdicionarVenda={handleAdicionarVenda}
+                    onAtualizarVenda={handleAtualizarVenda}
+                    onExcluirVenda={handleExcluirVenda}
+                    permissoes={{
+                      visualizar: true,
+                      editarVendas: podeEditarVendas,
+                      cadastrarVendedores: false,
+                      cadastrarRegras: false,
+                      receberParcelas: false,
+                      editarParcelas: false,
+                    }}
+                    dataInicio={dataInicio}
+                    dataFim={dataFim}
+                    ciclos={ciclos}
+                    administradoras={administradorasFiltradas}
+                    isMaster={false}
+                    podeVerFinanceiro={podeVerFinanceiro}
+                    modoVendas={isVendedor}
+                    modoSomenteLeitura={!isVendedor}
+                    podeImportarPdf={false}
+                    vendedorIdTravado={isVendedor ? vendedorIdEfetivo : undefined}
+                  />
+                </Box>
+              )}
+
+              {abaAtiva === 'minhas_comissoes' && isViewAllowed('minhas_comissoes', navPermissions) && (
+                <ComissoesVendedores
+                  vendas={vendasFiltradas}
+                  vendedores={vendedoresFiltrados}
+                  dataInicio={dataInicio}
+                  dataFim={dataFim}
+                  podeVerFinanceiro={false}
+                  podeVerComissaoEmpresa={false}
+                  podeVerComissaoVendedor={true}
+                  vendedorIdTravado={vendedorIdEfetivo}
+                />
+              )}
+
+              {abaAtiva === 'retencao_ltv' && isViewAllowed('retencao_ltv', navPermissions) && (
+                <RelatorioRetencaoLTV
+                  vendas={vendasFiltradas}
                   vendedores={vendedoresFiltrados}
                   clientes={clientesFiltrados}
-                  onAdicionarVenda={handleAdicionarVenda}
-                  onAtualizarVenda={handleAtualizarVenda}
-                  onExcluirVenda={handleExcluirVenda}
-                  permissoes={usuarioLogado?.permissoes ?? { visualizar: true, editarVendas: isAdminOuMaster, cadastrarVendedores: isAdminOuMaster, cadastrarRegras: false }} dataInicio={dataInicio}
+                  dataInicio={dataInicio}
+                  dataFim={dataFim}
+                  podeVerFinanceiro={podeVerFinanceiro}
+                  mostrarAcoesComerciais={isVendedor}
+                  onAbrirCliente360={abrirCliente360PorIdOuNome}
+                  onAgendarFollowUp={
+                    isVendedor
+                      ? (dados) => {
+                          const hoje = new Date();
+                          const hojeISO = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+                          handleSalvarTarefa({
+                            id: `tsk_ret_${Date.now()}`,
+                            empresaId: empresaAtivaId || 'emp_vertex',
+                            clienteId: dados.clienteId,
+                            clienteNome: dados.clienteNome,
+                            vendaId: dados.vendaId,
+                            responsavelId: usuarioLogado?.vendedorId || usuarioLogado?.id,
+                            responsavelNome: usuarioLogado?.nome,
+                            tipo: 'cobranca',
+                            titulo: `Follow-up Retenção: ${dados.clienteNome}${dados.pac ? ` (PAC ${dados.pac})` : ''}`,
+                            descricao: dados.motivo,
+                            prioridade: 'alta',
+                            status: 'pendente',
+                            dataVencimento: hojeISO,
+                          });
+                          mostrarSnackbar(`Follow-up de ${dados.clienteNome} agendado no Meu Dia!`, 'success');
+                        }
+                      : undefined
+                  }
+                />
+              )}
+
+              {abaAtiva === 'relatorio' && isViewAllowed('relatorio', navPermissions) && podeVerFinanceiro && (
+                <RelatorioRecebimentos
+                  vendas={vendasFiltradas}
+                  vendedores={vendedoresFiltrados}
+                  clientes={clientesFiltrados}
+                  regras={regrasParaExibicao}
+                  regrasMasterBase={regras}
+                  regrasFilha={regrasFilha}
+                  empresas={empresas}
+                  dataInicio={dataInicio}
                   dataFim={dataFim}
                   ciclos={ciclos}
-                  administradoras={administradoras}
-                  isMaster={isAdminOuMaster}
+                  onAtualizarVenda={handleAtualizarVenda}
+                  onRecalcularComissaoVenda={podeEditarFinanceiro ? handleRecalcularComissaoVenda : undefined}
+                  onAbrirConciliacaoPdf={podeVerConciliacaoPdf ? () => navegarPara('conciliacao_pdf') : undefined}
+                  administradoras={administradorasFiltradas}
+                  permissoes={{
+                    ...(usuarioLogado?.permissoes || {
+                      visualizar: true,
+                      editarVendas: false,
+                      cadastrarVendedores: false,
+                      cadastrarRegras: false,
+                    }),
+                    editarVendas: false,
+                    receberParcelas: podeReceberParcelas,
+                    editarParcelas: podeEditarFinanceiro,
+                  }}
+                  isMaster={isMaster || isSuperMaster}
                   podeVerFinanceiro={podeVerFinanceiro}
+                  podeEditarFinanceiro={podeEditarFinanceiro}
+                  podeReceberParcelas={podeReceberParcelas}
                 />
-              </Box>
-            )}
+              )}
 
-            {abaAtiva === 'comissoes' && (
-              <ComissoesVendedores vendas={vendasFiltradas} vendedores={vendedoresFiltrados} dataInicio={dataInicio} dataFim={dataFim} podeVerFinanceiro={podeVerFinanceiro} />
-            )}
+              {abaAtiva === 'conciliacao_pdf' && isViewAllowed('conciliacao_pdf', navPermissions) && podeVerFinanceiro && podeVerConciliacaoPdf && (
+                <ImportarRelatorioComissaoModal
+                  open={true}
+                  embedded={true}
+                  asPage={true}
+                  onClose={() => navegarPara('dashboard')}
+                  vendas={
+                    canFilterCompany
+                      ? vendas
+                      : (isFinanceiroMaster ||
+                            ((usuarioLogado?.role === 'master' || usuarioLogado?.role === 'financeiro') &&
+                              !empresaAtualEhFilha))
+                        ? vendas.filter((v) => {
+                            const empId = v.empresaId || 'emp_vertex';
+                            return (
+                              empId === usuarioLogado?.empresaId ||
+                              empresas.some((e) => e.id === empId && e.empresaMaeId === usuarioLogado?.empresaId)
+                            );
+                          })
+                        : vendasFiltradas
+                  }
+                  empresas={
+                    canFilterCompany
+                      ? empresas
+                      : empresas.filter(
+                          (e) =>
+                            e.id === usuarioLogado?.empresaId ||
+                            e.empresaMaeId === usuarioLogado?.empresaId
+                        )
+                  }
+                  administradoras={administradorasFiltradas}
+                  usuarioLogado={usuarioLogado}
+                  empresaAtivaId={empresaAtivaIdEfetiva}
+                  onAtualizarVenda={handleAtualizarVenda}
+                  onSucesso={(msg) => mostrarSnackbar(msg, 'success')}
+                />
+              )}
 
-            {abaAtiva === 'relatorio' && (
-              <RelatorioRecebimentos
-                vendas={vendasFiltradas}
-                vendedores={vendedoresFiltrados}
-                regras={regrasParaExibicao}
-                regrasMasterBase={regras}
-                regrasFilha={regrasFilha}
-                empresas={empresas}
-                dataInicio={dataInicio}
-                dataFim={dataFim}
-                ciclos={ciclos}
-                onAtualizarVenda={handleAtualizarVenda}
-                onAdicionarVenda={handleAdicionarVenda}
-                onRecalcularComissaoVenda={handleRecalcularComissaoVenda}
-                administradoras={administradoras}
-                permissoes={usuarioLogado?.permissoes ?? { visualizar: true, editarVendas: isAdminOuMaster, cadastrarVendedores: isAdminOuMaster, cadastrarRegras: false }} isMaster={isAdminOuMaster}
-                podeVerFinanceiro={podeVerFinanceiro}
-              />
-            )}
-
-            {abaAtiva === 'relatorio_comissoes' && (
-              <RelatorioComissoes
-                vendas={vendasFiltradas}
-                vendedores={vendedoresFiltrados}
-                dataInicio={dataInicio}
-                dataFim={dataFim}
-                ciclos={ciclos}
-                onAlterarStatusComissao={handleAlterarStatusComissao}
-                onAtualizarVenda={handleAtualizarVenda}
-                podeEditarComissao={isSuperMaster || usuarioLogado?.role === 'master' || usuarioLogado?.role === 'financeiro' || usuarioLogado?.role === 'financeiro_master' || usuarioLogado?.role === 'representante'}
-                podeVerFinanceiro={podeVerFinanceiro}
-              />
-            )}
-
-            {abaAtiva === 'repasse_empresas' && podeVerAbaRepasse && (
-              <RepasseEmpresas
-                vendas={vendas}
-                empresas={empresas}
-                dataInicio={dataInicio}
-                dataFim={dataFim}
-                podeGerenciar={podeGerenciarRepasse}
-                isSuperOuFinanceiroMaster={canFilterCompany}
-                empresaAtualId={usuarioLogado?.empresaId}
-                empresaFiltroHeader={empresaFiltroMaster}
-                onAtualizarVenda={handleAtualizarVenda}
-              />
-            )}
-
-            {abaAtiva === 'retencao_ltv' && (
-              <RelatorioRetencaoLTV
-                vendas={vendasFiltradas}
-                vendedores={vendedoresFiltrados}
-                dataInicio={dataInicio}
-                dataFim={dataFim}
-              />
-            )}
-
-            {abaAtiva === 'conciliacao_pdf' && (
-              <ImportarRelatorioComissaoModal
-                open={true}
-                embedded={true}
-                onClose={() => setAbaAtiva('dashboard')}
-                vendas={vendas}
-                empresas={empresas}
-                onAtualizarVenda={handleAtualizarVenda}
-              />
-            )}
-
-            {abaAtiva === 'configuracoes' && (isSuperMaster || usuarioLogado?.role === 'master' || usuarioLogado?.role === 'editor' || usuarioLogado?.role === 'representante') && (
-              <ErrorBoundary>
+              {abaAtiva === 'relatorio_comissoes' && isViewAllowed('relatorio_comissoes', navPermissions) && podeVerFinanceiro && (
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  {/* Header das Configurações */}
-                  <Box>
-                    <Typography
-                      variant="h5"
-                      sx={{
-                        fontWeight: 800,
-                        fontFamily: 'Outfit, sans-serif',
-                        color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a'
-                      }}
-                    >
-                      Configurações do Sistema
-                    </Typography>
-                    <Typography variant="body2" sx={{ color: theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b', mt: 0.5 }}>
-                      Gerencie tabelas de comissões, administradoras, corretores de vendas e privilégios de acesso.
-                    </Typography>
-                  </Box>
-
-                  {/* Barra de Sub-Abas */}
-                  <Box
-                    sx={{
-                      borderBottom: 1,
-                      borderColor: theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
-                      mb: 1
-                    }}
-                  >
+                  <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
                     <Tabs
-                      value={subAbaAtiva}
-                      onChange={(_, val) => setSubAbaAtiva(val)}
-                      textColor="secondary"
-                      indicatorColor="secondary"
-                      sx={{
-                        '& .MuiTab-root': {
-                          fontFamily: 'Outfit, sans-serif',
-                          fontWeight: 600,
-                          fontSize: '0.9rem',
-                          textTransform: 'none',
-                          minWidth: 120,
-                          pb: 1
-                        }
-                      }}
+                      value={comissoesSubAba}
+                      onChange={(_, val) => setComissoesSubAba(val)}
                     >
-                      <Tab value="regras" icon={<StorageIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Banco de Regras (BD Master)" />
-                      {/* Tab de Tabelas das Filhas — visível para super_master e masters de empresa mãe */}
-                      {(isSuperMaster || (usuarioLogado?.role === 'master' && !empresaAtualEhFilha)) && empresas.some(e => !!e.empresaMaeId) && (
-                        <Tab value="regras_filha" icon={<AccountTreeIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Tabelas das Filhas" />
-                      )}
-                      {/* Tab de Administradoras — visível para super_master */}
-                      {isSuperMaster && (
-                        <Tab value="administradoras" icon={<AccountBalanceIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Administradoras" />
-                      )}
-                      {(isSuperMaster || usuarioLogado?.role === 'master') && (
-                        <Tab value="acessos" icon={<AdminPanelSettingsIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Gestão de Acessos e Vendedores" />
-                      )}
-                      {isSuperMaster && (
-                        <Tab value="empresas" icon={<BusinessIcon sx={{ fontSize: 18 }} />} iconPosition="start" label="Empresas" />
-                      )}
+                      <Tab value="extrato" label="Extrato & Pagamentos" />
+                      <Tab value="corretor" label="Visão por Corretor" />
                     </Tabs>
                   </Box>
 
-                  {/* Renderização das Sub-Abas */}
-                  {subAbaAtiva === 'regras' && (
+                  {comissoesSubAba === 'extrato' ? (
+                    <RelatorioComissoes
+                      vendas={vendasFiltradas}
+                      vendedores={vendedoresFiltrados}
+                      dataInicio={dataInicio}
+                      dataFim={dataFim}
+                      ciclos={ciclos}
+                      onAlterarStatusComissao={handleAlterarStatusComissao}
+                      onAtualizarVenda={handleAtualizarVenda}
+                      podeEditarComissao={podeEditarFinanceiro}
+                      podeVerFinanceiro={podeVerFinanceiro}
+                      podeImportarPdf={false}
+                    />
+                  ) : (
+                    <ComissoesVendedores
+                      vendas={vendasFiltradas}
+                      vendedores={vendedoresFiltrados}
+                      dataInicio={dataInicio}
+                      dataFim={dataFim}
+                      podeVerFinanceiro={podeVerFinanceiro}
+                      podeVerComissaoEmpresa={podeVerFinanceiro}
+                      podeVerComissaoVendedor={podeVerFinanceiro}
+                    />
+                  )}
+                </Box>
+              )}
+
+              {abaAtiva === 'repasse_empresas' && isViewAllowed('repasse_empresas', navPermissions) && podeVerFinanceiro && podeVerAbaRepasse && (
+                <RepasseEmpresas
+                  vendas={
+                    isSuperMaster
+                      ? vendas
+                      : vendas.filter((v) => {
+                          const empId = v.empresaId || 'emp_vertex';
+                          return (
+                            empId === usuarioLogado?.empresaId ||
+                            empresas.some((e) => e.id === empId && e.empresaMaeId === usuarioLogado?.empresaId)
+                          );
+                        })
+                  }
+                  empresas={
+                    isSuperMaster
+                      ? empresas
+                      : empresas.filter(
+                          (e) =>
+                            e.id === usuarioLogado?.empresaId ||
+                            e.empresaMaeId === usuarioLogado?.empresaId
+                        )
+                  }
+                  dataInicio={dataInicio}
+                  dataFim={dataFim}
+                  podeGerenciar={podeGerenciarRepasse}
+                  isSuperOuFinanceiroMaster={isSuperMaster || isFinanceiroMaster}
+                  empresaAtualId={usuarioLogado?.empresaId}
+                  empresaFiltroHeader={isSuperMaster ? empresaFiltroMaster : ''}
+                  onAtualizarVenda={handleAtualizarVenda}
+                />
+              )}
+
+              {abaAtiva === 'configuracoes' && isViewAllowed('configuracoes', navPermissions) && podeVerConfiguracoes && (
+                <ConfiguracoesLayout
+                  subAbaAtiva={subAbaAtiva}
+                  onChangeSubAba={setSubAbaAtiva}
+                  usuarioLogado={usuarioLogado}
+                  empresaAtual={empresaAtual}
+                  isSuperMaster={isSuperMaster}
+                  empresaAtualEhFilha={empresaAtualEhFilha}
+                  podeGerenciarFilhas={podeGerenciarFilhas}
+                  podeVerRegras={podeVerRegrasConfig}
+                  podeVerAdministradoras={podeVerAdministradorasConfig}
+                  podeGerenciarIntegracoes={podeGerenciarIntegracoes}
+                  podeAbrirRegua={false}
+                  podeUsarMcp={podeUsarMcp}
+                  podeVerRegrasFilha={
+                    isSuperMaster
+                      ? empresas.some((e) => !!e.empresaMaeId)
+                      : Boolean(
+                          usuarioLogado?.role === 'master' &&
+                            !empresaAtualEhFilha &&
+                            empresas.some((e) => e.empresaMaeId === usuarioLogado?.empresaId)
+                        )
+                  }
+                  podeVerAcessos={podeVerAcessosConfig}
+                  darkMode={darkMode}
+                  onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+                  statusSincronizacao={statusSincronizacao}
+                  contadores={{
+                    regras: regrasParaExibicao.length,
+                    filhas: isSuperMaster
+                      ? empresas.filter((e) => !!e.empresaMaeId).length
+                      : empresas.filter((e) => e.empresaMaeId === usuarioLogado?.empresaId).length,
+                    administradoras: administradorasFiltradas.filter((a) => a.ativo).length,
+                    vendedores: vendedoresFiltrados.length,
+                    empresas: empresas.filter((e) => e.ativo).length,
+                  }}
+                  onOpenConectarIA={() => {
+                    if (podeUsarMcp) setModalConectarIA(true);
+                  }}
+                  onAbrirRegua={() => {}}
+                  onExportarBackup={handleExportarDados}
+                  onAbrirConfirmRecalcular={() => setConfirmRecalcularOpen(true)}
+                  integracaoAtendeCon={integracaoAtendeCon}
+                  onSalvarIntegracaoAtendeCon={handleSalvarIntegracaoAtendeCon}
+                  regrasRegua={regrasReguaFiltradas}
+                  etapasFunil={etapasFunilFiltradas}
+                  onSalvarRegraRegua={handleSalvarRegraRegua}
+                  onExcluirRegraRegua={handleExcluirRegraRegua}
+                  empresaAtivaId={empresaAtivaIdEfetiva}
+                  onFeedback={mostrarSnackbar}
+                  renderRegras={() => (
                     <RegrasMaster
                       regras={regrasParaExibicao}
                       onAdicionarRegra={handleAdicionarRegra}
                       onEditarRegra={handleEditarRegra}
                       onExcluirRegra={handleExcluirRegra}
-                      permissoes={usuarioLogado?.permissoes || { visualizar: true, editarVendas: false, cadastrarVendedores: false, cadastrarRegras: false }}
+                      permissoes={{
+                        ...(usuarioLogado?.permissoes || {
+                          visualizar: true,
+                          editarVendas: false,
+                          cadastrarVendedores: false,
+                          cadastrarRegras: false,
+                        }),
+                        cadastrarRegras: Boolean(
+                          isSuperMaster ||
+                            usuarioLogado?.role === 'master' ||
+                            usuarioLogado?.permissoes?.cadastrarRegras
+                        ),
+                      }}
                       empresas={empresas}
-                      empresaAtualId={usuarioLogado?.empresaId}
+                      empresaAtualId={isSuperMaster ? (empresaFiltroMaster || undefined) : usuarioLogado?.empresaId}
+                      empresaFiltroExterno={isSuperMaster ? empresaFiltroMaster : undefined}
                       isSuperMaster={isSuperMaster}
-                      administradoras={administradoras}
-          
-        />
+                      administradoras={administradorasFiltradas}
+                    />
                   )}
-
-                  {/* Tabelas das Filhas */}
-                  {subAbaAtiva === 'regras_filha' && (isSuperMaster || (usuarioLogado?.role === 'master' && !empresaAtualEhFilha)) && (
+                  renderRegrasFilha={() => (
                     <RegrasFilha
                       empresas={empresas}
                       regrasMaster={regras}
-                      administradoras={administradoras}
+                      administradoras={administradorasFiltradas}
                       onRegrasFilhaSalvas={handleRecarregarRegrasFilha}
+                      isSuperMaster={isSuperMaster}
+                      empresaAtualId={usuarioLogado?.empresaId}
                     />
                   )}
-
-                  {/* Módulo de Cadastro de Administradoras (Super Master) */}
-                  {subAbaAtiva === 'administradoras' && isSuperMaster && (
+                  renderAdministradoras={() => (
                     <AdministradorasCadastro
-                      regras={regras}
-                      vendas={vendas}
+                      regras={regrasParaExibicao}
+                      vendas={vendasFiltradas}
+                      empresaAtivaId={empresaAtivaIdEfetiva}
+                      empresaMaeId={empresaAtual?.empresaMaeId}
+                      isSuperMaster={isSuperMaster}
+                      empresas={empresas}
                       onAdministradorasChange={(novas) => setAdministradoras(novas)}
                     />
                   )}
-
-                  {(isSuperMaster || usuarioLogado?.role === 'master') && subAbaAtiva === 'acessos' && (
+                  renderAcessos={() => (
                     <UsuariosCadastro
                       usuarioLogado={usuarioLogado}
                       vendedores={vendedoresFiltrados}
@@ -2260,205 +3294,223 @@ function App() {
                       podeVerFinanceiro={podeVerFinanceiro}
                     />
                   )}
-
-                  {subAbaAtiva === 'empresas' && isSuperMaster && (
-                    <EmpresasCadastro onEmpresasChange={(novas) => setEmpresas(novas)} />
+                  renderEmpresas={() => (
+                    <EmpresasCadastro
+                      onEmpresasChange={(novas) => setEmpresas(novas)}
+                      empresaSelecionadaId={isSuperMaster ? empresaFiltroMaster : undefined}
+                      metricasPorEmpresa={metricasPorEmpresa}
+                      isSuperMaster={isSuperMaster}
+                      empresaMasterId={usuarioLogado?.empresaId}
+                      empresaMasterNome={empresaAtual?.nome}
+                      onSelecionarTenant={
+                        isSuperMaster
+                          ? (id) => {
+                              setEmpresaFiltroMaster(id);
+                              setSubAbaAtiva('sistema');
+                              mostrarSnackbar(
+                                'Contexto de configurações alterado para o tenant selecionado.',
+                                'info'
+                              );
+                            }
+                          : undefined
+                      }
+                    />
                   )}
-
-                  {/* Ciclos de Faturamento — oculto visualmente, lógica preservada */}
-                  {false && <Box
-                    sx={{
-                      mt: 4,
-                      p: 3,
-                      borderRadius: 3,
-                      border: `1px solid ${theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb'}`,
-                      background: theme.palette.mode === 'dark' ? '#111827' : '#ffffff'
-                    }}
-                  >
-                    <Typography
-                      variant="subtitle1"
-                      sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif', mb: 0.5 }}
-                    >
-                      💰 Financeiro — Ciclos de Faturamento
-                    </Typography>
-                    <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2.5 }}>
-                      Configure os ciclos de fechamento. O Padrão será usado caso um mês específico não tenha sido alterado manualmente.
-                    </Typography>
-                    
-                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      {/* Configuração Padrão */}
-                      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, p: 2, border: `2px solid ${theme.palette.primary.main}`, borderRadius: 2, bgcolor: theme.palette.mode === 'dark' ? 'rgba(99,102,241,0.05)' : 'rgba(99,102,241,0.02)' }}>
-                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: theme.palette.primary.main }}>
-                          Cortes Padrão (Usado em meses não configurados)
-                        </Typography>
-                        <Box sx={{ display: 'flex', gap: 2 }}>
-                          <TextField
-                            label="1º Ciclo (Início do mês)"
-                            type="number"
-                            size="small"
-                            value={(ciclos['padrao'] || [10,25])[0]}
-                            onChange={(e) => {
-                              const v = Math.max(1, Math.min(28, Number(e.target.value)));
-                              setCiclos(prev => ({ ...prev, 'padrao': [v, (prev['padrao'] || [10,25])[1]] }));
-                            }}
-                            slotProps={{ htmlInput: { min: 1, max: 28 } }}
-                            sx={{ width: 180 }}
-                          />
-                          <TextField
-                            label="2º Ciclo (Fim do mês)"
-                            type="number"
-                            size="small"
-                            value={(ciclos['padrao'] || [10,25])[1]}
-                            onChange={(e) => {
-                              const v = Math.max(1, Math.min(28, Number(e.target.value)));
-                              setCiclos(prev => ({ ...prev, 'padrao': [(prev['padrao'] || [10,25])[0], v] }));
-                            }}
-                            slotProps={{ htmlInput: { min: 1, max: 28 } }}
-                            sx={{ width: 180 }}
-                          />
-                        </Box>
-                      </Box>
-
-                      <Divider sx={{ my: 1 }} />
-
-                      <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                        Exceções Específicas por Mês
-                      </Typography>
-                      
-                      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: '1fr 1fr 1fr' }, gap: 2 }}>
-                        {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((mesStr, index) => {
-                          const ano = new Date().getFullYear();
-                          const mesKey = `${ano}-${mesStr}`;
-                          const mesesNomes = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-                          
-                          // Pega o valor específico do mês, ou o padrão apenas para exibir no placeholder
-                          const valorEspecifico = ciclos[mesKey];
-                          const valorPadrao = ciclos['padrao'] || [10, 25];
-                          
-                          return (
-                            <Box key={mesKey} sx={{ p: 2, border: `1px solid ${theme.palette.divider}`, borderRadius: 2 }}>
-                              <Typography variant="caption" sx={{ fontWeight: 700, display: 'flex', justifyContent: 'space-between', mb: 1 }}>
-                                <span>{mesesNomes[index]} {ano}</span>
-                                {valorEspecifico && <span style={{ color: theme.palette.warning.main }}>Personalizado</span>}
-                              </Typography>
-                              <Box sx={{ display: 'flex', gap: 1 }}>
-                                <TextField
-                                  label="1º Ciclo"
-                                  type="number"
-                                  size="small"
-                                  placeholder={String(valorPadrao[0])}
-                                  value={valorEspecifico ? valorEspecifico[0] : ''}
-                                  onChange={(e) => {
-                                    const valStr = e.target.value;
-                                    if (!valStr) {
-                                      // Se apagar, volta pro padrão e remove a chave (opcional, ou apenas reseta se apagar ambos)
-                                      setCiclos(prev => {
-                                        const novo = { ...prev };
-                                        const cur = novo[mesKey];
-                                        if (cur) {
-                                          novo[mesKey] = [Number(valStr), cur[1]];
-                                        }
-                                        return novo;
-                                      });
-                                    } else {
-                                      const v = Math.max(1, Math.min(28, Number(valStr)));
-                                      setCiclos(prev => {
-                                        const cur = prev[mesKey] || [...valorPadrao];
-                                        return { ...prev, [mesKey]: [v, cur[1]] };
-                                      });
-                                    }
-                                  }}
-                                  slotProps={{ htmlInput: { min: 1, max: 28 } }}
-                                />
-                                <TextField
-                                  label="2º Ciclo"
-                                  type="number"
-                                  size="small"
-                                  placeholder={String(valorPadrao[1])}
-                                  value={valorEspecifico ? valorEspecifico[1] : ''}
-                                  onChange={(e) => {
-                                    const valStr = e.target.value;
-                                    if (!valStr) {
-                                      setCiclos(prev => {
-                                        const novo = { ...prev };
-                                        const cur = novo[mesKey];
-                                        if (cur) {
-                                          novo[mesKey] = [cur[0], Number(valStr)];
-                                        }
-                                        return novo;
-                                      });
-                                    } else {
-                                      const v = Math.max(1, Math.min(28, Number(valStr)));
-                                      setCiclos(prev => {
-                                        const cur = prev[mesKey] || [...valorPadrao];
-                                        return { ...prev, [mesKey]: [cur[0], v] };
-                                      });
-                                    }
-                                  }}
-                                  slotProps={{ htmlInput: { min: 1, max: 28 } }}
-                                />
-                              </Box>
-                              {valorEspecifico && (
-                                <Button 
-                                  size="small" 
-                                  color="error" 
-                                  sx={{ mt: 1, textTransform: 'none', fontSize: '0.7rem' }}
-                                  onClick={() => {
-                                    setCiclos(prev => {
-                                      const novo = { ...prev };
-                                      delete novo[mesKey];
-                                      return novo;
-                                    });
-                                  }}
-                                >
-                                  Remover Exceção
-                                </Button>
-                              )}
-                            </Box>
-                          );
-                        })}
-                      </Box>
-                    </Box>
-                  </Box>}
-
-                </Box>
-              </ErrorBoundary>
-            )}
+                />
+              )}
+            </ErrorBoundary>
           </Container>
         </Box>
       </Box>
 
-      {/* Dialog Global de Importação e Conciliação de Relatório PDF */}
-      <ImportarRelatorioComissaoModal
-        open={modalImportarPdfGlobal}
-        onClose={() => setModalImportarPdfGlobal(false)}
-        vendas={vendas}
-        empresas={empresas}
-        onAtualizarVenda={handleAtualizarVenda}
-      />
-
-      {/* Dialog Global de Nova Venda */}
-      <NovaVendaDialog
-        open={modalNovaVendaGlobal}
-        onClose={() => setModalNovaVendaGlobal(false)}
-        onSave={(novaVenda) => {
-          handleAdicionarVenda(novaVenda);
-          setModalNovaVendaGlobal(false);
-        }}
-        vendedores={vendedoresFiltrados}
-        regras={regrasParaExibicao}
-        ciclos={ciclos}
-        administradoras={administradoras}
-          clientes={clientesFiltrados}
+      {/* Ficha 360° do Cliente */}
+      {!isSuperMaster && (
+        <Cliente360Drawer
+          open={Boolean(cliente360Selecionado)}
+          cliente={cliente360Selecionado}
+          vendas={vendasFiltradas}
+          oportunidades={oportunidadesFiltradas}
+          etapasFunil={etapasFunilFiltradas}
+          interacoes={interacoesFiltradas}
+          tarefas={tarefasFiltradas}
+          vendedores={vendedoresFiltrados}
+          usuarioLogado={usuarioLogado}
+          podeVerFinanceiro={podeVerFinanceiro}
+          podeEditarVendas={podeEditarVendas}
+          modoSomenteLeitura={!isVendedor}
+          onClose={() => setCliente360Id(null)}
+          onNovaVendaParaCliente={(cli) => {
+            if (!podeEditarVendas) return;
+            setDadosPrePreenchidosVenda(null);
+            setClientePreSelecionadoVenda(cli.id);
+            setModalNovaVendaGlobal(true);
+          }}
+          onNovaOportunidadeParaCliente={
+            isVendedor
+              ? (cli) => {
+                  setClienteNovaOpId(cli.id);
+                  setCliente360Id(null);
+                  navegarPara('pipeline');
+                  setAbrirNovaOpSignal((s) => s + 1);
+                }
+              : undefined
+          }
+          onConverterOportunidade={
+            podeEditarVendas
+              ? (op) => {
+                  setDadosPrePreenchidosVenda({
+                    clienteId: op.clienteId,
+                    vendedorId: op.vendedorId,
+                    segmento: op.segmento,
+                    administradoraId: op.administradoraId,
+                    tabela: op.tabela,
+                    qtdParcelas: op.qtdParcelas,
+                    valorVenda: op.valorCreditoEstimado,
+                    valorParcela: op.valorParcelaEstimado,
+                    oportunidadeId: op.id,
+                  });
+                  setClientePreSelecionadoVenda(op.clienteId);
+                  setModalNovaVendaGlobal(true);
+                }
+              : undefined
+          }
+          onAdicionarInteracao={handleAdicionarInteracao}
+          onSalvarTarefa={handleSalvarTarefa}
+          onConcluirTarefa={handleConcluirTarefa}
+          onAtualizarCliente={handleAtualizarCliente}
+          onAtualizarVenda={handleAtualizarVenda}
+          onFeedback={mostrarSnackbar}
         />
+      )}
 
-      {/* Dialog Individual de Conexão IA / Servidor MCP por Usuário */}
-      <ConectarIAModal
-        open={modalConectarIA}
-        onClose={() => setModalConectarIA(false)}
-        usuarioLogado={usuarioLogado}
-        empresas={empresas}
+      {/* Busca Global (Ctrl+K) */}
+      <GlobalSearchDialog
+        open={globalSearchOpen}
+        onOpenChange={setGlobalSearchOpen}
+        clientes={clientesFiltrados}
+        vendas={vendasFiltradas}
+        oportunidades={isVendedor ? oportunidadesFiltradas : []}
+        permissions={navPermissions}
+        podeEditarVendas={podeEditarVendas}
+        onSelectView={(view) => navegarPara(view)}
+        onAbrirCliente360={(cliId) => {
+          if (!isSuperMaster) setCliente360Id(cliId);
+        }}
+        onNovaVenda={() => {
+          if (!podeEditarVendas) return;
+          setDadosPrePreenchidosVenda(null);
+          setClientePreSelecionadoVenda(null);
+          setModalNovaVendaGlobal(true);
+        }}
+        onNovoCliente={() => {
+          if (!isVendedor) return;
+          navegarPara('clientes');
+          setAbrirModalNovoClienteSignal((s) => s + 1);
+        }}
+        onNovaOportunidade={
+          isVendedor
+            ? () => {
+                setClienteNovaOpId(null);
+                navegarPara('pipeline');
+                setAbrirNovaOpSignal((s) => s + 1);
+              }
+            : undefined
+        }
+        onNovaTarefa={
+          isVendedor
+            ? () => {
+                setClienteNovaTarefaId(null);
+                setAbaInicialMeuDia('agenda');
+                navegarPara('meu_dia');
+                setAbrirNovaTarefaSignal((s) => s + 1);
+              }
+            : undefined
+        }
       />
+
+      {/* Dialog Global de Nova Venda (exclusivo para Vendas) */}
+      {podeEditarVendas && (
+        <NovaVendaDialog
+          open={modalNovaVendaGlobal}
+          onClose={() => {
+            setModalNovaVendaGlobal(false);
+            setClientePreSelecionadoVenda(null);
+            setDadosPrePreenchidosVenda(null);
+          }}
+          onSave={(novaVenda) => {
+            handleAdicionarVenda(novaVenda);
+            setModalNovaVendaGlobal(false);
+            setClientePreSelecionadoVenda(null);
+            setDadosPrePreenchidosVenda(null);
+            mostrarSnackbar('Venda lançada com sucesso!', 'success');
+          }}
+          vendedores={vendedoresFiltrados}
+          regras={regrasParaExibicao}
+          ciclos={ciclos}
+          administradoras={administradorasFiltradas}
+          clientes={clientesFiltrados}
+          clientePreSelecionadoId={clientePreSelecionadoVenda}
+          dadosPrePreenchidos={dadosPrePreenchidosVenda}
+          onAdicionarCliente={(novoCliente) => {
+            handleAdicionarCliente(novoCliente);
+            mostrarSnackbar(`Cliente "${novoCliente.nome}" cadastrado!`, 'success');
+          }}
+          empresas={empresas}
+          canFilterCompany={canFilterCompany}
+          empresaAtivaId={empresaAtivaId}
+          isVendedor={isVendedor}
+          vendedorIdTravado={isVendedor ? vendedorIdEfetivo : undefined}
+          podeVerFinanceiro={false}
+        />
+      )}
+
+      {/* Dialog Individual de Conexão IA / Servidor MCP por Usuário (oculto para Vendas) */}
+      {podeUsarMcp && (
+        <ConectarIAModal
+          open={modalConectarIA}
+          onClose={() => setModalConectarIA(false)}
+          usuarioLogado={usuarioLogado}
+          empresas={empresas}
+        />
+      )}
+
+      {/* Confirmação MUI de Recálculo Global */}
+      <Dialog
+        open={confirmRecalcularOpen}
+        onClose={() => setConfirmRecalcularOpen(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>Recalcular Todas as Comissões</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Deseja recalcular os totais e projeções de todas as vendas e salvar no banco de dados? Esta operação pode levar alguns segundos.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmRecalcularOpen(false)}>Cancelar</Button>
+          <Button variant="contained" color="warning" onClick={handleRecalcularTudo}>
+            Confirmar Recálculo
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Feedback Global */}
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={4000}
+        onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      >
+        <Alert
+          onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
+          severity={snackbar.severity}
+          variant="filled"
+          sx={{ borderRadius: 2 }}
+        >
+          {snackbar.message}
+        </Alert>
+      </Snackbar>
     </ThemeProvider>
   );
 }

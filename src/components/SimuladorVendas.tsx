@@ -122,6 +122,10 @@ interface SimuladorVendasProps {
   administradoras?: Administradora[];
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
+  modoVendas?: boolean;
+  modoSomenteLeitura?: boolean;
+  podeImportarPdf?: boolean;
+  vendedorIdTravado?: string;
 }
 
 
@@ -133,16 +137,33 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
   onAdicionarVenda,
   onAtualizarVenda,
   onExcluirVenda,
-  permissoes,
+  permissoes: permissoesProp,
   dataInicio,
   dataFim,
   ciclos,
   administradoras = [],
-  isMaster,
+  isMaster: isMasterProp,
   clientes = [],
-  podeVerFinanceiro = true,
+  podeVerFinanceiro: podeVerFinanceiroProp = true,
+  modoVendas = false,
+  modoSomenteLeitura = false,
+  podeImportarPdf = false,
+  vendedorIdTravado,
 }) => {
   const theme = useTheme();
+  const podeVerFinanceiro = !modoVendas && podeVerFinanceiroProp;
+  const isMaster = !modoSomenteLeitura && !modoVendas && Boolean(isMasterProp);
+  const podeLancarNovaVenda = !modoSomenteLeitura && Boolean(permissoesProp.editarVendas);
+  const permitirImportarPdf = !modoSomenteLeitura && !modoVendas && podeVerFinanceiro && podeImportarPdf;
+  const permissoes = useMemo<UserPermissions>(
+    () => ({
+      ...permissoesProp,
+      editarVendas: !modoSomenteLeitura && !modoVendas && Boolean(permissoesProp.editarVendas),
+      editarParcelas: !modoSomenteLeitura && !modoVendas && Boolean(permissoesProp.editarParcelas),
+      receberParcelas: !modoSomenteLeitura && !modoVendas && Boolean(permissoesProp.receberParcelas),
+    }),
+    [permissoesProp, modoSomenteLeitura, modoVendas]
+  );
 
   // Estados para inclusão de nova venda
   const [openNovaVenda, setOpenNovaVenda] = useState(false);
@@ -735,14 +756,23 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
         }}
       >
         <Box>
-          <Typography
-            variant="h5"
-            sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif', color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a' }}
-          >
-            Painel e Timeline de Vendas
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+            <Typography
+              variant="h5"
+              sx={{ fontWeight: 700, fontFamily: 'Outfit, sans-serif', color: theme.palette.mode === 'dark' ? '#f8fafc' : '#0f172a' }}
+            >
+              {modoVendas ? 'Minhas Vendas' : modoSomenteLeitura ? 'Contratos (Consulta)' : 'Vendas & Contratos'}
+            </Typography>
+            {modoSomenteLeitura && (
+              <Chip label="Consulta / Auditoria · Somente Leitura" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+            )}
+          </Box>
           <Typography variant="body2" sx={{ color: theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b' }}>
-            Lance vendas e acompanhe a projeção mensal de faturamento. Os cálculos de comissões e totais são em tempo real.
+            {modoVendas
+              ? 'Lance novas vendas na sua carteira e acompanhe o status das parcelas dos seus contratos.'
+              : modoSomenteLeitura
+                ? 'Consulta corporativa de contratos e acompanhamento mensal para auditoria e conferência.'
+                : 'Lance vendas e acompanhe a projeção mensal de faturamento. Os cálculos de comissões e totais são em tempo real.'}
           </Typography>
         </Box>
         <Box
@@ -823,7 +853,7 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
               <MenuItem value="Estornada">Estornada</MenuItem>
             </Select>
           </FormControl>
-          {podeVerFinanceiro && (
+          {permitirImportarPdf && (
             <Button
               variant="contained"
               size="small"
@@ -848,7 +878,7 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
               Importar Relatório PDF
             </Button>
           )}
-          {true && (
+          {podeLancarNovaVenda && (
             <Button
               variant="contained"
               size="small"
@@ -2479,13 +2509,13 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
 
           <TablePagination
             component="div"
-            count={parcelasEmpresaTimeline.length}
-            page={pageTimeline}
-            onPageChange={(_, newPage) => setPageTimeline(newPage)}
-            rowsPerPage={rowsPerPageTimeline}
+            count={vendasFiltradasPorPac.length}
+            page={pageMatriz}
+            onPageChange={(_, newPage) => setPageMatriz(newPage)}
+            rowsPerPage={rowsPerPageMatriz}
             onRowsPerPageChange={(e) => {
-              setRowsPerPageTimeline(parseInt(e.target.value, 10));
-              setPageTimeline(0);
+              setRowsPerPageMatriz(parseInt(e.target.value, 10));
+              setPageMatriz(0);
             }}
             labelRowsPerPage="Linhas por pág:"
             sx={{
@@ -2721,6 +2751,22 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
               )}
             </TableBody>
           </Table>
+          <TablePagination
+            component="div"
+            count={parcelasEmpresaTimeline.length}
+            page={pageTimeline}
+            onPageChange={(_, newPage) => setPageTimeline(newPage)}
+            rowsPerPage={rowsPerPageTimeline}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPageTimeline(parseInt(e.target.value, 10));
+              setPageTimeline(0);
+            }}
+            labelRowsPerPage="Linhas por pág:"
+            sx={{
+              color: theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b',
+              borderTop: `1px solid ${theme.palette.mode === 'dark' ? '#334155' : '#e2e8f0'}`
+            }}
+          />
         </TableContainer>
       )}
 
@@ -2799,7 +2845,7 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
       </Dialog>
 
       {/* Dialog para Nova Venda */}
-      {true && (
+      {podeLancarNovaVenda && (
         <NovaVendaDialog
           open={openNovaVenda}
           onClose={() => setOpenNovaVenda(false)}
@@ -2813,6 +2859,9 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
           ciclos={ciclos}
           administradoras={administradoras}
           clientes={clientes}
+          isVendedor={modoVendas}
+          vendedorIdTravado={vendedorIdTravado}
+          podeVerFinanceiro={false}
         />
       )}
 
@@ -2837,13 +2886,15 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
         clientes={clientes}
         />
 
-      <ImportarRelatorioComissaoModal
-        open={openImportarPdf}
-        onClose={() => setOpenImportarPdf(false)}
-        vendas={vendas}
-        onAtualizarVenda={onAtualizarVenda}
-        onSucesso={(msg) => mostrarSnackbar(msg)}
-      />
+      {permitirImportarPdf && (
+        <ImportarRelatorioComissaoModal
+          open={openImportarPdf}
+          onClose={() => setOpenImportarPdf(false)}
+          vendas={vendas}
+          onAtualizarVenda={onAtualizarVenda}
+          onSucesso={(msg) => mostrarSnackbar(msg)}
+        />
+      )}
 
       {/* Dialog de Edição Individual de Parcela */}
       {editandoParcela && (() => {

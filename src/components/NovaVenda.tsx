@@ -11,9 +11,9 @@ import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import PercentIcon from '@mui/icons-material/Percent';
 
 import { gerarProjecaoVazia, getStatusInicial, calcularTotaisLinha } from '../data/initialData';
-import { normalizarDataISO, validarDataISO } from '../utils/formatters';
+import { normalizarDataISO, validarDataISO, formatarData } from '../utils/formatters';
 
-import type { LancamentoVenda, Vendedor, RegraMaster, TipoTabela, SegmentoType, ProjecaoMensalType, Administradora, Cliente, StatusPosVenda } from '../types';
+import type { LancamentoVenda, Vendedor, RegraMaster, TipoTabela, SegmentoType, ProjecaoMensalType, Administradora, Cliente, StatusPosVenda, Empresa } from '../types';
 
 const extrairValorCru = (valorFormatado: string): number => {
   const apenasNumeros = valorFormatado.replace(/\D/g, '');
@@ -83,6 +83,18 @@ export const BotaoNovaVendaWrapper = ({ theme, permissoes, onAdicionarVenda, ven
 };
 
 
+export interface NovaVendaPreFill {
+  clienteId?: string;
+  vendedorId?: string;
+  segmento?: SegmentoType;
+  administradoraId?: string;
+  tabela?: string;
+  qtdParcelas?: number;
+  valorVenda?: number;
+  valorParcela?: number;
+  oportunidadeId?: string;
+}
+
 export interface NovaVendaDialogProps {
   open: boolean;
   onClose: () => void;
@@ -92,6 +104,15 @@ export interface NovaVendaDialogProps {
   ciclos: Record<string, [number, number]>;
   administradoras?: Administradora[];
   clientes: Cliente[];
+  clientePreSelecionadoId?: string | null;
+  dadosPrePreenchidos?: NovaVendaPreFill | null;
+  onAdicionarCliente?: (cliente: Cliente) => void;
+  empresas?: Empresa[];
+  canFilterCompany?: boolean;
+  empresaAtivaId?: string;
+  isVendedor?: boolean;
+  vendedorIdTravado?: string;
+  podeVerFinanceiro?: boolean;
 }
 
 export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
@@ -102,10 +123,26 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
   regras,
   ciclos,
   administradoras = [],
-  clientes = []
+  clientes = [],
+  clientePreSelecionadoId = null,
+  dadosPrePreenchidos = null,
+  onAdicionarCliente,
+  empresas = [],
+  canFilterCompany = false,
+  empresaAtivaId = '',
+  isVendedor = false,
+  vendedorIdTravado,
+  podeVerFinanceiro = true,
 }) => {
   const theme = useTheme();
   const [clienteSelecionado, setClienteSelecionado] = useState<Cliente | null>(null);
+  const [criandoClienteInline, setCriandoClienteInline] = useState(false);
+  const [novoClienteNome, setNovoClienteNome] = useState('');
+  const [novoClienteCpf, setNovoClienteCpf] = useState('');
+  const [novoClienteTelefone, setNovoClienteTelefone] = useState('');
+  const [novoClienteEmail, setNovoClienteEmail] = useState('');
+  const [erroNovoCliente, setErroNovoCliente] = useState('');
+  const [empresaSelecionadaId, setEmpresaSelecionadaId] = useState<string>(empresaAtivaId || '');
   const [pac, setPac] = useState('');
   const [vendedorId, setVendedorId] = useState('');
   const [administradoraIdInput, setAdministradoraIdInput] = useState('');
@@ -125,14 +162,108 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
   const [tabelasDisponiveis, setTabelasDisponiveis] = useState<string[]>([]);
   const [parcelasDisponiveis, setParcelasDisponiveis] = useState<number[]>([]);
 
+  const exigeSelecaoEmpresa = Boolean(canFilterCompany && !empresaAtivaId && empresas.length > 0);
+
+  useEffect(() => {
+    if (!open) return;
+    setEmpresaSelecionadaId(empresaAtivaId || '');
+    const idCliente = dadosPrePreenchidos?.clienteId || clientePreSelecionadoId;
+    if (idCliente) {
+      const encontrado = clientes.find((c) => c.id === idCliente) || null;
+      setClienteSelecionado(encontrado);
+    }
+    if (isVendedor && vendedorIdTravado) {
+      setVendedorId(vendedorIdTravado);
+    }
+    if (dadosPrePreenchidos) {
+      if (!(isVendedor && vendedorIdTravado)) {
+        if (dadosPrePreenchidos.vendedorId) setVendedorId(dadosPrePreenchidos.vendedorId);
+        else if (vendedores.length === 1) setVendedorId(vendedores[0].id);
+      }
+      if (dadosPrePreenchidos.segmento) setSegmento(dadosPrePreenchidos.segmento);
+      if (dadosPrePreenchidos.administradoraId) {
+        setAdministradoraIdInput(dadosPrePreenchidos.administradoraId);
+        const adm = administradoras.find((a) => a.id === dadosPrePreenchidos.administradoraId);
+        setAdministradoraNomeInput(adm?.nome || '');
+      }
+      if (dadosPrePreenchidos.tabela) setTabela(dadosPrePreenchidos.tabela);
+      if (dadosPrePreenchidos.qtdParcelas != null) setQtdParcelas(dadosPrePreenchidos.qtdParcelas);
+      if (dadosPrePreenchidos.valorVenda != null && dadosPrePreenchidos.valorVenda > 0) {
+        const centavos = String(Math.round(dadosPrePreenchidos.valorVenda * 100));
+        setValorVendaExibicao(formatarMascaraDinheiro(centavos));
+      }
+      if (dadosPrePreenchidos.valorParcela != null && dadosPrePreenchidos.valorParcela > 0) {
+        const centavosParc = String(Math.round(dadosPrePreenchidos.valorParcela * 100));
+        setValorParcelaExibicao(formatarMascaraDinheiro(centavosParc));
+      }
+    } else if (!(isVendedor && vendedorIdTravado) && vendedores.length === 1) {
+      setVendedorId(vendedores[0].id);
+    }
+    setCriandoClienteInline(false);
+    setErroNovoCliente('');
+  }, [open, clientePreSelecionadoId, dadosPrePreenchidos, clientes, empresaAtivaId, administradoras, vendedores, isVendedor, vendedorIdTravado]);
+
+  const previaCronograma = useMemo(() => {
+    if (!validarDataISO(dataVencimentoClienteInput) || !validarDataISO(dataVendaInput) || qtdParcelas === '') {
+      return null;
+    }
+    const total = Number(qtdParcelas);
+    if (total <= 0) return null;
+
+    const base = new Date(dataVencimentoClienteInput + 'T00:00:00');
+    const diaVenc = base.getDate();
+    const mesVenda = dataVendaInput.substring(0, 7);
+    const mesVenc = dataVencimentoClienteInput.substring(0, 7);
+    const offset = mesVenc > mesVenda ? -1 : 0;
+
+    const calcData = (idx: number) => {
+      const dt = new Date(base.getFullYear(), base.getMonth() + idx + offset, 1);
+      const ultimoDia = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+      dt.setDate(Math.min(diaVenc, ultimoDia));
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    };
+
+    return {
+      primeira: calcData(0),
+      segunda: total > 1 ? calcData(1) : null,
+      ultima: calcData(total - 1),
+      total,
+    };
+  }, [dataVencimentoClienteInput, dataVendaInput, qtdParcelas]);
+
+  const handleSalvarClienteInline = () => {
+    if (!novoClienteNome.trim()) {
+      setErroNovoCliente('Informe o nome do cliente.');
+      return;
+    }
+    if (!onAdicionarCliente) return;
+    const novoCliente: Cliente = {
+      id: `cli_${Date.now()}`,
+      nome: novoClienteNome.trim(),
+      cpfCnpj: novoClienteCpf.trim() || undefined,
+      telefone: novoClienteTelefone.trim() || undefined,
+      email: novoClienteEmail.trim() || undefined,
+      empresaId: empresaSelecionadaId || empresaAtivaId || 'emp_vertex',
+      createdAt: new Date().toISOString(),
+    };
+    onAdicionarCliente(novoCliente);
+    setClienteSelecionado(novoCliente);
+    setErrors((prev) => ({ ...prev, cliente: '' }));
+    setCriandoClienteInline(false);
+    setNovoClienteNome('');
+    setNovoClienteCpf('');
+    setNovoClienteTelefone('');
+    setNovoClienteEmail('');
+    setErroNovoCliente('');
+  };
+
   useEffect(() => {
     if (segmento) {
-      const tabs = regras
-        .filter((r) => r.segmento === segmento)
-        .map((r) => r.tabela);
-      setTabelasDisponiveis(Array.from(new Set(tabs)));
-      setTabela('');
-      setQtdParcelas('');
+      const tabs = Array.from(
+        new Set(regras.filter((r) => r.segmento === segmento).map((r) => r.tabela))
+      );
+      setTabelasDisponiveis(tabs);
+      setTabela((prev) => (prev && tabs.includes(prev) ? prev : ''));
       setPercentualComissao(0);
     } else {
       setTabelasDisponiveis([]);
@@ -161,16 +292,15 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
 
   useEffect(() => {
     if (segmento && tabela) {
-      const parsFiltrado = regras
-        .filter((r) => r.segmento === segmento && r.tabela === tabela)
-        .map((r) => r.qtdParcelas);
-      setParcelasDisponiveis(Array.from(new Set(parsFiltrado)));
-      setQtdParcelas('');
-      setPercentualComissao(0);
-      setTipoTabelaInput('Linear');
-      setPercentualAdesaoInput(0);
-      setPercentualMensalInput(0);
-      setPercentuaisParcelasInput(undefined);
+      const parsFiltrado = Array.from(
+        new Set(
+          regras
+            .filter((r) => r.segmento === segmento && r.tabela === tabela)
+            .map((r) => r.qtdParcelas)
+        )
+      );
+      setParcelasDisponiveis(parsFiltrado);
+      setQtdParcelas((prev) => (prev !== '' && parsFiltrado.includes(Number(prev)) ? prev : ''));
     } else {
       setParcelasDisponiveis([]);
       setQtdParcelas('');
@@ -223,6 +353,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
   const handleSalvarVenda = () => {
     const tempErrors: Record<string, string> = {};
     if (!clienteSelecionado) tempErrors.cliente = 'A seleção do cliente é obrigatória.';
+    if (exigeSelecaoEmpresa && !empresaSelecionadaId) tempErrors.empresaId = 'Selecione a empresa desta venda.';
     if (!vendedorId) tempErrors.vendedorId = 'Selecione o vendedor.';
     if (!segmento) tempErrors.segmento = 'Selecione o segmento.';
     if (!tabela) tempErrors.tabela = 'Selecione a tabela.';
@@ -370,7 +501,8 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
       totalComissoes,
       statusCliente: 'Ativo',
       statusPosVenda: statusPosVenda || 'Em Dias',
-      empresaId: 'emp_vertex'
+      empresaId: empresaSelecionadaId || empresaAtivaId || 'emp_vertex',
+      oportunidadeId: dadosPrePreenchidos?.oportunidadeId
     };
 
     onSave(novaVenda);
@@ -444,26 +576,45 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    label="Cliente / Projeto"
+                    label="Cliente"
                     placeholder="Selecione um cliente..."
                     error={!!errors.cliente}
-                    helperText={errors.cliente || "Caso não encontre, cadastre em 'Clientes'"}
+                    helperText={errors.cliente || (onAdicionarCliente ? 'Não encontrou? Cadastre rapidamente abaixo.' : "Caso não encontre, cadastre em 'Clientes'")}
                   />
                 )}
                 isOptionEqualToValue={(option, value) => option.id === value?.id}
                 noOptionsText="Nenhum cliente encontrado"
               />
+              {onAdicionarCliente && (
+                <Box sx={{ mt: 0.75 }}>
+                  <Button
+                    size="small"
+                    startIcon={<AddIcon />}
+                    onClick={() => setCriandoClienteInline((v) => !v)}
+                    sx={{ fontSize: '0.76rem', px: 1 }}
+                  >
+                    {criandoClienteInline ? 'Cancelar novo cliente' : 'Cadastrar novo cliente aqui'}
+                  </Button>
+                </Box>
+              )}
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
             <FormControl fullWidth error={!!errors.vendedorId}>
-              <InputLabel id="vend-venda-label">Vendedor Responsável</InputLabel>
+              <InputLabel id="vend-venda-label">Corretor / Vendedor</InputLabel>
               <Select
                 labelId="vend-venda-label"
                 value={vendedorId}
-                label="Vendedor Responsável"
-                onChange={(e) => setVendedorId(e.target.value)}
+                label="Corretor / Vendedor"
+                disabled={Boolean(isVendedor && vendedorIdTravado)}
+                onChange={(e) => {
+                  if (isVendedor && vendedorIdTravado) return;
+                  setVendedorId(e.target.value);
+                }}
               >
-                {vendedores.map((v) => (
+                {(isVendedor && vendedorIdTravado
+                  ? vendedores.filter((v) => v.id === vendedorIdTravado)
+                  : vendedores
+                ).map((v) => (
                   <MenuItem key={v.id} value={v.id}>
                     {v.nome}
                   </MenuItem>
@@ -476,6 +627,105 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
               )}
             </FormControl>
           </Grid>
+
+          {criandoClienteInline && onAdicionarCliente && (
+            <Grid size={{ xs: 12 }}>
+              <Box
+                sx={{
+                  p: 2,
+                  borderRadius: 2,
+                  border: `1px solid ${theme.palette.divider}`,
+                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(99, 102, 241, 0.06)' : 'rgba(99, 102, 241, 0.03)',
+                }}
+              >
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+                  Cadastro Rápido de Cliente
+                </Typography>
+                <Grid container spacing={1.5}>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      required
+                      label="Nome do Cliente"
+                      value={novoClienteNome}
+                      onChange={(e) => {
+                        setNovoClienteNome(e.target.value);
+                        setErroNovoCliente('');
+                      }}
+                      error={!!erroNovoCliente}
+                      helperText={erroNovoCliente}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      label="CPF / CNPJ"
+                      value={novoClienteCpf}
+                      onChange={(e) => setNovoClienteCpf(e.target.value)}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      label="Telefone / WhatsApp"
+                      value={novoClienteTelefone}
+                      onChange={(e) => setNovoClienteTelefone(e.target.value)}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      label="E-mail"
+                      value={novoClienteEmail}
+                      onChange={(e) => setNovoClienteEmail(e.target.value)}
+                    />
+                  </Grid>
+                </Grid>
+                <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 1.5 }}>
+                  <Button size="small" onClick={() => setCriandoClienteInline(false)}>
+                    Fechar
+                  </Button>
+                  <Button size="small" variant="contained" onClick={handleSalvarClienteInline}>
+                    Salvar e Selecionar
+                  </Button>
+                </Box>
+              </Box>
+            </Grid>
+          )}
+
+          {exigeSelecaoEmpresa && (
+            <Grid size={{ xs: 12 }}>
+              <FormControl fullWidth error={!!errors.empresaId}>
+                <InputLabel id="emp-venda-label">Empresa da Venda</InputLabel>
+                <Select
+                  labelId="emp-venda-label"
+                  value={empresaSelecionadaId}
+                  label="Empresa da Venda"
+                  onChange={(e) => {
+                    setEmpresaSelecionadaId(e.target.value);
+                    setErrors((prev) => ({ ...prev, empresaId: '' }));
+                  }}
+                >
+                  {empresas
+                    .filter((e) => e.ativo)
+                    .map((emp) => (
+                      <MenuItem key={emp.id} value={emp.id}>
+                        {emp.nome}
+                      </MenuItem>
+                    ))}
+                </Select>
+                {errors.empresaId && (
+                  <Typography variant="caption" color="error" sx={{ mt: 0.5 }}>
+                    {errors.empresaId}
+                  </Typography>
+                )}
+              </FormControl>
+            </Grid>
+          )}
 
           <Grid size={{ xs: 12, sm: 6 }}>
             <TextField
@@ -508,7 +758,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
             />
           </Grid>
 
-          <Grid size={{ xs: 12, sm: 3 }}>
+          <Grid size={{ xs: 12, sm: 4 }}>
             <TextField
               fullWidth
               label="Data da Venda"
@@ -520,7 +770,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
               helperText={errors.dataVendaInput}
             />
           </Grid>
-          <Grid size={{ xs: 12, sm: 3 }}>
+          <Grid size={{ xs: 12, sm: 4 }}>
             <TextField
               fullWidth
               label="Vencimento do Cliente"
@@ -532,7 +782,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
               helperText={errors.dataVencimentoClienteInput || 'Data da 2ª parcela'}
             />
           </Grid>
-          <Grid size={{ xs: 12, sm: 3 }}>
+          <Grid size={{ xs: 12, sm: 4 }}>
             <TextField
               fullWidth
               label="Data da 1ª Assembleia"
@@ -665,8 +915,8 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
             </FormControl>
           </Grid>
 
-          {/* Informações da comissão buscada */}
-          {segmento && tabela && qtdParcelas !== '' && (
+          {/* Informações da comissão da empresa (oculto para perfil Vendas / sem acesso financeiro) */}
+          {podeVerFinanceiro && segmento && tabela && qtdParcelas !== '' && (
             <Grid size={{ xs: 12 }}>
               <Alert
                 severity={percentualComissao > 0 ? 'success' : 'warning'}
@@ -684,8 +934,21 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
                     </span>
                   )
                 ) : (
-                  <span>Não foi localizada nenhuma comissão para essa combinação no BD Master.</span>
+                  <span>Não foi localizada nenhuma comissão para essa combinação na Tabela de Consórcio.</span>
                 )}
+              </Alert>
+            </Grid>
+          )}
+
+          {previaCronograma && (
+            <Grid size={{ xs: 12 }}>
+              <Alert severity="info" variant="outlined" sx={{ borderRadius: 2.5 }}>
+                <strong>Prévia do cronograma ({previaCronograma.total}x):</strong>{' '}
+                1ª Parcela (paga na adesão): <strong>{formatarData(previaCronograma.primeira)}</strong>
+                {previaCronograma.segunda && (
+                  <> · 2ª Parcela: <strong>{formatarData(previaCronograma.segunda)}</strong></>
+                )}
+                {' · '}Última ({previaCronograma.total}ª): <strong>{formatarData(previaCronograma.ultima)}</strong>
               </Alert>
             </Grid>
           )}

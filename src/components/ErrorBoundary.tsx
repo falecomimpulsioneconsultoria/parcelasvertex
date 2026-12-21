@@ -1,5 +1,5 @@
 import { Component, type ReactNode, type ErrorInfo } from 'react';
-import { Box, Typography, Button } from '@mui/material';
+import { Box, Typography, Button, Paper } from '@mui/material';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 
 interface Props {
@@ -28,7 +28,8 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <Box
+        <Paper
+          variant="outlined"
           sx={{
             display: 'flex',
             flexDirection: 'column',
@@ -38,26 +39,28 @@ export class ErrorBoundary extends Component<Props, State> {
             gap: 2,
             p: 4,
             borderRadius: 3,
-            border: '1px solid rgba(239,68,68,0.2)',
-            bgcolor: 'rgba(239,68,68,0.05)'
+            borderColor: 'error.main',
+            bgcolor: 'background.paper'
           }}
         >
-          <WarningAmberIcon sx={{ fontSize: 48, color: '#ef4444' }} />
-          <Typography variant="h6" sx={{ fontWeight: 700, color: '#ef4444', fontFamily: 'Outfit, sans-serif' }}>
+          <WarningAmberIcon sx={{ fontSize: 48, color: 'error.main' }} />
+          <Typography variant="h6" sx={{ fontWeight: 700, color: 'error.main', fontFamily: 'Outfit, sans-serif' }}>
             Erro ao carregar esta seção
           </Typography>
-          <Typography variant="body2" sx={{ color: '#94a3b8', textAlign: 'center', maxWidth: 400 }}>
+          <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', maxWidth: 420 }}>
             {this.state.errorMessage || 'Ocorreu um erro inesperado. Tente recarregar a página.'}
           </Typography>
-          <Button
-            variant="outlined"
-            color="error"
-            onClick={() => this.setState({ hasError: false, errorMessage: '' })}
-            sx={{ mt: 1, borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
-          >
-            Tentar novamente
-          </Button>
-        </Box>
+          <Box sx={{ mt: 1 }}>
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+              sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+            >
+              Tentar novamente
+            </Button>
+          </Box>
+        </Paper>
       );
     }
 

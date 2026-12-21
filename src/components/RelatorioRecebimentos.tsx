@@ -60,7 +60,6 @@ import {
 } from '../utils/recalculoRegra';
 import { EditarVendaDialog } from './SimuladorVendas';
 import { NovaVendaDialog } from './NovaVenda';
-import { ImportarRelatorioComissaoModal } from './ImportarRelatorioComissaoModal';
 import { obterStatusEfetivo, normalizarDataISO } from '../utils/formatters';
 import { salvarVendaSupabase } from '../utils/supabase';
 
@@ -203,7 +202,7 @@ const calcularTotaisStatus = (itens: ParcelaLinha[]): TotaisStatus => {
       t.pagaForaMes += v;
     }
 
-    if (['Cancelada', 'Estornada'].includes(i.statusParcela)) t.cancelada += v;
+    if (i.statusParcela === 'Cancelada') t.cancelada += v;
     else if (i.statusParcela === 'Estornada') t.estornada += v;
     else if (i.statusParcela === 'Paga') t.paga += v;
     else if (i.statusParcela === 'Vencida') t.vencida += v;
@@ -375,6 +374,20 @@ const SituacaoRecebimentoBadge = ({ situacao }: { situacao: 'A receber' | 'Receb
       </Box>
     </Tooltip>
   );
+};
+
+// ──────────────────────────────────────────────────────────
+// Helper: obtém Número e Data do Relatório da parcela
+// ──────────────────────────────────────────────────────────
+
+const obterDadosRelatorioParcela = (item: ParcelaLinha): { numero?: string; data?: string } => {
+  const numero =
+    item.numeroRelatorioRecebimento ||
+    (item.situacaoRecebimento === 'Recebida' ? item.numeroRelatorio : undefined);
+  const data =
+    item.dataRelatorioRecebimento ||
+    (item.situacaoRecebimento === 'Recebida' ? item.dataRelatorio : undefined);
+  return { numero, data };
 };
 
 // ──────────────────────────────────────────────────────────
@@ -559,7 +572,7 @@ const exportarRecebimentosParaPDF = (
     );
   }
 
-  // Tabela (sempre com as 12 colunas limpas, sem imposto por linha)
+  // Tabela (13 colunas limpas, sem imposto por linha)
   const headers = [
     'Cliente / PAC',
     'Administradora',
@@ -571,6 +584,7 @@ const exportarRecebimentosParaPDF = (
     'Tabela',
     'Status\nParcela',
     'Recebimento',
+    'Relatório\n(Nº / Data)',
     'Parcela\nNº',
     'Comissão',
   ];
@@ -578,6 +592,15 @@ const exportarRecebimentosParaPDF = (
   const rows = itens.map((item) => {
     const mesVendaItem = item.dataVenda ? item.dataVenda.substring(0, 7) : item.grupoVisual;
     const isVendaNoMes = item.parcelaIndex === 1 && mesVendaItem === item.grupoVisual;
+    const { numero: numRel, data: dataRel } = obterDadosRelatorioParcela(item);
+    const textoRelatorio =
+      numRel && dataRel
+        ? `Nº ${numRel}\n${formatarData(dataRel)}`
+        : numRel
+          ? `Nº ${numRel}`
+          : dataRel
+            ? formatarData(dataRel)
+            : '—';
     return [
       `${item.cliente}${item.pac ? `\nPAC: ${item.pac}` : ''}\n(${isVendaNoMes ? 'Venda' : 'Recorrência'})`,
       item.administradoraNome || '—',
@@ -589,6 +612,7 @@ const exportarRecebimentosParaPDF = (
       item.tabela,
       item.statusParcela,
       item.situacaoRecebimento,
+      textoRelatorio,
       `${item.parcelaIndex}/${item.qtdParcelas}`,
       formatarMoeda(item.comissao),
     ];
@@ -613,25 +637,26 @@ const exportarRecebimentosParaPDF = (
       valign: 'middle'
     },
     columnStyles: {
-      0: { cellWidth: 35, halign: 'left' }, // Cliente / PAC
-      1: { cellWidth: 25, halign: 'center' }, // Administradora
-      2: { cellWidth: 20, halign: 'left' }, // Vendedor
-      3: { cellWidth: 17, halign: 'center' }, // Data Venda
-      4: { cellWidth: 20, halign: 'center' }, // Vencimento
-      5: { cellWidth: 25, halign: 'right' }, // Valor da Cota
-      6: { cellWidth: 25, halign: 'right' }, // Parcela
-      7: { cellWidth: 26, halign: 'left' }, // Tabela
-      8: { cellWidth: 16, halign: 'center' }, // Status Parcela
-      9: { cellWidth: 22, halign: 'center' }, // Recebimento
-      10: { cellWidth: 18, halign: 'center' }, // Parcela Nº
-      11: { cellWidth: 20, halign: 'right' } // Comissão
+      0: { cellWidth: 32, halign: 'left' }, // Cliente / PAC
+      1: { cellWidth: 21, halign: 'center' }, // Administradora
+      2: { cellWidth: 18, halign: 'left' }, // Vendedor
+      3: { cellWidth: 16, halign: 'center' }, // Data Venda
+      4: { cellWidth: 16, halign: 'center' }, // Vencimento
+      5: { cellWidth: 23, halign: 'right' }, // Valor da Cota
+      6: { cellWidth: 21, halign: 'right' }, // Parcela
+      7: { cellWidth: 23, halign: 'left' }, // Tabela
+      8: { cellWidth: 15, halign: 'center' }, // Status Parcela
+      9: { cellWidth: 18, halign: 'center' }, // Recebimento
+      10: { cellWidth: 28, halign: 'center' }, // Relatório (Nº / Data)
+      11: { cellWidth: 16, halign: 'center' }, // Parcela Nº
+      12: { cellWidth: 22, halign: 'right' } // Comissão (soma = 269mm)
     },
     margin: { left: 14, right: 14 },
     didParseCell: (data) => {
       if (data.section === 'body') {
         const text = data.cell.raw as string;
         const rawRow = data.row.raw as any[];
-        const parcelaNum = rawRow[10] as string; // Coluna Parcela Nº
+        const parcelaNum = rawRow[11] as string; // Coluna Parcela Nº
         
         // Destacar registros que são 1ª Parcela (linha toda recebe um fundo super claro)
         if (parcelaNum.startsWith('1/')) {
@@ -650,7 +675,7 @@ const exportarRecebimentosParaPDF = (
           else if (text === 'Recebida') { data.cell.styles.fillColor = [224, 242, 254]; data.cell.styles.textColor = [2, 132, 199]; } // cyan
         }
         // Destaque extra apenas para a célula 'Parcela Nº' se for 1ª parcela
-        else if (data.column.index === 10 && parcelaNum.startsWith('1/')) {
+        else if (data.column.index === 11 && parcelaNum.startsWith('1/')) {
           data.cell.styles.fillColor = [224, 242, 254]; // cyan-100 mais forte
           data.cell.styles.textColor = [2, 132, 199]; // cyan-600
           data.cell.styles.fontStyle = 'bold';
@@ -731,9 +756,9 @@ function obterValorOrdenacao(item: ParcelaLinha, campo: string) {
     case 'dataPagamentoCliente':
       return item.dataPagamentoCliente || '';
     case 'numeroRelatorio':
-      return item.numeroRelatorio || '';
+      return obterDadosRelatorioParcela(item).numero || '';
     case 'dataRelatorio':
-      return item.dataRelatorio || '';
+      return obterDadosRelatorioParcela(item).data || '';
     case 'valorVenda':
       return item.valorVenda || 0;
     case 'valorParcela':
@@ -798,6 +823,8 @@ const SubGrupoData = ({
   permissoes,
   isMaster,
   podeVerFinanceiro,
+  podeEditarFinanceiro = true,
+  podeReceberParcelas = true,
 }: {
   dataRecebimento: string;
   itens: ParcelaLinha[];
@@ -819,6 +846,8 @@ const SubGrupoData = ({
   permissoes?: UserPermissions;
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
+  podeEditarFinanceiro?: boolean;
+  podeReceberParcelas?: boolean;
   onAdicionarVenda?: (v: any) => void;
   administradoras?: any[];
 }) => {
@@ -853,6 +882,7 @@ const SubGrupoData = ({
     { label: 'Status', field: 'statusParcela' },
     { label: 'Recebimento', field: 'situacaoRecebimento' },
     { label: 'DT. RECEB.', field: 'dataRelatorioRecebimento' },
+    { label: 'Relatório', field: 'numeroRelatorio' },
     { label: 'Parcela Nº', field: 'parcelaIndex' },
     ...(podeVerFinanceiro ? [{ label: 'Comissão', field: 'comissao' }] : []),
     { label: 'Ações', field: 'acoes' },
@@ -1244,6 +1274,35 @@ const SubGrupoData = ({
                           <Typography sx={{ color: 'text.disabled', fontSize: '0.72rem' }}>—</Typography>
                         )}
                       </TableCell>
+                      {/* Relatório (Nº e Data) */}
+                      <TableCell sx={{ bgcolor: rowBg, py: 0.8, fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
+                        {(() => {
+                          const { numero: numRel, data: dataRel } = obterDadosRelatorioParcela(item);
+                          if (!numRel && !dataRel) {
+                            return <Typography sx={{ color: 'text.disabled', fontSize: '0.72rem' }}>—</Typography>;
+                          }
+                          return (
+                            <Box sx={{ display: 'inline-flex', flexDirection: 'column', gap: 0.2, alignItems: 'flex-start' }}>
+                              {numRel && (
+                                <Box sx={{
+                                  display: 'inline-flex', alignItems: 'center',
+                                  px: 0.7, py: 0.15, borderRadius: 1,
+                                  bgcolor: isDark ? 'rgba(99,102,241,0.16)' : 'rgba(99,102,241,0.1)',
+                                  color: isDark ? '#a5b4fc' : '#4f46e5',
+                                  fontWeight: 700, fontSize: '0.68rem', fontFamily: 'monospace',
+                                }}>
+                                  Nº {numRel}
+                                </Box>
+                              )}
+                              {dataRel && (
+                                <Typography sx={{ fontSize: '0.66rem', color: 'text.secondary', fontWeight: 600, pl: 0.2 }}>
+                                  {formatarData(dataRel)}
+                                </Typography>
+                              )}
+                            </Box>
+                          );
+                        })()}
+                      </TableCell>
                       <TableCell sx={{ bgcolor: rowBg, py: 0.8, fontSize: '0.75rem', textAlign: 'center', color: 'text.secondary' }}>
                         <Box sx={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 0.3 }}>
                           <Typography variant="caption" sx={{ fontWeight: 700, fontSize: '0.75rem', color: 'text.primary' }}>
@@ -1287,7 +1346,7 @@ const SubGrupoData = ({
                             {item.precisaRecalcular &&
                               !item.isEspelho &&
                               onRecalcularComissao &&
-                              (isMaster || permissoes?.editarVendas || permissoes?.editarParcelas) && (
+                              podeEditarFinanceiro && (
                                 <Tooltip
                                   title={`Tabela base atualizada: ${formatarMoeda(item.comissao)} → ${formatarMoeda(item.comissaoEsperadaRegra ?? item.comissao)} (${(item.diferencaRegra ?? 0) >= 0 ? '+' : ''}${formatarMoeda(item.diferencaRegra ?? 0)}). Clique para recalcular.`}
                                   arrow
@@ -1318,7 +1377,7 @@ const SubGrupoData = ({
                       <TableCell sx={{ py: 0.8, textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.3 }}>
                           {/* Botão: Registrar Pagamento do Cliente (→ Paga) */}
-                          {item.statusParcela !== 'Paga' && item.statusParcela !== 'Cancelada' && !item.isEspelho && (
+                          {podeEditarFinanceiro && podeReceberParcelas && item.statusParcela !== 'Paga' && item.statusParcela !== 'Cancelada' && !item.isEspelho && (
                             <Tooltip title={`Registrar pagamento do cliente`}>
                               <IconButton
                                 size="small"
@@ -1334,7 +1393,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Desfazer Pagamento (Master) */}
-                          {item.statusParcela === 'Paga' && !item.isEspelho && isMaster && (
+                          {podeEditarFinanceiro && item.statusParcela === 'Paga' && !item.isEspelho && isMaster && (
                             <Tooltip title="Desfazer pagamento">
                               <IconButton
                                 size="small"
@@ -1350,7 +1409,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Indicador visual quando já está Paga mas não Recebida */}
-                          {item.statusParcela === 'Paga' && item.situacaoRecebimento !== 'Recebida' && !item.isEspelho && (
+                          {podeEditarFinanceiro && podeReceberParcelas && item.statusParcela === 'Paga' && item.situacaoRecebimento !== 'Recebida' && !item.isEspelho && (
                             <Tooltip title={`Registrar recebimento da comissão`}>
                               <IconButton
                                 size="small"
@@ -1377,7 +1436,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Desfazer Recebimento (Master) */}
-                          {item.situacaoRecebimento === 'Recebida' && !item.isEspelho && isMaster && (
+                          {podeEditarFinanceiro && item.situacaoRecebimento === 'Recebida' && !item.isEspelho && isMaster && (
                             <Tooltip title="Desfazer recebimento">
                               <IconButton
                                 size="small"
@@ -1393,7 +1452,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Botão Estornar Parcela */}
-                          {['A vencer', 'Vencida', 'Paga', 'Recebida'].includes(item.statusParcela) && !item.isEspelho && permissoes?.editarVendas && (
+                          {podeEditarFinanceiro && ['A vencer', 'Vencida', 'Paga', 'Recebida'].includes(item.statusParcela) && !item.isEspelho && (
                             <Tooltip title="Estornar esta parcela e cancelar as futuras">
                               <IconButton
                                 size="small"
@@ -1409,7 +1468,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Botão Cancelar Parcela (A vencer / Vencida) */}
-                          {(item.statusParcela === 'A vencer' || item.statusParcela === 'Vencida') && !item.isEspelho && permissoes?.editarVendas && (
+                          {podeEditarFinanceiro && (item.statusParcela === 'A vencer' || item.statusParcela === 'Vencida') && !item.isEspelho && (
                             <Tooltip title="Cancelar esta parcela e as futuras">
                               <IconButton
                                 size="small"
@@ -1425,7 +1484,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Desfazer Cancelamento (Master) */}
-                          {['Cancelada', 'Estornada'].includes(item.statusParcela) && !item.isEspelho && isMaster && (
+                          {podeEditarFinanceiro && ['Cancelada', 'Estornada'].includes(item.statusParcela) && !item.isEspelho && isMaster && (
                             <Tooltip title="Desfazer cancelamento">
                               <IconButton
                                 size="small"
@@ -1441,7 +1500,7 @@ const SubGrupoData = ({
                             </Tooltip>
                           )}
                           {/* Botão Editar Venda */}
-                          {permissoes?.editarVendas ? (
+                          {podeEditarFinanceiro && permissoes?.editarVendas && (
                             <Tooltip title="Editar venda">
                               <IconButton
                                 size="small"
@@ -1451,14 +1510,6 @@ const SubGrupoData = ({
                               >
                                 <EditIcon sx={{ fontSize: 16 }} />
                               </IconButton>
-                            </Tooltip>
-                          ) : (
-                            <Tooltip title="Sem permissão para editar vendas">
-                              <span>
-                                <IconButton size="small" disabled sx={{ p: 0.4 }}>
-                                  <EditIcon sx={{ fontSize: 16 }} />
-                                </IconButton>
-                              </span>
                             </Tooltip>
                           )}
                         </Box>
@@ -1494,6 +1545,8 @@ const GrupoRecebimento = ({
   permissoes,
   isMaster,
   podeVerFinanceiro,
+  podeEditarFinanceiro = true,
+  podeReceberParcelas = true,
   filtrosAtivos,
   empresas = [],
 }: {
@@ -1512,6 +1565,8 @@ const GrupoRecebimento = ({
   permissoes?: UserPermissions;
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
+  podeEditarFinanceiro?: boolean;
+  podeReceberParcelas?: boolean;
   filtrosAtivos?: string;
   empresas?: Empresa[];
 }) => {
@@ -1888,6 +1943,8 @@ const GrupoRecebimento = ({
                 permissoes={permissoes}
                 isMaster={isMaster}
                 podeVerFinanceiro={podeVerFinanceiro}
+                podeEditarFinanceiro={podeEditarFinanceiro}
+                podeReceberParcelas={podeReceberParcelas}
               />
             );
           })}
@@ -1916,10 +1973,13 @@ interface RelatorioRecebimentosProps {
   onAtualizarVenda?: (venda: LancamentoVenda) => void;
   onAdicionarVenda?: (venda: LancamentoVenda) => void;
   onRecalcularComissaoVenda?: (vendaId: string, mesChave: string, escopo: EscopoRecalculo) => Promise<boolean>;
+  onAbrirConciliacaoPdf?: () => void;
   administradoras?: Administradora[];
   permissoes?: UserPermissions;
   isMaster?: boolean;
   podeVerFinanceiro?: boolean;
+  podeEditarFinanceiro?: boolean;
+  podeReceberParcelas?: boolean;
 }
 
 export const RelatorioRecebimentos = ({
@@ -1936,11 +1996,15 @@ export const RelatorioRecebimentos = ({
   onAtualizarVenda,
   onAdicionarVenda,
   onRecalcularComissaoVenda,
+  onAbrirConciliacaoPdf,
   administradoras = [],
   permissoes,
   isMaster = false,
   podeVerFinanceiro = true,
+  podeEditarFinanceiro = true,
+  podeReceberParcelas,
 }: RelatorioRecebimentosProps) => {
+  const podeReceberEfetivo = podeReceberParcelas ?? Boolean(podeEditarFinanceiro && (permissoes?.receberParcelas ?? true));
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const hoje = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
@@ -1954,7 +2018,6 @@ export const RelatorioRecebimentos = ({
   const [filtroDataPagamentoFim, setFiltroDataPagamentoFim] = useState('');
 
   const [openNovaVenda, setOpenNovaVenda] = useState(false);
-  const [openImportarPdf, setOpenImportarPdf] = useState(false);
   const [openEditDialog, setOpenEditDialog] = useState(false);
   const [vendaEmEdicao, setVendaEmEdicao] = useState<LancamentoVenda | null>(null);
   const [snackbarMsg, setSnackbarMsg] = useState('');
@@ -2715,7 +2778,12 @@ export const RelatorioRecebimentos = ({
 
   // Exportar CSV
   const exportarCSV = () => {
-    const header = ['Data de Corte', 'Cliente', 'PAC', 'Empresa', 'Vendedor', 'Mês Ref.', 'Vencimento', 'Valor da Cota', 'Valor Parcela', 'Comissão', 'Status Parcela', 'Recebimento', 'Parcela Nº'];
+    const header = [
+      'Data de Corte', 'Cliente', 'PAC', 'Empresa', 'Vendedor', 'Mês Ref.', 'Vencimento',
+      'Valor da Cota', 'Valor Parcela',
+      ...(podeVerFinanceiro ? ['Comissão'] : []),
+      'Status Parcela', 'Recebimento', 'Parcela Nº',
+    ];
     const rows = parcelas.filter((p) => !p.isEspelho).map((p) => [
       formatarData(p.dataPrevisaoRecebimento),
       p.cliente,
@@ -2726,7 +2794,7 @@ export const RelatorioRecebimentos = ({
       formatarData(p.dataVencimento),
       p.valorVenda.toFixed(2).replace('.', ','),
       p.valorParcela.toFixed(2).replace('.', ','),
-      p.comissao.toFixed(2).replace('.', ','),
+      ...(podeVerFinanceiro ? [p.comissao.toFixed(2).replace('.', ',')] : []),
       p.statusParcela,
       p.situacaoRecebimento,
       `${p.parcelaIndex}/${p.qtdParcelas}`,
@@ -2759,20 +2827,25 @@ export const RelatorioRecebimentos = ({
       {/* ── Header ── */}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 2 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif', color: isDark ? '#f8fafc' : '#0f172a' }}>
-            Relatório de Previsão de Recebimentos
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+            <Typography variant="h5" sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif', color: isDark ? '#f8fafc' : '#0f172a' }}>
+              Relatório de Previsão de Recebimentos
+            </Typography>
+            {!podeEditarFinanceiro && (
+              <Chip label="Modo Leitura Financeira" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+            )}
+          </Box>
           <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
             Parcelas agrupadas por mês de vencimento · Período: {formatarData(dataInicio)} até {formatarData(dataFim)}
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-          {onAtualizarVenda && (
+          {podeEditarFinanceiro && Boolean(onAbrirConciliacaoPdf) && (
             <Button
               variant="contained"
               size="small"
               startIcon={<UploadFileIcon />}
-              onClick={() => setOpenImportarPdf(true)}
+              onClick={() => onAbrirConciliacaoPdf?.()}
               sx={{
                 borderRadius: 2,
                 fontWeight: 700,
@@ -2789,7 +2862,7 @@ export const RelatorioRecebimentos = ({
                 }
               }}
             >
-              Importar Relatório PDF
+              Importar / Conciliar PDF
             </Button>
           )}
           {onAdicionarVenda && (
@@ -3146,6 +3219,8 @@ export const RelatorioRecebimentos = ({
                 permissoes={permissoes}
                 isMaster={isMaster}
                 podeVerFinanceiro={podeVerFinanceiro}
+                podeEditarFinanceiro={podeEditarFinanceiro}
+                podeReceberParcelas={podeReceberEfetivo}
                 filtrosAtivos={filtrosAplicadosStr}
                 empresas={empresas}
               />
@@ -3334,6 +3409,8 @@ export const RelatorioRecebimentos = ({
         vendedores={vendedores}
         regras={regras}
         ciclos={ciclos}
+        administradoras={administradoras}
+        clientes={clientes}
       />
 
       {/* ── Modal: Registrar Pagamento do Cliente ── */}
@@ -3482,16 +3559,6 @@ export const RelatorioRecebimentos = ({
           </Button>
         </DialogActions>
       </Dialog>
-
-      {onAtualizarVenda && (
-        <ImportarRelatorioComissaoModal
-          open={openImportarPdf}
-          onClose={() => setOpenImportarPdf(false)}
-          vendas={vendas}
-          onAtualizarVenda={onAtualizarVenda}
-          onSucesso={(msg) => setSnackbarMsg(msg)}
-        />
-      )}
 
       {onAdicionarVenda && (
         <NovaVendaDialog

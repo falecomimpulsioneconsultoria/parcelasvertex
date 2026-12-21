@@ -256,7 +256,7 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
                 {formatarMoeda(kpis.faturamentoGlobal)}
               </Typography>
               <Typography variant="caption" sx={{ color: '#94a3b8', display: 'block', mt: 0.5 }}>
-                Soma de parcelas ativas no período
+                Volume total de vendas no período
               </Typography>
             </CardContent>
           </Card>
@@ -588,7 +588,7 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
                       type="monotone"
                       dataKey="taxaCancelamento"
                       name="taxaCancelamento"
-                      stroke={theme.palette.error.main}
+                      stroke={theme.palette.warning.main}
                       strokeWidth={3}
                       dot={{ r: 4, strokeWidth: 1 }}
                       activeDot={{ r: 6 }}
