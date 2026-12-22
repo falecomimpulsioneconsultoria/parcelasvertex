@@ -529,13 +529,13 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
               Oportunidade
             </Button>
           )}
-          {!modoSomenteLeitura && podeEditarVendas && (
+          {podeEditarVendas && (
             <Button
               size="small"
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => onNovaVendaParaCliente(cliente)}
-              sx={{ ml: onNovaOportunidadeParaCliente ? undefined : 'auto' }}
+              sx={{ ml: !modoSomenteLeitura && onNovaOportunidadeParaCliente ? undefined : 'auto' }}
             >
               Nova Venda
             </Button>

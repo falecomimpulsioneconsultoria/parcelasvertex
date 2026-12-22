@@ -318,7 +318,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
               />
             </ListItemButton>
           )}
-          {isVendedor && podeEditarVendas && (
+          {podeEditarVendas && (
             <ListItemButton
               onClick={() => {
                 fechar();

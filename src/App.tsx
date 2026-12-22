@@ -440,8 +440,8 @@ function App() {
   const podeVerDashboardVendedores = Boolean(
     isSuperMaster || isMaster || usuarioLogado?.permissoes?.visualizarDashboardVendedores
   );
-  // Operação comercial diária e lançamento de vendas são exclusivos do perfil Vendas (vendedor)
-  const podeEditarVendas = isVendedor;
+  // Lançamento de vendas permitido para perfis Vendedor e ADM (editor / master)
+  const podeEditarVendas = isVendedor || isEditor || isMaster;
   const podeUsarMcp = !isVendedor;
   const podeVerRegrasConfig = Boolean(
     isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarRegras)
@@ -3506,7 +3506,7 @@ function App() {
         }
       />
 
-      {/* Dialog Global de Nova Venda (exclusivo para Vendas) */}
+      {/* Dialog Global de Nova Venda */}
       {podeEditarVendas && (
         <NovaVendaDialog
           open={modalNovaVendaGlobal}
@@ -3538,7 +3538,7 @@ function App() {
           empresaAtivaId={empresaAtivaId}
           isVendedor={isVendedor}
           vendedorIdTravado={isVendedor ? vendedorIdEfetivo : undefined}
-          podeVerFinanceiro={false}
+          podeVerFinanceiro={podeVerFinanceiro}
         />
       )}
 

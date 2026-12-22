@@ -198,7 +198,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       setPercentualComissao(user.role === 'vendedor' ? (vend?.percentualComissao ?? '') : '');
       setPermissoes(user.permissoes || {
         visualizar: true,
-        editarVendas: user.role === 'vendedor',
+        editarVendas: user.role === 'vendedor' || user.role === 'editor' || user.role === 'master',
         cadastrarVendedores: false,
         cadastrarRegras: false,
         visualizarDashboardVendedores: false
@@ -234,7 +234,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
     if (selectedRole === 'master') {
       setPermissoes({
         visualizar: true,
-        editarVendas: false,
+        editarVendas: true,
         cadastrarVendedores: true,
         cadastrarRegras: true,
         receberParcelas: true,
@@ -244,7 +244,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
     } else if (selectedRole === 'editor') {
       setPermissoes({
         visualizar: true,
-        editarVendas: false,
+        editarVendas: true,
         cadastrarVendedores: true,
         cadastrarRegras: false,
         receberParcelas: false,
@@ -811,7 +811,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                 >
                   <MenuItem value="visualizador">Visualizador (Consulta somente leitura)</MenuItem>
                   {podeCriarQualquerPerfilNaEmpresa && (
-                    <MenuItem value="editor">ADM / Operacional (Gestão e auditoria sem operação de vendas)</MenuItem>
+                    <MenuItem value="editor">ADM / Operacional (Gestão, auditoria e lançamento de vendas)</MenuItem>
                   )}
                   {podeCriarQualquerPerfilNaEmpresa && (
                     <MenuItem value="representante">Representante (Leitura Financeira somente consulta)</MenuItem>
@@ -950,10 +950,10 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     <Checkbox
                       checked={permissoes.editarVendas}
                       onChange={(e) => handleCheckboxChange('editarVendas', e.target.checked)}
-                      disabled={role !== 'vendedor'}
+                      disabled={role !== 'vendedor' && role !== 'editor'}
                     />
                   }
-                  label="Permitir lançar vendas na própria carteira (Exclusivo perfil Vendedor)"
+                  label="Permitir lançar vendas (Perfis Vendedor e ADM)"
                 />
                 <FormControlLabel
                   control={

@@ -1270,7 +1270,7 @@ const RowCliente = ({ cliente, vendas, empresas, vendedoresPorId, onEdit, onDele
               </Button>
             </Tooltip>
           )}
-          {!modoSomenteLeitura && onNovaVendaParaCliente && (
+          {onNovaVendaParaCliente && (
             <Tooltip title="Nova Venda para este cliente">
               <IconButton size="small" onClick={() => onNovaVendaParaCliente(cliente)} color="success" sx={{ p: 0.5 }}>
                 <AddIcon fontSize="small" />

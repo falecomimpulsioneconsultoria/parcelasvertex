@@ -153,7 +153,7 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
   const theme = useTheme();
   const podeVerFinanceiro = !modoVendas && podeVerFinanceiroProp;
   const isMaster = !modoSomenteLeitura && !modoVendas && Boolean(isMasterProp);
-  const podeLancarNovaVenda = !modoSomenteLeitura && Boolean(permissoesProp.editarVendas);
+  const podeLancarNovaVenda = Boolean(permissoesProp.editarVendas);
   const permitirImportarPdf = !modoSomenteLeitura && !modoVendas && podeVerFinanceiro && podeImportarPdf;
   const permissoes = useMemo<UserPermissions>(
     () => ({
@@ -2861,7 +2861,7 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
           clientes={clientes}
           isVendedor={modoVendas}
           vendedorIdTravado={vendedorIdTravado}
-          podeVerFinanceiro={false}
+          podeVerFinanceiro={podeVerFinanceiro}
         />
       )}
 

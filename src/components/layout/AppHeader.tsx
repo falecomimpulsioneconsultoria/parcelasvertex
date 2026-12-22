@@ -116,6 +116,19 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         : 'Modo offline — verifique a conexão';
 
   const primaryAction = (() => {
+    if (activeView === 'vendas' && podeEditarVendas) {
+      return (
+        <Button
+          variant="contained"
+          size="small"
+          startIcon={<AddIcon />}
+          onClick={onNovaVenda}
+          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
+        >
+          Nova Venda
+        </Button>
+      );
+    }
     if (!isVendedor) {
       return null;
     }
@@ -155,19 +168,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
         >
           Novo Cliente
-        </Button>
-      );
-    }
-    if (activeView === 'vendas' && podeEditarVendas) {
-      return (
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<AddIcon />}
-          onClick={onNovaVenda}
-          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
-        >
-          Nova Venda
         </Button>
       );
     }
