@@ -442,6 +442,8 @@ function App() {
   );
   // Lançamento de vendas permitido para perfis Vendedor e ADM (editor / master)
   const podeEditarVendas = isVendedor || isEditor || isMaster;
+  // Cadastro e edição de clientes permitido para perfis Vendedor e ADM (editor / master)
+  const podeEditarClientes = isVendedor || isEditor || isMaster;
   const podeUsarMcp = !isVendedor;
   const podeVerRegrasConfig = Boolean(
     isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarRegras)
@@ -2810,6 +2812,7 @@ function App() {
             onChangeEmpresaFiltro={(id) => setEmpresaFiltroMaster(id)}
             statusSincronizacao={statusSincronizacao}
             podeEditarVendas={podeEditarVendas}
+            podeEditarClientes={podeEditarClientes}
             podeUsarMcp={podeUsarMcp}
             onNovaVenda={() => {
               if (!podeEditarVendas) return;
@@ -2818,7 +2821,7 @@ function App() {
               setModalNovaVendaGlobal(true);
             }}
             onNovoCliente={() => {
-              if (!isVendedor) return;
+              if (!podeEditarClientes) return;
               navegarPara('clientes');
               setAbrirModalNovoClienteSignal((s) => s + 1);
             }}
@@ -3031,13 +3034,13 @@ function App() {
                   }
                   onCriarOportunidadeRapida={isVendedor ? handleCriarOportunidadeRapida : undefined}
                   onFeedback={mostrarSnackbar}
-                  abrirModalNovoSignal={isVendedor ? abrirModalNovoClienteSignal : 0}
+                  abrirModalNovoSignal={podeEditarClientes ? abrirModalNovoClienteSignal : 0}
                   isSuperMaster={isSuperMaster}
                   isVendedor={isVendedor}
                   vendedorIdEfetivo={vendedorIdEfetivo}
                   empresaAtiva={empresaAtivaIdEfetiva}
                   podeVerFinanceiro={podeVerFinanceiro}
-                  modoSomenteLeitura={!isVendedor}
+                  modoSomenteLeitura={!podeEditarClientes}
                   podeEditarVendas={podeEditarVendas}
                 />
               )}
@@ -3470,6 +3473,7 @@ function App() {
         oportunidades={isVendedor ? oportunidadesFiltradas : []}
         permissions={navPermissions}
         podeEditarVendas={podeEditarVendas}
+        podeEditarClientes={podeEditarClientes}
         onSelectView={(view) => navegarPara(view)}
         onAbrirCliente360={(cliId) => {
           if (!isSuperMaster) setCliente360Id(cliId);
@@ -3481,7 +3485,7 @@ function App() {
           setModalNovaVendaGlobal(true);
         }}
         onNovoCliente={() => {
-          if (!isVendedor) return;
+          if (!podeEditarClientes) return;
           navegarPara('clientes');
           setAbrirModalNovoClienteSignal((s) => s + 1);
         }}

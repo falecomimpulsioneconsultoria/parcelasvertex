@@ -42,6 +42,7 @@ interface GlobalSearchDialogProps {
   oportunidades?: CrmOportunidade[];
   permissions: NavPermissionContext;
   podeEditarVendas: boolean;
+  podeEditarClientes?: boolean;
   onSelectView: (view: NavViewId) => void;
   onAbrirCliente360: (clienteId: string) => void;
   onNovaVenda: () => void;
@@ -58,6 +59,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
   oportunidades = [],
   permissions,
   podeEditarVendas,
+  podeEditarClientes,
   onSelectView,
   onAbrirCliente360,
   onNovaVenda,
@@ -334,7 +336,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
               />
             </ListItemButton>
           )}
-          {isVendedor && (
+          {(podeEditarClientes ?? isVendedor) && (
             <ListItemButton
               onClick={() => {
                 fechar();

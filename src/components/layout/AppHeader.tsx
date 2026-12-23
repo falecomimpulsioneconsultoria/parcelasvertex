@@ -57,6 +57,7 @@ interface AppHeaderProps {
   onChangeEmpresaFiltro: (empresaId: string) => void;
   statusSincronizacao: 'sincronizando' | 'sincronizado' | 'erro';
   podeEditarVendas: boolean;
+  podeEditarClientes?: boolean;
   podeUsarMcp?: boolean;
   onNovaVenda: () => void;
   onNovoCliente: () => void;
@@ -86,6 +87,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   onChangeEmpresaFiltro,
   statusSincronizacao,
   podeEditarVendas,
+  podeEditarClientes,
   podeUsarMcp,
   onNovaVenda,
   onNovoCliente,
@@ -129,6 +131,19 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         </Button>
       );
     }
+    if (activeView === 'clientes' && (podeEditarClientes ?? isVendedor)) {
+      return (
+        <Button
+          variant="contained"
+          size="small"
+          startIcon={<AddIcon />}
+          onClick={onNovoCliente}
+          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
+        >
+          Novo Cliente
+        </Button>
+      );
+    }
     if (!isVendedor) {
       return null;
     }
@@ -155,19 +170,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
         >
           Nova Oportunidade
-        </Button>
-      );
-    }
-    if (activeView === 'clientes') {
-      return (
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<AddIcon />}
-          onClick={onNovoCliente}
-          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
-        >
-          Novo Cliente
         </Button>
       );
     }
