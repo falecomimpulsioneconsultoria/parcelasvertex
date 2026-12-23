@@ -42,7 +42,6 @@ import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import CancelIcon from '@mui/icons-material/Cancel';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -76,7 +75,6 @@ import type {
   Empresa,
   Administradora,
   Usuario,
-  BaixaParcialParcela,
   RelatorioComissaoPdfRegistro,
   RelatorioComissaoPdfResumo,
   AjustesPendentesRelatorioPDF,
@@ -93,8 +91,6 @@ import {
   obterRelatoriosPdfSupabase,
   salvarRelatorioPdfSupabase,
   excluirRelatorioPdfSupabase,
-  obterBaixasParciaisSupabase,
-  salvarBaixasParciaisLoteSupabase,
 } from '../utils/supabase';
 import {
   extrairDadosRelatorioPDF,
@@ -105,18 +101,17 @@ import {
 import {
   conciliarItensPdfComVendas,
   validarSelecaoConfirmacao,
-  criarBaixaParcialDoItem,
-  criarParentId,
+  calcularStatusRelatorioConciliacao,
   round2,
   type AcaoConciliacao,
   type ClassificacaoCruzamento,
   type RegistroPaiCandidato,
-  type SnapshotTabelaFilha,
+  type RotuloStatusBaixaRelatorio,
 } from '../utils/pdfReconciliation';
 import {
-  PdfPreviewFilhasCell,
   PdfClassificacaoBadge,
   PdfAcaoConfirmacaoLabel,
+  PdfStatusRelatorioChip,
 } from './PdfPreviewFilhasCell';
 
 // ──────────────────────────────────────────────────────────
@@ -217,13 +212,10 @@ export interface ItemConciliacao {
   statusConciliacao: 'OK' | 'DIVERGENTE' | 'NAO_ENCONTRADO' | 'JA_RECEBIDO';
   badgeStatus: BadgeStatusConciliacao;
   podeMarcarRecebido: boolean;
-  // Campos da tabela filha e motor de cruzamento determinístico
+  // Campos do motor de cruzamento determinístico
   parentId: string | null;
   classificacao: ClassificacaoCruzamento;
   acaoRecomendada: AcaoConciliacao;
-  snapshotFilha: SnapshotTabelaFilha | null;
-  duplicidadeFilha: boolean;
-  baixaDuplicada: BaixaParcialParcela | null;
   parcelasExistentes: string[];
   parcelaLabel: string;
   motivoCruzamento: string;
@@ -304,8 +296,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   const [vendasAtualizadasSessao, setVendasAtualizadasSessao] = useState<
     Record<string, LancamentoVenda>
   >({});
-  // Tabela filha (baixas parciais) sincronizada ao vivo
-  const [baixasParciais, setBaixasParciais] = useState<BaixaParcialParcela[]>([]);
   const [avisoColisaoParentId, setAvisoColisaoParentId] = useState<string>('');
 
   // Metadados compactos do lote
@@ -348,7 +338,9 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
 
   // Filtros da Aba 2 (PDFs Arquivados)
   const [buscaArquivados, setBuscaArquivados] = useState('');
-  const [filtroStatusArquivados, setFiltroStatusArquivados] = useState<'TODOS' | 'CONCLUIDO' | 'PENDENTE'>('TODOS');
+  const [filtroStatusArquivados, setFiltroStatusArquivados] = useState<
+    'TODOS' | 'CONCLUIDO' | 'PARCIAL' | 'PENDENTE'
+  >('TODOS');
   const [filtroAdmArquivados, setFiltroAdmArquivados] = useState<string>('TODAS');
 
   const administradorasAtivas = useMemo(
@@ -458,53 +450,45 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     return porOrigem;
   }, [vendas, vendasAtualizadasSessao]);
 
-  // Verifica status (Concluído vs Pendente) de um relatório arquivado
+  // Verifica status (Baixa Completa vs Baixa Parcial vs Pendente) de um relatório arquivado
   const obterStatusRelatorioSalvo = useCallback(
     (rel: RelatorioComissaoPdfRegistro) => {
       const itensRel: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
       const vinculosRel = rel.vinculosManuais || {};
       const resultadoRel = conciliarItensPdfComVendas(itensRel, vendasPrincipais, {
-        baixasParciaisExternas: baixasParciais,
         vinculosManuais: vinculosRel,
         vendasEspelhoPorOrigemId,
       });
-      const recebidosCount = resultadoRel.resumo.jaLiquidado;
+      const statusCalc = calcularStatusRelatorioConciliacao(resultadoRel.itens);
+      const recebidosCount = statusCalc.conciliados;
 
-      const todosRecebidos = itensRel.length > 0 && recebidosCount === itensRel.length;
       const statusRaw = String(rel.statusConciliacao || '').toLowerCase();
       const isProcessado =
         !!rel.processado ||
         statusRaw === 'conciliado' ||
         statusRaw === 'concluido' ||
-        todosRecebidos;
+        statusCalc.processado;
+      const isParcial =
+        !isProcessado &&
+        (statusRaw === 'parcial' || statusCalc.statusConciliacao === 'parcial');
+      const rotuloStatus: RotuloStatusBaixaRelatorio = isProcessado
+        ? 'Baixa Completa'
+        : isParcial
+          ? 'Baixa Parcial'
+          : 'Pendente';
 
       return {
         isProcessado,
+        isParcial,
+        rotuloStatus,
         recebidosCount,
         totalItens: itensRel.length,
       };
     },
-    [vendasPrincipais, baixasParciais, vendasEspelhoPorOrigemId]
+    [vendasPrincipais, vendasEspelhoPorOrigemId]
   );
 
-  const calcularSelecaoInicial = useCallback(
-    (
-      dados: DadosRelatorioPDF,
-      mapaVinculos: Record<string, string> = {},
-      baixasOverride?: BaixaParcialParcela[]
-    ): string[] => {
-      const resultado = conciliarItensPdfComVendas(dados.itens, vendasPrincipais, {
-        baixasParciaisExternas: baixasOverride ?? baixasParciais,
-        vinculosManuais: mapaVinculos,
-        vendasEspelhoPorOrigemId,
-        evitarColisaoNaSelecaoPadrao: true,
-      });
-      return resultado.selecaoPadraoIds;
-    },
-    [vendasPrincipais, baixasParciais, vendasEspelhoPorOrigemId]
-  );
-
-  // Carrega relatórios arquivados e baixas parciais da tabela filha ao abrir
+  // Carrega relatórios arquivados ao abrir
   useEffect(() => {
     if (!open) return;
     setMensagemSucessoLocal('');
@@ -514,20 +498,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     obterRelatoriosPdfSupabase().then((remotos) => {
       setRelatoriosSalvos(remotos);
     });
-    obterBaixasParciaisSupabase()
-      .then((baixas) => {
-        setBaixasParciais(baixas);
-      })
-      .catch(() => {
-        // Fallback silencioso caso offline
-      });
   }, [open]);
-
-  // Recalcula seleção padrão quando PDF ou vínculos mudam (apenas BAIXA_TOTAL e BAIXA_PARCIAL)
-  useEffect(() => {
-    if (!dadosPdf) return;
-    setItensSelecionados(calcularSelecaoInicial(dadosPdf, vinculosManuais));
-  }, [dadosPdf, vendasPrincipais, baixasParciais, vinculosManuais, calcularSelecaoInicial]);
 
   const relatorioAtivoObj = useMemo(
     () => relatoriosSalvos.find((r) => r.id === relatorioAtivoId) || null,
@@ -602,11 +573,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       setFiltroEmpresa('TODAS');
       setBuscaDentroPdf('');
       setMostrarColarTexto(false);
-      setItensSelecionados(calcularSelecaoInicial(rel.dadosPdf, vinculos));
       setAbaPrincipal('conferencia');
       setPassoAtivo(2);
     },
-    [calcularSelecaoInicial]
+    []
   );
 
   const iniciarNovaConferencia = () => {
@@ -637,18 +607,17 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   };
 
   // ──────────────────────────────────────────────────────────
-  // Motor de Conciliação (Tabela filha + Regra rígida 2/4 vs 3/4 + Atribuição 1-para-1)
+  // Motor de Conciliação (Regra rígida 2/4 vs 3/4 + Atribuição 1-para-1 + Divergências)
   // ──────────────────────────────────────────────────────────
 
   const resultadoReconciliacao = useMemo(() => {
     if (!dadosPdf) return null;
     return conciliarItensPdfComVendas(dadosPdf.itens, vendasPrincipais, {
-      baixasParciaisExternas: baixasParciais,
       vinculosManuais,
       vendasEspelhoPorOrigemId,
       evitarColisaoNaSelecaoPadrao: true,
     });
-  }, [dadosPdf, vendasPrincipais, baixasParciais, vinculosManuais, vendasEspelhoPorOrigemId]);
+  }, [dadosPdf, vendasPrincipais, vinculosManuais, vendasEspelhoPorOrigemId]);
 
   const candidatosRegistroPai = useMemo<RegistroPaiCandidato[]>(() => {
     return resultadoReconciliacao?.candidatos || [];
@@ -698,9 +667,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           parentId: null,
           classificacao: res.classificacao,
           acaoRecomendada: res.acaoRecomendada,
-          snapshotFilha: null,
-          duplicidadeFilha: false,
-          baixaDuplicada: null,
           parcelasExistentes: res.parcelasExistentes,
           parcelaLabel: parcelaLabelFinal,
           motivoCruzamento: res.motivo,
@@ -736,9 +702,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           parentId: null,
           classificacao: 'CONFLITO_PARCELA',
           acaoRecomendada: 'NENHUMA',
-          snapshotFilha: null,
-          duplicidadeFilha: false,
-          baixaDuplicada: null,
           parcelasExistentes: res.parcelasExistentes,
           parcelaLabel: parcelaLabelFinal,
           motivoCruzamento: res.motivo,
@@ -802,16 +765,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         divergencias.push({
           tipo: 'PARCELA_JA_RECEBIDA',
           severidade: 'info',
-          titulo: res.duplicidadeFilha
-            ? 'Duplicidade detectada na tabela filha'
-            : 'Parcela já liquidada',
+          titulo: 'Parcela já recebida',
           descricao: res.motivo,
           valorPdf: formatarMoeda(res.valorPdf),
-          valorSistema: res.baixaDuplicada
-            ? `${formatarMoeda(res.baixaDuplicada.valor)} (${formatarData(res.baixaDuplicada.dataPagamento)})`
-            : celula?.numeroRelatorioRecebimento
-              ? `Doc ${celula.numeroRelatorioRecebimento}`
-              : 'Liquidada',
+          valorSistema: celula?.numeroRelatorioRecebimento
+            ? `Doc ${celula.numeroRelatorioRecebimento}`
+            : 'Recebida',
         });
 
         return {
@@ -839,9 +798,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           parentId: res.parentId,
           classificacao: res.classificacao,
           acaoRecomendada: res.acaoRecomendada,
-          snapshotFilha: res.snapshot,
-          duplicidadeFilha: res.duplicidadeFilha,
-          baixaDuplicada: res.baixaDuplicada,
           parcelasExistentes: res.parcelasExistentes,
           parcelaLabel: parcelaLabelFinal,
           motivoCruzamento: res.motivo,
@@ -849,7 +805,25 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         };
       }
 
-      // 1. Divergência de Valor Base (Crédito) — apenas informativo/bloqueante quando diferente
+      // 1. Divergência de Valor da Comissão (bloqueia apenas esta linha até "Usar valor PDF" ou "Manter sistema")
+      const difComissao = round2(item.valorComissao - comissaoSistema);
+      const comissaoAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_COMISSAO`];
+      if (Math.abs(difComissao) > 0.05 && !comissaoAceita) {
+        const detalheComposicao = temEspelhoMae
+          ? ` (${obterNomeEmpresa(vendaEncontrada.empresaId)}: ${formatarMoeda(comissaoFilhaSistema)} + Dif. ${obterNomeEmpresa(empresaMaeEspelhoId)}: ${formatarMoeda(comissaoEspelhoSistema)})`
+          : '';
+        divergencias.push({
+          tipo: 'VALOR_COMISSAO_DIVERGENTE',
+          severidade: 'warning',
+          titulo: 'Valor de comissão divergente',
+          descricao: `PDF: ${formatarMoeda(item.valorComissao)} vs Sistema: ${formatarMoeda(comissaoSistemaOriginal)}${detalheComposicao} (${difComissao > 0 ? '+' : ''}${formatarMoeda(difComissao)}).`,
+          valorPdf: formatarMoeda(item.valorComissao),
+          valorSistema: formatarMoeda(comissaoSistemaOriginal),
+          diferencaValor: difComissao,
+        });
+      }
+
+      // 2. Divergência de Valor Base (Crédito)
       const difBase = round2(item.valorBase - valorBaseSistema);
       const baseAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_BASE`];
       if (item.valorBase > 0 && valorBaseSistema > 0 && Math.abs(difBase) > 0.05 && !baseAceita) {
@@ -864,7 +838,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         });
       }
 
-      // 2. Diferença de Data da Venda — APENAS AVISO VISUAL NÃO BLOQUEANTE
+      // 3. Diferença de Data da Venda — APENAS AVISO VISUAL NÃO BLOQUEANTE
       const dataAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_DATA`];
       const avisoDataDivergente = Boolean(
         dataVendaSistema &&
@@ -883,7 +857,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         });
       }
 
-      // 3. Contrato ou parcela cancelada/estornada
+      // 4. Contrato ou parcela cancelada/estornada
       const isCancelado =
         vendaEncontrada.statusCliente === 'Cancelado' ||
         statusEfetivo === 'Cancelada' ||
@@ -900,16 +874,17 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         });
       }
 
-      // Nota: BAIXA_PARCIAL não é tratada como divergência bloqueante — ela cria linha na tabela filha.
       const temDivergenciaBloqueante = divergencias.some(
         (d) =>
+          d.tipo === 'VALOR_COMISSAO_DIVERGENTE' ||
           d.tipo === 'VALOR_BASE_DIVERGENTE' ||
           d.tipo === 'CONTRATO_CANCELADO'
       );
 
       const elegivelConfirmacao =
-        (res.classificacao === 'BAIXA_TOTAL' || res.classificacao === 'BAIXA_PARCIAL') &&
+        res.classificacao === 'BAIXA_TOTAL' &&
         Boolean(res.parentId) &&
+        !temDivergenciaBloqueante &&
         (!isCancelado || canceladoAceito);
 
       return {
@@ -941,13 +916,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         parentId: res.parentId,
         classificacao: res.classificacao,
         acaoRecomendada: res.acaoRecomendada,
-        snapshotFilha: res.snapshot,
-        duplicidadeFilha: res.duplicidadeFilha,
-        baixaDuplicada: res.baixaDuplicada,
         parcelasExistentes: res.parcelasExistentes,
         parcelaLabel: parcelaLabelFinal,
         motivoCruzamento: res.motivo,
-        preSelecionar: res.preSelecionar,
+        preSelecionar: elegivelConfirmacao,
       };
     });
   }, [
@@ -959,6 +931,24 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     atualizarComissaoParaValorPdf,
     obterNomeEmpresa,
   ]);
+
+  // Pré-seleciona automaticamente as parcelas prontas (Identificadas e sem divergência pendente), sem colisão de parentId
+  const idsElegiveisPadrao = useMemo(() => {
+    const parentIdsUsados = new Set<string>();
+    const selecionados: string[] = [];
+    for (const ic of itensConciliados) {
+      if (!ic.podeMarcarRecebido || ic.jaRecebidaSistema || !ic.parentId) continue;
+      if (parentIdsUsados.has(ic.parentId)) continue;
+      parentIdsUsados.add(ic.parentId);
+      selecionados.push(ic.itemPdf.id);
+    }
+    return selecionados;
+  }, [itensConciliados]);
+
+  useEffect(() => {
+    if (!dadosPdf) return;
+    setItensSelecionados(idsElegiveisPadrao);
+  }, [dadosPdf, idsElegiveisPadrao]);
 
   // Validação de colisão de parentId no mesmo clique
   const validacaoSelecao = useMemo(() => {
@@ -1108,6 +1098,14 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
 
     const isRelatorioProcessado =
       !!relatorioAtivoObj?.processado || (totalItens > 0 && qtdJaRecebido === totalItens);
+    const isRelatorioBaixaParcial =
+      !isRelatorioProcessado &&
+      (qtdJaRecebido > 0 || relatorioAtivoObj?.statusConciliacao === 'parcial');
+    const rotuloStatusRelatorio: RotuloStatusBaixaRelatorio = isRelatorioProcessado
+      ? 'Baixa Completa'
+      : isRelatorioBaixaParcial
+        ? 'Baixa Parcial'
+        : 'Pendente';
 
     return {
       totalItens,
@@ -1123,6 +1121,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       porEmpresa,
       porVendedor,
       isRelatorioProcessado,
+      isRelatorioBaixaParcial,
+      rotuloStatusRelatorio,
     };
   }, [
     itensConciliados,
@@ -1424,9 +1424,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     setBuscaDentroPdf('');
     setMensagemSucessoLocal('');
 
-    const idsParaSelecionar = calcularSelecaoInicial(dados, vinculosIniciais);
-    setItensSelecionados(idsParaSelecionar);
-
     const novoCadastro: RelatorioComissaoPdfRegistro = {
       id: idRelatorio,
       nomeArquivo: origemNome,
@@ -1459,7 +1456,9 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       storageBucket:
         arquivoMeta?.storageBucket || existente?.storageBucket || STORAGE_BUCKET_RELATORIOS_PDF,
       storagePath: arquivoMeta?.storagePath || existente?.storagePath,
-      statusConciliacao: existente?.processado ? 'conciliado' : 'pendente',
+      statusConciliacao: existente?.processado
+        ? 'conciliado'
+        : existente?.statusConciliacao || 'pendente',
       createdAt: existente?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1775,7 +1774,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   };
 
   // ──────────────────────────────────────────────────────────
-  // Confirmação de Baixa em Lote (Tabela Filha + Quitação + Espelho Mãe-Filha + Arquivamento)
+  // Confirmação de Baixa em Lote (Baixa Parcial ou Baixa Completa do Relatório + Espelho Mãe-Filha)
   // ──────────────────────────────────────────────────────────
 
   const handleConfirmarBaixaEmLote = async () => {
@@ -1808,9 +1807,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     try {
       const mapaPrincipais = new Map<string, LancamentoVenda>();
       const mapaEspelhos = new Map<string, LancamentoVenda>();
-      const novasBaixasFilhas: BaixaParcialParcela[] = [];
-      let qtdBaixasTotais = 0;
-      let qtdBaixasParciais = 0;
+      let qtdParcelasBaixadas = 0;
 
       const numRelatorioFinal =
         numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento || 'S/N';
@@ -1819,35 +1816,15 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         dadosPdf?.itens?.[0]?.dataRelatorioISO ||
         new Date().toISOString().split('T')[0];
 
-      const anexarBaixaNaLista = (
-        existentes: BaixaParcialParcela[] | undefined,
-        nova: BaixaParcialParcela
-      ): BaixaParcialParcela[] => {
-        const porId = new Map<string, BaixaParcialParcela>();
-        for (const b of existentes || []) {
-          if (b && b.id) porId.set(b.id, b);
-        }
-        porId.set(nova.id, nova);
-        return Array.from(porId.values());
-      };
-
       for (const itemConc of selecionados) {
         const vendaBase =
           mapaPrincipais.get(itemConc.vendaEncontrada!.id) || itemConc.vendaEncontrada!;
 
         const mesChave = itemConc.mesChaveParcela!;
-        const parentId = itemConc.parentId || criarParentId(vendaBase.id, mesChave);
         const celulaAtual = vendaBase.projecaoMensal[mesChave];
         if (!celulaAtual || celulaAtual.recebida) continue;
 
         const idItem = itemConc.itemPdf.id;
-        const ehBaixaParcial = itemConc.classificacao === 'BAIXA_PARCIAL';
-        const valorItemPdf = round2(itemConc.itemPdf.amount ?? itemConc.itemPdf.valorComissao ?? 0);
-        const dataPagamentoItem =
-          itemConc.itemPdf.paymentDate ||
-          itemConc.itemPdf.dataRelatorioISO ||
-          dataRelatorioFinal;
-
         const comissaoAjustadaItem = ajustesPendentes.comissoesAjustadas?.[idItem];
         const difEspelhoItem =
           itemConc.temEspelhoMae && itemConc.comissaoEspelhoSistema
@@ -1860,7 +1837,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             ? itemConc.itemPdf.valorComissao
             : undefined;
         const novaComissao =
-          !ehBaixaParcial && valorAlvoTotal !== undefined
+          valorAlvoTotal !== undefined
             ? round2(Math.max(0, valorAlvoTotal - difEspelhoItem))
             : celulaAtual.comissaoGerada;
 
@@ -1868,84 +1845,26 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         const novoValorVenda =
           baseAjustadaItem !== undefined ? baseAjustadaItem : vendaBase.valorVenda;
 
-        const saldoAntes = itemConc.snapshotFilha?.saldoRestante ?? round2(celulaAtual.comissaoGerada + difEspelhoItem);
-        let baixasDaCelula = celulaAtual.baixasParciais || [];
-
-        if (ehBaixaParcial) {
-          // BAIXA_PARCIAL: cria linha na tabela filha e mantém parcela pai em aberto (recebida: false)
-          const novaBaixaParcial = criarBaixaParcialDoItem({
-            parentId,
-            vendaId: vendaBase.id,
-            mesChave,
-            empresaId: vendaBase.empresaId,
-            valor: valorItemPdf,
-            dataPagamento: dataPagamentoItem,
-            numeroRelatorio: numRelatorioFinal,
-            notaFiscal: notaFiscalInput.trim() || undefined,
-            observacao: `Baixa parcial via importação PDF (Rel. ${numRelatorioFinal})`,
-            origem: 'pdf_import',
-          });
-          novasBaixasFilhas.push(novaBaixaParcial);
-          baixasDaCelula = anexarBaixaNaLista(baixasDaCelula, novaBaixaParcial);
-          qtdBaixasParciais += 1;
-        } else {
-          // BAIXA_TOTAL: se já havia baixas parciais ou saldo restante quitado, registra a baixa final na tabela filha
-          const tinhaParciais = (itemConc.snapshotFilha?.qtdBaixasFilhas || 0) > 0;
-          const valorBaixaFinal = tinhaParciais
-            ? round2(Math.min(valorItemPdf > 0 ? valorItemPdf : saldoAntes, saldoAntes > 0 ? saldoAntes : valorItemPdf))
-            : round2(valorItemPdf > 0 ? valorItemPdf : saldoAntes);
-
-          if ((tinhaParciais || saldoAntes > 0.05) && valorBaixaFinal > 0) {
-            const baixaFinal = criarBaixaParcialDoItem({
-              parentId,
-              vendaId: vendaBase.id,
-              mesChave,
-              empresaId: vendaBase.empresaId,
-              valor: valorBaixaFinal,
-              dataPagamento: dataPagamentoItem,
-              numeroRelatorio: numRelatorioFinal,
-              notaFiscal: notaFiscalInput.trim() || undefined,
-              observacao: tinhaParciais
-                ? `Baixa final (quitação) via importação PDF (Rel. ${numRelatorioFinal})`
-                : `Quitação integral via importação PDF (Rel. ${numRelatorioFinal})`,
-              origem: 'pdf_import',
-            });
-            novasBaixasFilhas.push(baixaFinal);
-            baixasDaCelula = anexarBaixaNaLista(baixasDaCelula, baixaFinal);
-          }
-          qtdBaixasTotais += 1;
-        }
-
         const novoStatusParcela: StatusParcela =
-          !ehBaixaParcial &&
           marcarParcelaPagaAutomaticamente &&
           (celulaAtual.status === 'A vencer' || celulaAtual.status === 'Vencida')
             ? 'Paga'
             : celulaAtual.status;
 
-        const novaCelula = ehBaixaParcial
-          ? {
-              ...celulaAtual,
-              valorVenda: novoValorVenda,
-              recebida: false,
-              baixasParciais: baixasDaCelula,
-              notaFiscalRecebimento: notaFiscalInput.trim() || celulaAtual.notaFiscalRecebimento,
-            }
-          : {
-              ...celulaAtual,
-              valorVenda: novoValorVenda,
-              status: novoStatusParcela,
-              recebida: true,
-              dataRecebimento: dataRelatorioFinal,
-              comissaoGerada: novaComissao,
-              numeroRelatorioRecebimento: numRelatorioFinal,
-              dataRelatorioRecebimento: dataRelatorioFinal,
-              notaFiscalRecebimento: notaFiscalInput.trim() || celulaAtual.notaFiscalRecebimento,
-              dataPagamentoCliente:
-                celulaAtual.dataPagamentoCliente ||
-                (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
-              baixasParciais: baixasDaCelula,
-            };
+        const novaCelula = {
+          ...celulaAtual,
+          valorVenda: novoValorVenda,
+          status: novoStatusParcela,
+          recebida: true,
+          dataRecebimento: dataRelatorioFinal,
+          comissaoGerada: novaComissao,
+          numeroRelatorioRecebimento: numRelatorioFinal,
+          dataRelatorioRecebimento: dataRelatorioFinal,
+          notaFiscalRecebimento: notaFiscalInput.trim() || celulaAtual.notaFiscalRecebimento,
+          dataPagamentoCliente:
+            celulaAtual.dataPagamentoCliente ||
+            (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
+        };
 
         const novaProjecao = {
           ...vendaBase.projecaoMensal,
@@ -1955,7 +1874,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         let totalComissoes = vendaBase.totalComissoes;
         let totalVendas = novoValorVenda;
         const teveAjusteComissao =
-          !ehBaixaParcial && (comissaoAjustadaItem !== undefined || atualizarComissaoParaValorPdf);
+          comissaoAjustadaItem !== undefined || atualizarComissaoParaValorPdf;
 
         if (teveAjusteComissao) {
           totalComissoes = Number(
@@ -2006,58 +1925,46 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         };
 
         mapaPrincipais.set(vendaAtualizada.id, vendaAtualizada);
+        qtdParcelasBaixadas += 1;
 
-        // Atualiza espelho da empresa mãe apenas na quitação total (não marca recebida em baixa parcial)
-        if (!ehBaixaParcial) {
-          const espelhosDaVenda = vendasEspelhoPorOrigemId.get(vendaBase.id) || [];
-          for (const espelhoOriginal of espelhosDaVenda) {
-            const espelhoBase = mapaEspelhos.get(espelhoOriginal.id) || espelhoOriginal;
-            const celEspAtual = espelhoBase.projecaoMensal?.[mesChave];
-            if (!celEspAtual || celEspAtual.recebida) continue;
+        // Sincroniza também a parcela correspondente na venda espelho da empresa mãe
+        const espelhosDaVenda = vendasEspelhoPorOrigemId.get(vendaBase.id) || [];
+        for (const espelhoOriginal of espelhosDaVenda) {
+          const espelhoBase = mapaEspelhos.get(espelhoOriginal.id) || espelhoOriginal;
+          const celEspAtual = espelhoBase.projecaoMensal?.[mesChave];
+          if (!celEspAtual || celEspAtual.recebida) continue;
 
-            const novaCelulaEspelho = {
-              ...celEspAtual,
-              status: novoStatusParcela,
-              recebida: true,
-              dataRecebimento: dataRelatorioFinal,
-              numeroRelatorioRecebimento: numRelatorioFinal,
-              dataRelatorioRecebimento: dataRelatorioFinal,
-              notaFiscalRecebimento: notaFiscalInput.trim() || celEspAtual.notaFiscalRecebimento,
-              dataPagamentoCliente:
-                celEspAtual.dataPagamentoCliente ||
-                (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
-            };
+          const novaCelulaEspelho = {
+            ...celEspAtual,
+            status: novoStatusParcela,
+            recebida: true,
+            dataRecebimento: dataRelatorioFinal,
+            numeroRelatorioRecebimento: numRelatorioFinal,
+            dataRelatorioRecebimento: dataRelatorioFinal,
+            notaFiscalRecebimento: notaFiscalInput.trim() || celEspAtual.notaFiscalRecebimento,
+            dataPagamentoCliente:
+              celEspAtual.dataPagamentoCliente ||
+              (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
+          };
 
-            const espelhoAtualizado: LancamentoVenda = {
-              ...espelhoBase,
-              pac: novoPac,
-              dataVenda: novaDataVenda,
-              valorVenda: novoValorVenda,
-              numeroRelatorio: numRelatorioFinal,
-              dataRelatorio: dataRelatorioFinal,
-              projecaoMensal: {
-                ...espelhoBase.projecaoMensal,
-                [mesChave]: novaCelulaEspelho,
-              },
-            };
+          const espelhoAtualizado: LancamentoVenda = {
+            ...espelhoBase,
+            pac: novoPac,
+            dataVenda: novaDataVenda,
+            valorVenda: novoValorVenda,
+            numeroRelatorio: numRelatorioFinal,
+            dataRelatorio: dataRelatorioFinal,
+            projecaoMensal: {
+              ...espelhoBase.projecaoMensal,
+              [mesChave]: novaCelulaEspelho,
+            },
+          };
 
-            mapaEspelhos.set(espelhoAtualizado.id, espelhoAtualizado);
-          }
+          mapaEspelhos.set(espelhoAtualizado.id, espelhoAtualizado);
         }
       }
 
-      // Persiste tabela filha em lote e atualiza estado ao vivo
-      if (novasBaixasFilhas.length > 0) {
-        await salvarBaixasParciaisLoteSupabase(novasBaixasFilhas);
-        setBaixasParciais((prev) => {
-          const porId = new Map<string, BaixaParcialParcela>();
-          for (const b of prev) if (b?.id) porId.set(b.id, b);
-          for (const b of novasBaixasFilhas) if (b?.id) porId.set(b.id, b);
-          return Array.from(porId.values());
-        });
-      }
-
-      // Persiste vendas principais e, em seguida, as vendas espelho correspondentes
+      // Persiste vendas principais e vendas espelho correspondentes
       const principaisLista = Array.from(mapaPrincipais.values());
       const espelhosLista = Array.from(mapaEspelhos.values());
       const novoMapaSessao: Record<string, LancamentoVenda> = {};
@@ -2077,46 +1984,34 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       setVendasAtualizadasSessao((prev) => ({ ...prev, ...novoMapaSessao }));
       setItensSelecionados([]);
 
-      const idsQuitadosAgora = new Set(
-        selecionados
-          .filter((s) => s.classificacao === 'BAIXA_TOTAL')
-          .map((s) => s.itemPdf.id)
-      );
-      const idsBaixaParcialAgora = new Set(
-        selecionados
-          .filter((s) => s.classificacao === 'BAIXA_PARCIAL')
-          .map((s) => s.itemPdf.id)
+      const idsQuitadosAgora = new Set(selecionados.map((s) => s.itemPdf.id));
+      const statusRelatorioPos = calcularStatusRelatorioConciliacao(
+        resultadoReconciliacao?.itens || [],
+        idsQuitadosAgora
       );
 
-      const conciliadosCount = itensConciliados.filter(
-        (ic) => ic.jaRecebidaSistema || idsQuitadosAgora.has(ic.itemPdf.id)
+      const conciliadosCount = statusRelatorioPos.conciliados;
+      const pendentesRestantes = statusRelatorioPos.emAberto;
+      const divergentesRestantes = itensConciliados.filter(
+        (ic) =>
+          !idsQuitadosAgora.has(ic.itemPdf.id) &&
+          (ic.badgeStatus === 'DIVERGENTE' || ic.badgeStatus === 'NAO_ENCONTRADA')
       ).length;
-      const pendentesRestantes = itensConciliados.filter(
-        (ic) => !ic.jaRecebidaSistema && !idsQuitadosAgora.has(ic.itemPdf.id)
-      ).length;
-      const divergentesRestantes = resumo.totalPendencias;
       const valorConciliadoReal = round2(
         itensConciliados
-          .filter(
-            (ic) =>
-              ic.jaRecebidaSistema ||
-              idsQuitadosAgora.has(ic.itemPdf.id) ||
-              idsBaixaParcialAgora.has(ic.itemPdf.id)
-          )
+          .filter((ic) => ic.jaRecebidaSistema || idsQuitadosAgora.has(ic.itemPdf.id))
           .reduce((acc, ic) => acc + ic.itemPdf.valorComissao, 0)
       );
       const valorDivergenteReal = round2(
         itensConciliados
           .filter(
-            (ic) => ic.badgeStatus === 'DIVERGENTE' || ic.badgeStatus === 'NAO_ENCONTRADA'
+            (ic) =>
+              !idsQuitadosAgora.has(ic.itemPdf.id) &&
+              (ic.badgeStatus === 'DIVERGENTE' || ic.badgeStatus === 'NAO_ENCONTRADA')
           )
           .reduce((acc, ic) => acc + ic.itemPdf.valorComissao, 0)
       );
-      const tudoLiquidado =
-        itensConciliados.length > 0 &&
-        pendentesRestantes === 0 &&
-        divergentesRestantes === 0 &&
-        qtdBaixasParciais === 0;
+      const isBaixaCompleta = statusRelatorioPos.processado && divergentesRestantes === 0;
 
       // Monta resumo estruturado (por empresa e por vendedor) e arquiva no Supabase
       const resumoConciliacaoPayload: RelatorioComissaoPdfResumo = {
@@ -2168,7 +2063,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         notaFiscalInput: notaFiscalInput.trim(),
         vinculosManuais,
         ajustesPendentes,
-        processado: tudoLiquidado,
+        processado: isBaixaCompleta,
         dataProcessamento: new Date().toISOString(),
         empresaId: empresaAtivaId || usuarioLogado?.empresaId || relatorioAtivoObj?.empresaId,
         administradoraId: administradoraIdInput || undefined,
@@ -2183,7 +2078,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         storagePath: storageUpload.path || relatorioAtivoObj?.storagePath,
         arquivoHash: storageUpload.hash || relatorioAtivoObj?.arquivoHash,
         arquivoTamanhoBytes: storageUpload.tamanhoBytes ?? relatorioAtivoObj?.arquivoTamanhoBytes,
-        statusConciliacao: tudoLiquidado ? 'conciliado' : 'parcial',
+        statusConciliacao: isBaixaCompleta ? 'conciliado' : 'parcial',
         resumoConciliacao: resumoConciliacaoPayload,
         updatedAt: new Date().toISOString(),
       };
@@ -2196,16 +2091,9 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         espelhosLista.length > 0
           ? ` (+ ${espelhosLista.length} espelho(s) da empresa mãe sincronizado(s))`
           : '';
-      const detalhesBaixa = [
-        qtdBaixasTotais > 0 ? `${qtdBaixasTotais} quitada(s)` : '',
-        qtdBaixasParciais > 0 ? `${qtdBaixasParciais} baixa(s) parcial(is) na tabela filha` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      const sufixoParcial = !tudoLiquidado
-        ? ` Salvo como parcial (${pendentesRestantes} restante(s) no relatório).`
-        : '';
-      const msg = `Relatório nº ${numRelatorioFinal} ${tudoLiquidado ? 'concluído' : 'confirmado parcialmente'}! ${detalhesBaixa || `${selecionados.length} parcela(s)`} em ${principaisLista.length} contrato(s)${sufixoEspelhos}.${sufixoParcial}`;
+      const msg = isBaixaCompleta
+        ? `Baixa Completa concluída no Relatório nº ${numRelatorioFinal}! ${qtdParcelasBaixadas} parcela(s) recebida(s) em ${principaisLista.length} contrato(s)${sufixoEspelhos} (100% conciliado).`
+        : `Baixa Parcial registrada no Relatório nº ${numRelatorioFinal}! ${qtdParcelasBaixadas} parcela(s) marcada(s) como recebida(s) (${conciliadosCount}/${resumo.totalItens} conciliadas; restam ${pendentesRestantes} em aberto).`;
       setMensagemSucessoLocal(msg);
       onSucesso?.(msg);
     } catch (err: any) {
@@ -2335,7 +2223,13 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     return relatoriosSalvos.filter((rel) => {
       const statusInfo = obterStatusRelatorioSalvo(rel);
       if (filtroStatusArquivados === 'CONCLUIDO' && !statusInfo.isProcessado) return false;
-      if (filtroStatusArquivados === 'PENDENTE' && statusInfo.isProcessado) return false;
+      if (filtroStatusArquivados === 'PARCIAL' && !statusInfo.isParcial) return false;
+      if (
+        filtroStatusArquivados === 'PENDENTE' &&
+        (statusInfo.isProcessado || statusInfo.isParcial)
+      ) {
+        return false;
+      }
       if (filtroAdmArquivados !== 'TODAS' && (rel.administradoraId || '') !== filtroAdmArquivados) {
         return false;
       }
@@ -2380,23 +2274,29 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   };
 
   const renderBadgeStatus = (ic: ItemConciliacao) => {
-    const temDivBase = ic.divergencias.some((d) => d.tipo === 'VALOR_BASE_DIVERGENTE');
+    const temDivValor = ic.divergencias.some(
+      (d) => d.tipo === 'VALOR_COMISSAO_DIVERGENTE' || d.tipo === 'VALOR_BASE_DIVERGENTE'
+    );
     const temCancelado = ic.divergencias.some((d) => d.tipo === 'CONTRATO_CANCELADO');
+    const temDivergenciaBloqueante = ic.badgeStatus === 'DIVERGENTE';
+    const descricaoDivergencia = ic.divergencias
+      .filter((d) => d.tipo !== 'DATA_VENDA_DIVERGENTE')
+      .map((d) => `${d.titulo}: ${d.descricao}`)
+      .join(' | ');
 
     return (
       <Stack spacing={0.55} sx={{ alignItems: 'flex-start' }}>
         <PdfClassificacaoBadge
           classificacao={ic.classificacao}
-          duplicidadeFilha={ic.duplicidadeFilha}
-          baixaDuplicada={ic.baixaDuplicada}
+          temDivergenciaBloqueante={temDivergenciaBloqueante}
           parcelasExistentes={ic.parcelasExistentes}
-          motivo={ic.motivoCruzamento}
+          motivo={descricaoDivergencia || ic.motivoCruzamento}
         />
 
         <PdfAcaoConfirmacaoLabel
           acaoRecomendada={ic.acaoRecomendada}
           classificacao={ic.classificacao}
-          duplicidadeFilha={ic.duplicidadeFilha}
+          temDivergenciaBloqueante={temDivergenciaBloqueante}
         />
 
         {ic.badgeStatus === 'DIVERGENTE' &&
@@ -2404,7 +2304,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           !ic.jaRecebidaSistema &&
           !resumo.isRelatorioProcessado && (
             <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap' }}>
-              {temDivBase && (
+              {temDivValor && (
                 <Button
                   size="small"
                   variant="contained"
@@ -2423,7 +2323,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                   Usar valor PDF
                 </Button>
               )}
-              {(temDivBase || temCancelado) && (
+              {(temDivValor || temCancelado) && (
                 <Button
                   size="small"
                   variant="outlined"
@@ -2559,17 +2459,16 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                 Comissão PDF
               </TableCell>
               <TableCell
-                align="left"
+                align="right"
                 sx={{
                   bgcolor: alpha(theme.palette.action.hover, 0.45),
                   fontWeight: 700,
                   fontSize: '0.7rem',
                   textTransform: 'uppercase',
                   color: 'text.secondary',
-                  minWidth: 235,
                 }}
               >
-                Tabela Filha (Previsto / Realizado / Saldo)
+                Sistema (Filha + Mãe)
               </TableCell>
               <TableCell
                 sx={{
@@ -2831,18 +2730,59 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     </Typography>
                   </TableCell>
 
-                  {/* Resumo da Tabela Filha (Previsto / Realizado / Saldo Restante / Collapse) */}
-                  <TableCell align="left">
-                    <PdfPreviewFilhasCell
-                      snapshot={ic.snapshotFilha}
-                      classificacao={ic.classificacao}
-                      acaoRecomendada={ic.acaoRecomendada}
-                      parcelaLabel={ic.parcelaLabel}
-                      duplicidadeFilha={ic.duplicidadeFilha}
-                      baixaDuplicada={ic.baixaDuplicada}
-                      parcelasExistentes={ic.parcelasExistentes}
-                      valorPdf={itemPdf.valorComissao}
-                    />
+                  {/* Comissão Sistema (Filha vs Diferencial Mãe) */}
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {ic.comissaoSistema !== undefined ? (
+                      <Box>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 800,
+                            fontSize: '0.82rem',
+                            fontVariantNumeric: 'tabular-nums',
+                            color:
+                              ic.badgeStatus === 'DIVERGENTE' &&
+                              Math.abs(itemPdf.valorComissao - ic.comissaoSistema) > 0.05
+                                ? 'warning.main'
+                                : 'success.main',
+                          }}
+                        >
+                          {formatarMoeda(ic.comissaoSistema)}
+                        </Typography>
+                        {ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0 && vendaEncontrada && (
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ display: 'block', fontSize: '0.66rem' }}
+                          >
+                            Filha {formatarMoeda(ic.comissaoFilhaSistema || 0)} + Mãe{' '}
+                            {formatarMoeda(ic.comissaoEspelhoSistema || 0)}
+                          </Typography>
+                        )}
+                        {ic.badgeStatus === 'DIVERGENTE' &&
+                          Math.abs(itemPdf.valorComissao - ic.comissaoSistema) > 0.05 && (
+                            <Typography
+                              variant="caption"
+                              sx={{ display: 'block', color: 'error.main', fontWeight: 700 }}
+                            >
+                              Dif: {itemPdf.valorComissao - ic.comissaoSistema > 0 ? '+' : ''}
+                              {formatarMoeda(round2(itemPdf.valorComissao - ic.comissaoSistema))}
+                            </Typography>
+                          )}
+                        {ic.comissaoAjustadaPendente && (
+                          <Typography
+                            variant="caption"
+                            sx={{ display: 'block', color: 'success.main', fontWeight: 700 }}
+                          >
+                            Ajustado p/ PDF
+                          </Typography>
+                        )}
+                      </Box>
+                    ) : (
+                      <Typography variant="caption" color="text.disabled">
+                        —
+                      </Typography>
+                    )}
                   </TableCell>
 
                   {/* Status & Ações */}
@@ -2981,6 +2921,11 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             label={nomeArquivo || `Relatório ${numeroRelatorioInput}`}
             variant="outlined"
             sx={{ borderRadius: '6px', fontWeight: 600 }}
+          />
+          <PdfStatusRelatorioChip
+            rotuloStatus={resumo.rotuloStatusRelatorio}
+            conciliados={resumo.qtdJaRecebido}
+            totalItens={resumo.totalItens}
           />
           {storageUpload.status === 'ok' && (
             <Chip
@@ -3202,9 +3147,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             <strong>Doc nº {alertaDuplicado.numeroDocumento}</strong> (
             {alertaDuplicado.nomeArquivo}) — Status:{' '}
             <strong>
-              {obterStatusRelatorioSalvo(alertaDuplicado).isProcessado
-                ? 'Concluído'
-                : 'Pendente'}
+              {obterStatusRelatorioSalvo(alertaDuplicado).rotuloStatus}
             </strong>
             .
           </Alert>
@@ -3285,8 +3228,10 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                       titulo: '3. Confirmar Baixa & Arquivar',
                       sub: dadosPdf
                         ? resumo.isRelatorioProcessado
-                          ? 'Baixa concluída'
-                          : `${resumo.qtdSelecionados} parcela(s) · ${formatarMoeda(resumo.valorSelecionado)}`
+                          ? 'Baixa Completa'
+                          : resumo.isRelatorioBaixaParcial
+                            ? `Baixa Parcial (${resumo.qtdJaRecebido}/${resumo.totalItens}) · +${resumo.qtdSelecionados}`
+                            : `${resumo.qtdSelecionados} parcela(s) · ${formatarMoeda(resumo.valorSelecionado)}`
                         : 'Baixar e salvar no Storage',
                       habilitado: Boolean(dadosPdf),
                     },
@@ -3537,8 +3482,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     icon={<LockIcon />}
                     sx={{ borderRadius: '8px', fontWeight: 600 }}
                   >
-                    Relatório já concluído e arquivado ({resumo.qtdJaRecebido}/{resumo.totalItens}{' '}
-                    parcelas recebidas).
+                    <strong>Baixa Completa</strong> concluída e arquivada ({resumo.qtdJaRecebido}/
+                    {resumo.totalItens} parcelas conciliadas e recebidas).
                   </Alert>
                 ) : resumo.totalPendencias > 0 ? (
                   <Alert
@@ -3572,10 +3517,11 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     }
                   >
                     Existem <strong>{resumo.totalPendencias} pendência(s)</strong> (
-                    {resumo.qtdNaoEncontrada} sem vínculo · {resumo.qtdDivergente} divergente(s)),
-                    mas elas <strong>não bloqueiam</strong> as linhas prontas: você pode confirmar as{' '}
-                    <strong>{resumo.qtdSelecionados}</strong> selecionada(s) agora e o relatório
-                    ficará salvo como <strong>parcial</strong> até concluir as demais.
+                    {resumo.qtdNaoEncontrada} não encontrada(s) · {resumo.qtdDivergente}{' '}
+                    divergente(s)), mas elas <strong>não bloqueiam</strong> as parcelas prontas:
+                    você pode baixar as <strong>{resumo.qtdSelecionados}</strong> selecionada(s)
+                    agora (marcando-as como recebidas) e o relatório ficará com status de{' '}
+                    <strong>Baixa Parcial</strong> até 100% conciliado.
                   </Alert>
                 ) : (
                   <Alert
@@ -4347,31 +4293,36 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             {/* ── PASSO 3: CONFIRMAR BAIXA & ARQUIVAR ── */}
             {passoAtivo === 3 && dadosPdf && (
               <Stack spacing={2}>
-                {resumo.totalPendencias > 0 && !resumo.isRelatorioProcessado && (
-                  <Alert
-                    severity="warning"
-                    sx={{ borderRadius: '10px' }}
-                    action={
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="warning"
-                        endIcon={<NavigateNextIcon />}
-                        onClick={handleIrParaProximaPendencia}
-                        sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
-                      >
-                        Revisar pendências
-                      </Button>
-                    }
-                  >
-                    <strong>Confirmação parcial liberada:</strong> existem{' '}
-                    <strong>{resumo.totalPendencias} pendência(s)</strong> ({resumo.qtdNaoEncontrada}{' '}
-                    sem vínculo e {resumo.qtdDivergente} divergente(s)) que não impedem a baixa das
-                    linhas prontas. Ao confirmar agora, apenas as{' '}
-                    <strong>{resumo.qtdSelecionados}</strong> selecionada(s) serão baixadas e o
-                    relatório ficará salvo como <strong>parcial</strong> até concluir as demais.
-                  </Alert>
-                )}
+                {(resumo.totalPendencias > 0 ||
+                  resumo.qtdJaRecebido + resumo.qtdSelecionados < resumo.totalItens) &&
+                  !resumo.isRelatorioProcessado && (
+                    <Alert
+                      severity="info"
+                      sx={{ borderRadius: '10px' }}
+                      action={
+                        resumo.totalPendencias > 0 ? (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="info"
+                            endIcon={<NavigateNextIcon />}
+                            onClick={handleIrParaProximaPendencia}
+                            sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
+                          >
+                            Revisar pendências
+                          </Button>
+                        ) : undefined
+                      }
+                    >
+                      <strong>Baixa Parcial do Relatório:</strong> ao confirmar agora, as{' '}
+                      <strong>{resumo.qtdSelecionados}</strong> parcela(s) selecionada(s) serão
+                      marcadas imediatamente como <strong>recebidas</strong>. Enquanto restarem
+                      parcelas em aberto ({resumo.totalItens - (resumo.qtdJaRecebido + resumo.qtdSelecionados)}{' '}
+                      restante(s)), o relatório ficará arquivado como <strong>Baixa Parcial</strong>{' '}
+                      e só passará para <strong>Baixa Completa</strong> quando 100% das parcelas
+                      forem conciliadas.
+                    </Alert>
+                  )}
 
                 {/* KPIs finais */}
                 <Grid container spacing={1.5}>
@@ -4654,7 +4605,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     {(
                       [
                         { id: 'TODOS' as const, label: 'Todos' },
-                        { id: 'CONCLUIDO' as const, label: 'Concluídos' },
+                        { id: 'CONCLUIDO' as const, label: 'Baixa Completa' },
+                        { id: 'PARCIAL' as const, label: 'Baixa Parcial' },
                         { id: 'PENDENTE' as const, label: 'Pendentes' },
                       ] as const
                     ).map((st) => (
@@ -4668,9 +4620,11 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                           filtroStatusArquivados === st.id
                             ? st.id === 'CONCLUIDO'
                               ? 'success'
-                              : st.id === 'PENDENTE'
-                              ? 'warning'
-                              : 'primary'
+                              : st.id === 'PARCIAL'
+                                ? 'info'
+                                : st.id === 'PENDENTE'
+                                  ? 'warning'
+                                  : 'primary'
                             : 'default'
                         }
                         sx={{ borderRadius: '6px', fontWeight: 700, cursor: 'pointer' }}
@@ -4820,27 +4774,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
 
                           <TableCell>
                             <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-                              <Chip
-                                size="small"
-                                icon={
-                                  statusInfo.isProcessado ? (
-                                    <CheckCircleIcon sx={{ fontSize: '14px !important' }} />
-                                  ) : (
-                                    <WarningAmberIcon sx={{ fontSize: '14px !important' }} />
-                                  )
-                                }
-                                label={statusInfo.isProcessado ? 'Concluído' : 'Pendente'}
-                                sx={{
-                                  borderRadius: '6px',
-                                  fontWeight: 700,
-                                  fontSize: '0.72rem',
-                                  bgcolor: statusInfo.isProcessado
-                                    ? alpha(theme.palette.success.main, 0.14)
-                                    : alpha(theme.palette.warning.main, 0.16),
-                                  color: statusInfo.isProcessado
-                                    ? theme.palette.success.main
-                                    : theme.palette.warning.dark,
-                                }}
+                              <PdfStatusRelatorioChip
+                                rotuloStatus={statusInfo.rotuloStatus}
                               />
                               {temPdfStorage && (
                                 <Typography
@@ -4906,6 +4841,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                               <Button
                                 size="small"
                                 variant="contained"
+                                color={statusInfo.isParcial ? 'info' : 'primary'}
                                 startIcon={<ReplayIcon sx={{ fontSize: 16 }} />}
                                 onClick={() => reabrirRelatorioSalvo(rel)}
                                 sx={{
@@ -4915,7 +4851,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                                   fontSize: '0.74rem',
                                 }}
                               >
-                                Reabrir conferência
+                                {statusInfo.isParcial ? 'Continuar baixa' : 'Reabrir conferência'}
                               </Button>
 
                               <Tooltip title="Excluir relatório arquivado">
@@ -4956,30 +4892,37 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             flexShrink: 0,
           }}
         >
-          <Box>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <PdfStatusRelatorioChip
+              rotuloStatus={resumo.rotuloStatusRelatorio}
+              conciliados={resumo.qtdJaRecebido}
+              totalItens={resumo.totalItens}
+            />
             {resumo.isRelatorioProcessado ? (
               <Typography variant="caption" sx={{ color: 'success.main', fontWeight: 700 }}>
-                Relatório concluído ({resumo.qtdJaRecebido}/{resumo.totalItens} parcelas recebidas e
-                arquivadas).
+                Baixa Completa concluída (100% das parcelas conciliadas e recebidas).
               </Typography>
-            ) : resumo.totalPendencias > 0 ? (
+            ) : resumo.qtdJaRecebido + resumo.qtdSelecionados < resumo.totalItens ||
+              resumo.totalPendencias > 0 ? (
               <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                Pronto para confirmar <strong>{resumo.qtdSelecionados}</strong> selecionada(s) (
+                Baixar <strong>{resumo.qtdSelecionados}</strong> selecionada(s) agora (
                 <strong style={{ color: theme.palette.success.main }}>
                   {formatarMoeda(resumo.valorSelecionado)}
                 </strong>
-                ) · <strong style={{ color: theme.palette.warning.dark }}>{resumo.totalPendencias}</strong>{' '}
-                pendência(s) ficarão salvas como parcial.
+                ) · Relatório ficará em{' '}
+                <strong style={{ color: theme.palette.info.main }}>Baixa Parcial</strong> até 100%
+                conciliado.
               </Typography>
             ) : (
               <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                Pronto para baixar <strong>{resumo.qtdSelecionados}</strong> parcela(s) · Total:{' '}
+                Pronto para <strong>Baixa Completa</strong> de{' '}
+                <strong>{resumo.qtdSelecionados}</strong> parcela(s) · Total:{' '}
                 <strong style={{ color: theme.palette.success.main }}>
                   {formatarMoeda(resumo.valorSelecionado)}
                 </strong>
               </Typography>
             )}
-          </Box>
+          </Stack>
 
           <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
             {passoAtivo > 1 && (
@@ -5012,21 +4955,15 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             )}
 
             {passoAtivo === 3 && (() => {
-              const temItensBaixaParcialSelecionados = itensConciliados.some(
-                (ic) =>
-                  itensSelecionados.includes(ic.itemPdf.id) &&
-                  ic.classificacao === 'BAIXA_PARCIAL'
-              );
-              const ehConfirmacaoParcial =
+              const vaiFicarBaixaParcial =
                 resumo.totalPendencias > 0 ||
-                resumo.qtdSelecionados < Math.max(0, resumo.totalItens - resumo.qtdJaRecebido) ||
-                temItensBaixaParcialSelecionados;
+                resumo.qtdJaRecebido + resumo.qtdSelecionados < resumo.totalItens;
               const motivoBotaoDesabilitado = resumo.isRelatorioProcessado
-                ? 'Este relatório já foi concluído e arquivado'
+                ? 'Este relatório já atingiu Baixa Completa (100% conciliado)'
                 : !validacaoSelecao.valido
                 ? validacaoSelecao.mensagemErro || 'Conflito de parent_id na seleção'
                 : resumo.qtdSelecionados === 0
-                ? 'Selecione ao menos 1 parcela elegível para confirmar'
+                ? 'Selecione ao menos 1 parcela identificada para baixar'
                 : !numeroRelatorioInput.trim()
                 ? 'Informe o nº do relatório na barra de metadados'
                 : !dataRelatorioInput
@@ -5038,7 +4975,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                   <span>
                     <Button
                       variant="contained"
-                      color="success"
+                      color={vaiFicarBaixaParcial ? 'info' : 'success'}
                       disabled={
                         salvando ||
                         resumo.isRelatorioProcessado ||
@@ -5067,12 +5004,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                       {salvando
                         ? 'Confirmando baixa...'
                         : resumo.isRelatorioProcessado
-                        ? 'Relatório Concluído'
+                        ? 'Baixa Completa'
                         : !validacaoSelecao.valido
                         ? 'Conflito de parent_id'
-                        : ehConfirmacaoParcial
-                        ? `Registrar Baixa Parcial (${resumo.qtdSelecionados})`
-                        : `Confirmar Baixa & Arquivar (${resumo.qtdSelecionados})`}
+                        : vaiFicarBaixaParcial
+                        ? `Confirmar Baixa Parcial (${resumo.qtdSelecionados})`
+                        : `Confirmar Baixa Completa (${resumo.qtdSelecionados})`}
                     </Button>
                   </span>
                 </Tooltip>

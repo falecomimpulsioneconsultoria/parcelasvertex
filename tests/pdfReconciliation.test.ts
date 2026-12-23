@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import type { BaixaParcialParcela, LancamentoVenda } from '../src/types/index.ts';
+import type { LancamentoVenda } from '../src/types/index.ts';
 import {
   isValidInstallmentPair,
   normalizeContractBaseName,
@@ -16,14 +14,10 @@ import {
   type RawItemRelatorioPDF,
 } from '../src/utils/pdfParser.ts';
 import {
-  aplicarBaixaNoSnapshot,
-  calcularSnapshotTabelaFilha,
+  calcularStatusRelatorioConciliacao,
   conciliarItensPdfComCandidatos,
   conciliarItensPdfComVendas,
-  construirMapaTabelaFilha,
-  criarBaixaParcialDoItem,
   criarParentId,
-  detectarDuplicidadeFilha,
   obterSelecaoPadraoConciliacao,
   validarSelecaoConfirmacao,
   type ItemPdfEntrada,
@@ -114,7 +108,7 @@ describe('1. Mesmo PDF contendo 2/4 e 3/4 do mesmo contrato (sem colisão e sem 
     assert.equal(parsedAncora.itens[1].parcela, 3);
   });
 
-  it('cruza 2/4 exclusivamente com 2/4 e 3/4 exclusivamente com 3/4, preservando snapshots isolados da tabela filha', () => {
+  it('cruza 2/4 exclusivamente com 2/4 e 3/4 exclusivamente com 3/4 para quitação integral de cada parcela', () => {
     const parent2 = criarParentId('venda_alpha', '2026-02');
     const parent3 = criarParentId('venda_alpha', '2026-03');
 
@@ -169,64 +163,39 @@ describe('1. Mesmo PDF contendo 2/4 e 3/4 do mesmo contrato (sem colisão e sem 
       },
     ];
 
-    // Parcela 2/4 já possui uma baixa parcial de R$ 400 na tabela filha; parcela 3/4 tem R$ 0
-    const baixasExternas: BaixaParcialParcela[] = [
-      {
-        id: 'bx_p2_1',
-        parentId: parent2,
-        vendaId: 'venda_alpha',
-        mesChave: '2026-02',
-        valor: 400,
-        dataPagamento: '2026-02-10',
-        efetivado: true,
-        status: 'Paga',
-      },
-    ];
-
-    // Mesmo PDF com 2/4 e 3/4 tendo mesma descrição base, mesmo cliente e MESMO valor (R$ 600)
     const itensPdf: ItemPdfEntrada[] = [
       {
         id: 'pdf_2_de_4',
         description: 'Contrato Alpha (2/4)',
         contactName: 'Empresa Alpha Ltda',
-        amount: 600,
+        amount: 1000,
         paymentDate: '2026-03-20',
       },
       {
         id: 'pdf_3_de_4',
         description: 'Contrato Alpha (3/4)',
         contactName: 'Empresa Alpha Ltda',
-        amount: 600,
+        amount: 1000,
         paymentDate: '2026-03-20',
       },
     ];
 
-    const resultado = conciliarItensPdfComCandidatos(itensPdf, candidatos, {
-      baixasParciaisExternas: baixasExternas,
-    });
-
+    const resultado = conciliarItensPdfComCandidatos(itensPdf, candidatos);
     assert.equal(resultado.itens.length, 2);
 
     const res2 = resultado.itens.find((i) => i.itemId === 'pdf_2_de_4')!;
     const res3 = resultado.itens.find((i) => i.itemId === 'pdf_3_de_4')!;
 
     assert.equal(res2.parentId, parent2);
-    assert.equal(res2.snapshot?.parentId, parent2);
-    assert.equal(res2.snapshot?.qtdBaixasFilhas, 1);
-    assert.equal(res2.snapshot?.realizadoEfetivo, 400);
-    assert.equal(res2.snapshot?.saldoRestante, 600);
     assert.equal(res2.classificacao, 'BAIXA_TOTAL');
     assert.equal(res2.acaoRecomendada, 'QUITAR_PARCELA');
+    assert.equal(res2.temDivergenciaValor, false);
 
     assert.equal(res3.parentId, parent3);
-    assert.equal(res3.snapshot?.parentId, parent3);
-    assert.equal(res3.snapshot?.qtdBaixasFilhas, 0);
-    assert.equal(res3.snapshot?.realizadoEfetivo, 0);
-    assert.equal(res3.snapshot?.saldoRestante, 1000);
-    assert.equal(res3.classificacao, 'BAIXA_PARCIAL');
-    assert.equal(res3.acaoRecomendada, 'CRIAR_BAIXA_PARCIAL');
+    assert.equal(res3.classificacao, 'BAIXA_TOTAL');
+    assert.equal(res3.acaoRecomendada, 'QUITAR_PARCELA');
+    assert.equal(res3.temDivergenciaValor, false);
 
-    // Ambas devem vir pré-selecionadas e passar na validação de confirmação simultânea
     assert.deepEqual(resultado.selecaoPadraoIds, ['pdf_2_de_4', 'pdf_3_de_4']);
     const validacao = validarSelecaoConfirmacao([res2, res3]);
     assert.equal(validacao.valido, true);
@@ -235,30 +204,27 @@ describe('1. Mesmo PDF contendo 2/4 e 3/4 do mesmo contrato (sem colisão e sem 
 
   it('funciona igualmente no fluxo real com LancamentoVenda[] (conciliarItensPdfComVendas)', () => {
     const venda = criarVendaParcelada4x();
+    const parent1 = criarParentId(venda.id, '2026-01');
     const parent2 = criarParentId(venda.id, '2026-02');
     const parent3 = criarParentId(venda.id, '2026-03');
 
-    const baixas: BaixaParcialParcela[] = [
-      {
-        id: 'bx_venda_p2',
-        parentId: parent2,
-        vendaId: venda.id,
-        mesChave: '2026-02',
-        valor: 400,
-        dataPagamento: '2026-02-12',
-        efetivado: true,
-        status: 'Paga',
-      },
-    ];
-
     const itensPdf: ItemPdfEntrada[] = [
+      {
+        id: 'ancora_p1_ja_recebida',
+        descricao: 'COMISSÃO S/ VENDAS',
+        contrato: '1000452111',
+        parcela: 1,
+        valorComissao: 1000,
+        amount: 1000,
+        paymentDate: '2026-03-18',
+      },
       {
         id: 'ancora_p2',
         descricao: 'COMISSÃO S/ VENDAS',
         contrato: '1000452111',
         parcela: 2,
-        valorComissao: 600,
-        amount: 600,
+        valorComissao: 1000,
+        amount: 1000,
         paymentDate: '2026-03-18',
       },
       {
@@ -272,25 +238,29 @@ describe('1. Mesmo PDF contendo 2/4 e 3/4 do mesmo contrato (sem colisão e sem 
       },
     ];
 
-    const resultado = conciliarItensPdfComVendas(itensPdf, [venda], {
-      baixasParciaisExternas: baixas,
-    });
+    const resultado = conciliarItensPdfComVendas(itensPdf, [venda]);
 
+    const r1 = resultado.itens.find((i) => i.itemId === 'ancora_p1_ja_recebida')!;
     const r2 = resultado.itens.find((i) => i.itemId === 'ancora_p2')!;
     const r3 = resultado.itens.find((i) => i.itemId === 'ancora_p3')!;
 
+    assert.equal(r1.parentId, parent1);
+    assert.equal(r1.classificacao, 'JA_LIQUIDADO');
+    assert.equal(r1.acaoRecomendada, 'NENHUMA');
+    assert.equal(r1.preSelecionar, false);
+
     assert.equal(r2.parentId, parent2);
     assert.equal(r2.classificacao, 'BAIXA_TOTAL');
-    assert.equal(r2.snapshot?.saldoRestante, 600);
+    assert.equal(r2.acaoRecomendada, 'QUITAR_PARCELA');
 
     assert.equal(r3.parentId, parent3);
     assert.equal(r3.classificacao, 'BAIXA_TOTAL');
-    assert.equal(r3.snapshot?.qtdBaixasFilhas, 0);
-    assert.equal(r3.snapshot?.saldoRestante, 1000);
+    assert.equal(r3.acaoRecomendada, 'QUITAR_PARCELA');
+    assert.deepEqual(resultado.selecaoPadraoIds, ['ancora_p2', 'ancora_p3']);
   });
 });
 
-describe('2. Parcela com baixa parcial prévia na tabela filha (pai R$ 1.000, filha R$ 400, saldo R$ 600)', () => {
+describe('2. Sem pagamento parcial de parcela individual: diferença de comissão é divergência de valor', () => {
   const parentId = criarParentId('venda_beta', '2026-05');
   const candidatoBase: RegistroPaiCandidato = {
     parentId,
@@ -298,278 +268,272 @@ describe('2. Parcela com baixa parcial prévia na tabela filha (pai R$ 1.000, fi
     mesChave: '2026-05',
     descricao: 'Contrato Beta (2/4)',
     cliente: 'Cliente Beta',
-    valorPrevisto: 1000,
+    valorPrevisto: 2000,
     dataVencimento: '2026-05-15',
     parcelaAtual: 2,
     parcelaTotal: 4,
     quitado: false,
   };
 
-  const baixasPrevias: BaixaParcialParcela[] = [
-    {
-      id: 'bx_beta_1',
-      parentId,
-      vendaId: 'venda_beta',
-      mesChave: '2026-05',
-      valor: 400,
-      dataPagamento: '2026-05-05',
-      efetivado: true,
-      status: 'Paga',
-    },
-    // Baixa estornada/não efetivada NÃO deve compor o realizado
-    {
-      id: 'bx_beta_estornada',
-      parentId,
-      vendaId: 'venda_beta',
-      mesChave: '2026-05',
-      valor: 200,
-      dataPagamento: '2026-05-06',
-      efetivado: true,
-      status: 'Estornada',
-    },
-    {
-      id: 'bx_beta_inativa',
-      parentId,
-      vendaId: 'venda_beta',
-      mesChave: '2026-05',
-      valor: 150,
-      dataPagamento: '2026-05-07',
-      efetivado: false,
-      status: 'Paga',
-    },
-  ];
-
-  it('classifica PDF com R$ 600 como BAIXA_TOTAL (quita saldo restante)', () => {
+  it('quando previsto R$ 2.000 e PDF traz R$ 1.230, classifica como BAIXA_TOTAL com temDivergenciaValor=true (nunca pagamento parcial)', () => {
     const res = conciliarItensPdfComCandidatos(
       [
         {
-          id: 'pdf_600',
+          id: 'pdf_1230',
           description: 'Contrato Beta (2/4)',
           contactName: 'Cliente Beta',
-          amount: 600,
+          amount: 1230,
           paymentDate: '2026-05-15',
         },
       ],
-      [candidatoBase],
-      { baixasParciaisExternas: baixasPrevias }
+      [candidatoBase]
     );
 
     const item = res.itens[0];
     assert.equal(item.parentId, parentId);
-    assert.equal(item.snapshot?.valorPai, 1000);
-    assert.equal(item.snapshot?.qtdBaixasFilhas, 1);
-    assert.equal(item.snapshot?.pagoNasFilhas, 400);
-    assert.equal(item.snapshot?.realizadoEfetivo, 400);
-    assert.equal(item.snapshot?.saldoRestante, 600);
-    assert.equal(item.snapshot?.quitado, false);
     assert.equal(item.classificacao, 'BAIXA_TOTAL');
     assert.equal(item.acaoRecomendada, 'QUITAR_PARCELA');
-    assert.equal(item.preSelecionar, true);
+    assert.equal(item.valorPrevistoSistema, 2000);
+    assert.equal(item.diferencaValor, -770);
+    assert.equal(item.temDivergenciaValor, true);
+    assert.equal(res.resumo.comDivergenciaValor, 1);
+
+    // Quando o modal filtra divergentes de valor na pré-seleção automática, o item não vem pré-marcado
+    assert.deepEqual(
+      obterSelecaoPadraoConciliacao(res.itens, { incluirDivergentesValor: false }),
+      []
+    );
   });
 
-  it('classifica PDF com R$ 250 como BAIXA_PARCIAL', () => {
+  it('quando diferença de comissão está dentro da tolerância (±R$ 0,05), temDivergenciaValor é false', () => {
     const res = conciliarItensPdfComCandidatos(
       [
         {
-          id: 'pdf_250',
+          id: 'pdf_2000_04',
           description: 'Contrato Beta (2/4)',
           contactName: 'Cliente Beta',
-          amount: 250,
+          amount: 2000.04,
           paymentDate: '2026-05-15',
         },
       ],
-      [candidatoBase],
-      { baixasParciaisExternas: baixasPrevias }
+      [candidatoBase]
     );
 
     const item = res.itens[0];
-    assert.equal(item.parentId, parentId);
-    assert.equal(item.snapshot?.saldoRestante, 600);
-    assert.equal(item.classificacao, 'BAIXA_PARCIAL');
-    assert.equal(item.acaoRecomendada, 'CRIAR_BAIXA_PARCIAL');
-    assert.equal(item.preSelecionar, true);
-  });
-
-  it('recalcula snapshot ao vivo via aplicarBaixaNoSnapshot e isola parentId', () => {
-    const snapInicial = calcularSnapshotTabelaFilha({
-      parentId,
-      valorPai: 1000,
-      baixas: baixasPrevias,
-    });
-    assert.equal(snapInicial.saldoRestante, 600);
-
-    // Baixa de outro parentId não pode contaminar este snapshot
-    const baixaOutroPai = criarBaixaParcialDoItem({
-      parentId: criarParentId('venda_beta', '2026-06'),
-      valor: 600,
-      dataPagamento: '2026-05-15',
-    });
-    const snapInalterado = aplicarBaixaNoSnapshot(snapInicial, baixaOutroPai);
-    assert.equal(snapInalterado.saldoRestante, 600);
-    assert.equal(snapInalterado.qtdBaixasFilhas, 1);
-
-    // Aplica R$ 250 -> saldo vai para R$ 350
-    const baixa250 = criarBaixaParcialDoItem({
-      id: 'bx_beta_2',
-      parentId,
-      valor: 250,
-      dataPagamento: '2026-05-15',
-    });
-    const snapApos250 = aplicarBaixaNoSnapshot(snapInicial, baixa250);
-    assert.equal(snapApos250.qtdBaixasFilhas, 2);
-    assert.equal(snapApos250.realizadoEfetivo, 650);
-    assert.equal(snapApos250.saldoRestante, 350);
-    assert.equal(snapApos250.quitado, false);
-
-    // Aplica R$ 350 -> saldo zera e quita
-    const baixa350 = criarBaixaParcialDoItem({
-      id: 'bx_beta_3',
-      parentId,
-      valor: 350,
-      dataPagamento: '2026-05-20',
-    });
-    const snapQuitado = aplicarBaixaNoSnapshot(snapApos250, baixa350);
-    assert.equal(snapQuitado.qtdBaixasFilhas, 3);
-    assert.equal(snapQuitado.realizadoEfetivo, 1000);
-    assert.equal(snapQuitado.saldoRestante, 0);
-    assert.equal(snapQuitado.quitado, true);
-  });
-
-  it('construirMapaTabelaFilha deduplica baixas por id entre JSONB e tabela externa e ordena cronologicamente', () => {
-    const venda = criarVendaParcelada4x();
-    const pid = criarParentId(venda.id, '2026-02');
-    const bx1: BaixaParcialParcela = {
-      id: 'bx_dup_1',
-      parentId: pid,
-      vendaId: venda.id,
-      mesChave: '2026-02',
-      valor: 300,
-      dataPagamento: '2026-02-15',
-      efetivado: true,
-      status: 'Paga',
-    };
-    const bx0: BaixaParcialParcela = {
-      id: 'bx_earlier',
-      parentId: pid,
-      vendaId: venda.id,
-      mesChave: '2026-02',
-      valor: 100,
-      dataPagamento: '2026-02-05',
-      efetivado: true,
-      status: 'Paga',
-    };
-    venda.projecaoMensal['2026-02'].baixasParciais = [bx1];
-
-    const mapa = construirMapaTabelaFilha([venda], [bx1, bx0]);
-    const snap = mapa.get(pid)!;
-    assert.equal(snap.qtdBaixasFilhas, 2);
-    assert.equal(snap.pagoNasFilhas, 400);
-    assert.equal(snap.saldoRestante, 600);
+    assert.equal(item.classificacao, 'BAIXA_TOTAL');
+    assert.equal(item.temDivergenciaValor, false);
+    assert.equal(res.resumo.comDivergenciaValor, 0);
     assert.deepEqual(
-      snap.filhas.map((f) => f.id),
-      ['bx_earlier', 'bx_dup_1']
+      obterSelecaoPadraoConciliacao(res.itens, { incluirDivergentesValor: false }),
+      ['pdf_2000_04']
     );
   });
 });
 
-describe('3. Detecção de duplicidade na tabela filha (tolerância R$ 0,05 e ±3 dias)', () => {
-  const parentId = criarParentId('venda_gamma', '2026-05');
-  const candidato: RegistroPaiCandidato = {
-    parentId,
-    vendaId: 'venda_gamma',
-    mesChave: '2026-05',
-    descricao: 'Contrato Gamma (1/3)',
-    cliente: 'Cliente Gamma',
-    valorPrevisto: 1000,
-    dataVencimento: '2026-05-10',
-    parcelaAtual: 1,
-    parcelaTotal: 3,
-    quitado: false,
-  };
+describe('3. Baixa Parcial do Relatório PDF (5 de 10 parcelas) e transição para Baixa Completa', () => {
+  it('transita de Pendente -> Baixa Parcial (ao baixar 5 de 10 parcelas) -> Baixa Completa (ao conciliar 10 de 10)', () => {
+    // Cria 10 candidatos (parcelas 1..10), mas apenas 5 serão identificadas inicialmente no PDF
+    const candidatosIniciais: RegistroPaiCandidato[] = [];
+    for (let i = 1; i <= 5; i++) {
+      candidatosIniciais.push({
+        parentId: criarParentId(`venda_ok_${i}`, '2026-05'),
+        vendaId: `venda_ok_${i}`,
+        mesChave: '2026-05',
+        contratoRef: `9000000${i}`,
+        descricao: `Cliente OK ${i} - 9000000${i}`,
+        cliente: `Cliente OK ${i}`,
+        valorPrevisto: 500,
+        dataVencimento: '2026-05-15',
+        parcelaAtual: 1,
+        parcelaTotal: 4,
+        quitado: false,
+      });
+    }
+    // Contrato com apenas 1/4 e 2/4 cadastradas (para gerar 2 CONFLITO_PARCELA quando PDF pedir 3/4 e 4/4)
+    candidatosIniciais.push(
+      {
+        parentId: criarParentId('venda_parcial_cad', '2026-01'),
+        vendaId: 'venda_parcial_cad',
+        mesChave: '2026-01',
+        contratoRef: '88888881',
+        descricao: 'Cliente Parcial - 88888881',
+        cliente: 'Cliente Parcial',
+        valorPrevisto: 500,
+        parcelaAtual: 1,
+        parcelaTotal: 4,
+        quitado: true,
+      },
+      {
+        parentId: criarParentId('venda_parcial_cad', '2026-02'),
+        vendaId: 'venda_parcial_cad',
+        mesChave: '2026-02',
+        contratoRef: '88888881',
+        descricao: 'Cliente Parcial - 88888881',
+        cliente: 'Cliente Parcial',
+        valorPrevisto: 500,
+        parcelaAtual: 2,
+        parcelaTotal: 4,
+        quitado: true,
+      }
+    );
 
-  const baixaExistente: BaixaParcialParcela = {
-    id: 'bx_gamma_1',
-    parentId,
-    vendaId: 'venda_gamma',
-    mesChave: '2026-05',
-    valor: 400,
-    dataPagamento: '2026-05-10',
-    efetivado: true,
-    status: 'Paga',
-  };
-
-  it('marca como JA_LIQUIDADO com duplicidadeFilha=true quando valor ±0,05 e data ±3 dias', () => {
-    const casosDuplicados = [
-      { id: 'exato', amount: 400.0, paymentDate: '2026-05-10' },
-      { id: 'limite_superior', amount: 400.05, paymentDate: '2026-05-13' },
-      { id: 'limite_inferior', amount: 399.95, paymentDate: '2026-05-07' },
+    // Relatório PDF com 10 linhas: 5 identificadas + 2 conflito de parcela + 3 sem vínculo
+    const itensPdf: ItemPdfEntrada[] = [
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        id: `pdf_ok_${idx + 1}`,
+        contractRef: `9000000${idx + 1}`,
+        description: `Cliente OK ${idx + 1} (1/4)`,
+        amount: 500,
+        paymentDate: '2026-05-20',
+      })),
+      {
+        id: 'pdf_conflito_1',
+        contractRef: '88888881',
+        description: 'Cliente Parcial (3/4)',
+        amount: 500,
+        paymentDate: '2026-05-20',
+      },
+      {
+        id: 'pdf_conflito_2',
+        contractRef: '88888881',
+        description: 'Cliente Parcial (4/4)',
+        amount: 500,
+        paymentDate: '2026-05-20',
+      },
+      {
+        id: 'pdf_sem_vinculo_1',
+        contractRef: '77777771',
+        description: 'Contrato Novo A (1/2)',
+        amount: 500,
+        paymentDate: '2026-05-20',
+      },
+      {
+        id: 'pdf_sem_vinculo_2',
+        contractRef: '77777772',
+        description: 'Contrato Novo B (1/2)',
+        amount: 500,
+        paymentDate: '2026-05-20',
+      },
+      {
+        id: 'pdf_sem_vinculo_3',
+        contractRef: '77777773',
+        description: 'Contrato Novo C (1/2)',
+        amount: 500,
+        paymentDate: '2026-05-20',
+      },
     ];
 
-    for (const caso of casosDuplicados) {
-      const res = conciliarItensPdfComCandidatos(
-        [
-          {
-            id: caso.id,
-            description: 'Contrato Gamma (1/3)',
-            contactName: 'Cliente Gamma',
-            amount: caso.amount,
-            paymentDate: caso.paymentDate,
-          },
-        ],
-        [candidato],
-        { baixasParciaisExternas: [baixaExistente] }
-      );
+    const concInicial = conciliarItensPdfComCandidatos(itensPdf, candidatosIniciais);
+    assert.equal(concInicial.itens.length, 10);
+    assert.equal(concInicial.selecaoPadraoIds.length, 5);
 
-      const item = res.itens[0];
-      assert.equal(item.classificacao, 'JA_LIQUIDADO', `Falhou para caso ${caso.id}`);
-      assert.equal(item.duplicidadeFilha, true, `duplicidadeFilha esperado true em ${caso.id}`);
-      assert.equal(item.baixaDuplicada?.id, 'bx_gamma_1');
-      assert.equal(item.acaoRecomendada, 'NENHUMA');
-      assert.equal(item.preSelecionar, false);
-      assert.deepEqual(res.selecaoPadraoIds, []);
-    }
-  });
+    // Passo A: Antes de confirmar qualquer parcela -> status Pendente
+    const statusAntes = calcularStatusRelatorioConciliacao(concInicial.itens);
+    assert.equal(statusAntes.totalItens, 10);
+    assert.equal(statusAntes.conciliados, 0);
+    assert.equal(statusAntes.emAberto, 10);
+    assert.equal(statusAntes.prontosParaBaixa, 5);
+    assert.equal(statusAntes.conflitoParcela, 2);
+    assert.equal(statusAntes.semVinculo, 3);
+    assert.equal(statusAntes.processado, false);
+    assert.equal(statusAntes.statusConciliacao, 'pendente');
+    assert.equal(statusAntes.rotuloStatus, 'Pendente');
 
-  it('NÃO marca duplicidade quando fora da tolerância de data (>3 dias) ou de valor (>R$ 0,05)', () => {
-    const resDataLonge = conciliarItensPdfComCandidatos(
-      [
-        {
-          id: 'data_longe',
-          description: 'Contrato Gamma (1/3)',
-          contactName: 'Cliente Gamma',
-          amount: 400.0,
-          paymentDate: '2026-05-14', // +4 dias
-        },
-      ],
-      [candidato],
-      { baixasParciaisExternas: [baixaExistente] }
+    // Passo B: Usuário baixa as 5 parcelas identificadas -> relatório fica em "Baixa Parcial"
+    const statusApos5 = calcularStatusRelatorioConciliacao(
+      concInicial.itens,
+      concInicial.selecaoPadraoIds
     );
-    assert.equal(resDataLonge.itens[0].duplicidadeFilha, false);
-    assert.equal(resDataLonge.itens[0].classificacao, 'BAIXA_PARCIAL');
+    assert.equal(statusApos5.totalItens, 10);
+    assert.equal(statusApos5.conciliados, 5);
+    assert.equal(statusApos5.emAberto, 5);
+    assert.equal(statusApos5.processado, false);
+    assert.equal(statusApos5.statusConciliacao, 'parcial');
+    assert.equal(statusApos5.rotuloStatus, 'Baixa Parcial');
 
-    const resValorLonge = conciliarItensPdfComCandidatos(
-      [
-        {
-          id: 'valor_longe',
-          description: 'Contrato Gamma (1/3)',
-          contactName: 'Cliente Gamma',
-          amount: 400.06, // +0.06
-          paymentDate: '2026-05-10',
-        },
-      ],
-      [candidato],
-      { baixasParciaisExternas: [baixaExistente] }
+    // Passo C: Ao reabrir o relatório (com as 5 primeiras já marcadas quitado=true e as 5 restantes agora cadastradas),
+    // concilia e baixa as 5 restantes -> relatório atinge "Baixa Completa"
+    const candidatosCompletos: RegistroPaiCandidato[] = [
+      ...candidatosIniciais.map((c) =>
+        c.vendaId.startsWith('venda_ok_') ? { ...c, quitado: true, recebida: true } : c
+      ),
+      {
+        parentId: criarParentId('venda_parcial_cad', '2026-03'),
+        vendaId: 'venda_parcial_cad',
+        mesChave: '2026-03',
+        contratoRef: '88888881',
+        descricao: 'Cliente Parcial - 88888881',
+        cliente: 'Cliente Parcial',
+        valorPrevisto: 500,
+        parcelaAtual: 3,
+        parcelaTotal: 4,
+        quitado: false,
+      },
+      {
+        parentId: criarParentId('venda_parcial_cad', '2026-04'),
+        vendaId: 'venda_parcial_cad',
+        mesChave: '2026-04',
+        contratoRef: '88888881',
+        descricao: 'Cliente Parcial - 88888881',
+        cliente: 'Cliente Parcial',
+        valorPrevisto: 500,
+        parcelaAtual: 4,
+        parcelaTotal: 4,
+        quitado: false,
+      },
+      {
+        parentId: criarParentId('venda_novo_a', '2026-05'),
+        vendaId: 'venda_novo_a',
+        mesChave: '2026-05',
+        contratoRef: '77777771',
+        descricao: 'Contrato Novo A - 77777771',
+        valorPrevisto: 500,
+        parcelaAtual: 1,
+        parcelaTotal: 2,
+        quitado: false,
+      },
+      {
+        parentId: criarParentId('venda_novo_b', '2026-05'),
+        vendaId: 'venda_novo_b',
+        mesChave: '2026-05',
+        contratoRef: '77777772',
+        descricao: 'Contrato Novo B - 77777772',
+        valorPrevisto: 500,
+        parcelaAtual: 1,
+        parcelaTotal: 2,
+        quitado: false,
+      },
+      {
+        parentId: criarParentId('venda_novo_c', '2026-05'),
+        vendaId: 'venda_novo_c',
+        mesChave: '2026-05',
+        contratoRef: '77777773',
+        descricao: 'Contrato Novo C - 77777773',
+        valorPrevisto: 500,
+        parcelaAtual: 1,
+        parcelaTotal: 2,
+        quitado: false,
+      },
+    ];
+
+    const concReaberta = conciliarItensPdfComCandidatos(itensPdf, candidatosCompletos);
+    // Ao reabrir antes do 2º clique: 5 já liquidadas + 5 prontas -> continua "Baixa Parcial"
+    const statusReaberto = calcularStatusRelatorioConciliacao(concReaberta.itens);
+    assert.equal(statusReaberto.conciliados, 5);
+    assert.equal(statusReaberto.prontosParaBaixa, 5);
+    assert.equal(statusReaberto.rotuloStatus, 'Baixa Parcial');
+    assert.equal(concReaberta.selecaoPadraoIds.length, 5);
+
+    // Confirma as 5 restantes -> "Baixa Completa" (100% conciliado)
+    const statusFinal = calcularStatusRelatorioConciliacao(
+      concReaberta.itens,
+      concReaberta.selecaoPadraoIds
     );
-    assert.equal(resValorLonge.itens[0].duplicidadeFilha, false);
-    assert.equal(resValorLonge.itens[0].classificacao, 'BAIXA_PARCIAL');
-
-    // Sem data no PDF não dispara falso positivo por padrão
-    const snap = calcularSnapshotTabelaFilha({
-      parentId,
-      valorPai: 1000,
-      baixas: [baixaExistente],
-    });
-    assert.equal(detectarDuplicidadeFilha(snap, 400, ''), null);
+    assert.equal(statusFinal.conciliados, 10);
+    assert.equal(statusFinal.emAberto, 0);
+    assert.equal(statusFinal.processado, true);
+    assert.equal(statusFinal.statusConciliacao, 'conciliado');
+    assert.equal(statusFinal.rotuloStatus, 'Baixa Completa');
   });
 });
 
@@ -600,7 +564,6 @@ describe('4. Conflito de parcela e proteção contra falso positivo (1/4 e 2/4 +
         parcelaTotal: 4,
         quitado: false,
       },
-      // Registro não parcelado com MESMO valor, MESMA data e até mesmo nome/cliente!
       {
         parentId: criarParentId('venda_avulsa_mesmo_nome', '2026-03'),
         vendaId: 'venda_avulsa_mesmo_nome',
@@ -693,7 +656,6 @@ describe('5. Parsing determinístico (parseInstallmentInfo e normalizeContractBa
       'Contrato P-100-200',
       'Contrato P-02/04',
       'Contrato P-2-4',
-      // Frações fora das regras 1 <= current <= total e 2 <= total <= 360
       'Contrato X 5/4',
       'Contrato X 0/4',
       'Contrato X 1/1',
@@ -702,7 +664,11 @@ describe('5. Parsing determinístico (parseInstallmentInfo e normalizeContractBa
 
     for (const texto of falsosPositivos) {
       const parsed = parseInstallmentInfo({ description: texto });
-      assert.equal(parsed, null, `NÃO deveria reconhecer parcela em "${texto}", mas obteve ${JSON.stringify(parsed)}`);
+      assert.equal(
+        parsed,
+        null,
+        `NÃO deveria reconhecer parcela em "${texto}", mas obteve ${JSON.stringify(parsed)}`
+      );
     }
 
     assert.equal(isValidInstallmentPair(2, 4), true);
@@ -710,7 +676,6 @@ describe('5. Parsing determinístico (parseInstallmentInfo e normalizeContractBa
     assert.equal(isValidInstallmentPair(1, 1), false);
     assert.equal(isValidInstallmentPair(1, 361), false);
 
-    // Texto com data E parcela real simultaneamente deve extrair apenas a parcela real
     const misto = parseInstallmentFromText('Contrato X venc 02/04 pago em 15/03/2026 Parcela 3/4');
     assert.ok(misto);
     assert.equal(misto.current, 3);
@@ -728,12 +693,11 @@ describe('5. Parsing determinístico (parseInstallmentInfo e normalizeContractBa
       normalizeContractBaseName('Contrato Águia - Parc. 2 de 4'),
       normalizeContractBaseName('Contrato Aguia P3/4')
     );
-    // Preserva código P-100-200
     assert.equal(normalizeContractBaseName('Contrato P-100-200'), 'contrato p 100 200');
   });
 });
 
-describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio mesmo parentId, vínculo manual e SQL', () => {
+describe('6. Extras críticos: sanitização, atribuição estritamente 1-para-1, bloqueio mesmo parentId e vínculo manual', () => {
   it('descarta itens com valor <= 0 ou malformados sem quebrar os itens válidos', () => {
     const rawItems: RawItemRelatorioPDF[] = [
       null as unknown as RawItemRelatorioPDF,
@@ -750,9 +714,9 @@ describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio me
       },
       {
         id: 'valido_2',
-        description: 'Contrato X (3/4) - pagamento parcial',
+        description: 'Contrato X (3/4)',
         contactName: 'Cliente X',
-        amount: 250,
+        amount: 600,
         paymentDate: '2026-05-10',
       },
     ];
@@ -763,9 +727,7 @@ describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio me
     assert.equal(itens[0].id, 'valido_1');
     assert.equal(itens[0].amount, 600);
     assert.equal(itens[1].id, 'valido_2');
-    assert.equal(itens[1].isPartialPayment, true);
 
-    // Via analisarTextoRelatorioPDF com mistura de linha negativa, zero e válida
     const texto = [
       'Relatório gerado em 10/05/2026',
       'Contrato Z (1/4) | Cliente Z | 10/05/2026 | R$ -100,00',
@@ -776,11 +738,9 @@ describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio me
     assert.equal(parsed.itens.length, 1);
     assert.equal(parsed.itensDescartados, 2);
     assert.equal(parsed.itens[0].amount, 500);
-    assert.equal(parsed.itens[0].installmentCurrent, 3);
-    assert.equal(parsed.itens[0].installmentTotal, 4);
   });
 
-  it('atribuição global 1-para-1 impede 2 linhas cheias no mesmo pai, mas permite baixas parciais cuja soma <= saldoRestante', () => {
+  it('atribuição global estritamente 1-para-1 impede 2 linhas do PDF no mesmo parentId (mesmo com valores menores)', () => {
     const parentId = criarParentId('venda_1to1', '2026-06');
     const cand: RegistroPaiCandidato = {
       parentId,
@@ -795,41 +755,30 @@ describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio me
       quitado: false,
     };
 
-    // Caso A: duas linhas de valor cheio R$ 1.000 -> apenas 1 reivindica o pai
-    const resCheias = conciliarItensPdfComCandidatos(
+    const resDuasLinhas = conciliarItensPdfComCandidatos(
       [
-        { id: 'c1', description: 'Contrato Omega (1/2)', contactName: 'Cliente Omega', amount: 1000, paymentDate: '2026-06-10' },
-        { id: 'c2', description: 'Contrato Omega (1/2)', contactName: 'Cliente Omega', amount: 1000, paymentDate: '2026-06-10' },
+        {
+          id: 'l1',
+          description: 'Contrato Omega (1/2)',
+          contactName: 'Cliente Omega',
+          amount: 400,
+          paymentDate: '2026-06-05',
+        },
+        {
+          id: 'l2',
+          description: 'Contrato Omega (1/2)',
+          contactName: 'Cliente Omega',
+          amount: 300,
+          paymentDate: '2026-06-10',
+        },
       ],
       [cand]
     );
-    const vinculadasCheias = resCheias.itens.filter((i) => i.parentId === parentId);
-    assert.equal(vinculadasCheias.length, 1);
-    assert.equal(resCheias.itens.filter((i) => i.classificacao === 'SEM_VINCULO').length, 1);
 
-    // Caso B: duas baixas parciais cuja soma (300 + 400 = 700) <= saldoRestante (1000) -> ambas vinculam
-    const resParciaisOk = conciliarItensPdfComCandidatos(
-      [
-        { id: 'p1', description: 'Contrato Omega (1/2)', contactName: 'Cliente Omega', amount: 300, paymentDate: '2026-06-05', isPartialPayment: true },
-        { id: 'p2', description: 'Contrato Omega (1/2)', contactName: 'Cliente Omega', amount: 400, paymentDate: '2026-06-10', isPartialPayment: true },
-      ],
-      [cand]
-    );
-    assert.equal(resParciaisOk.itens.filter((i) => i.parentId === parentId).length, 2);
-    assert.equal(resParciaisOk.itens[0].classificacao, 'BAIXA_PARCIAL');
-    assert.equal(resParciaisOk.itens[1].classificacao, 'BAIXA_PARCIAL');
-    // Seleção padrão evita colisão de parentId no mesmo clique!
-    assert.equal(resParciaisOk.selecaoPadraoIds.length, 1);
-
-    // Caso C: duas baixas parciais cuja soma (600 + 600 = 1200) > saldoRestante (1000) -> apenas 1 reivindica o pai
-    const resParciaisExcede = conciliarItensPdfComCandidatos(
-      [
-        { id: 'e1', description: 'Contrato Omega (1/2)', contactName: 'Cliente Omega', amount: 600, paymentDate: '2026-06-05', isPartialPayment: true },
-        { id: 'e2', description: 'Contrato Omega (1/2)', contactName: 'Cliente Omega', amount: 600, paymentDate: '2026-06-10', isPartialPayment: true },
-      ],
-      [cand]
-    );
-    assert.equal(resParciaisExcede.itens.filter((i) => i.parentId === parentId).length, 1);
+    const vinculadas = resDuasLinhas.itens.filter((i) => i.parentId === parentId);
+    assert.equal(vinculadas.length, 1);
+    assert.equal(vinculadas[0].classificacao, 'BAIXA_TOTAL');
+    assert.equal(resDuasLinhas.itens.filter((i) => i.classificacao === 'SEM_VINCULO').length, 1);
   });
 
   it('bloqueia confirmação simultânea no mesmo parentId, mas libera 2/4 e 3/4 juntos', () => {
@@ -853,7 +802,7 @@ describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio me
     assert.equal(liberado.mensagemErro, null);
   });
 
-  it('suporta vínculo manual por parentId e recalcula classificação e seleção padrão', () => {
+  it('suporta vínculo manual por parentId e recalcula classificação e divergência de valor', () => {
     const pidAlvo = criarParentId('venda_manual', '2026-07');
     const candidatos: RegistroPaiCandidato[] = [
       {
@@ -871,43 +820,36 @@ describe('6. Extras críticos: sanitização, atribuição 1-para-1, bloqueio me
     ];
 
     const resSemManual = conciliarItensPdfComCandidatos(
-      [{ id: 'sem_match', description: 'Lançamento Genérico Desconhecido', amount: 300, paymentDate: '2026-07-10' }],
+      [
+        {
+          id: 'sem_match',
+          description: 'Lançamento Genérico Desconhecido',
+          amount: 800,
+          paymentDate: '2026-07-10',
+        },
+      ],
       candidatos
     );
     assert.equal(resSemManual.itens[0].classificacao, 'SEM_VINCULO');
     assert.deepEqual(obterSelecaoPadraoConciliacao(resSemManual.itens), []);
 
     const resComManual = conciliarItensPdfComCandidatos(
-      [{ id: 'sem_match', description: 'Lançamento Genérico Desconhecido', amount: 300, paymentDate: '2026-07-10' }],
+      [
+        {
+          id: 'sem_match',
+          description: 'Lançamento Genérico Desconhecido',
+          amount: 800,
+          paymentDate: '2026-07-10',
+        },
+      ],
       candidatos,
       { vinculosManuais: { sem_match: pidAlvo } }
     );
     assert.equal(resComManual.itens[0].vinculoManual, true);
     assert.equal(resComManual.itens[0].parentId, pidAlvo);
-    assert.equal(resComManual.itens[0].classificacao, 'BAIXA_PARCIAL');
-    assert.equal(resComManual.itens[0].acaoRecomendada, 'CRIAR_BAIXA_PARCIAL');
+    assert.equal(resComManual.itens[0].classificacao, 'BAIXA_TOTAL');
+    assert.equal(resComManual.itens[0].acaoRecomendada, 'QUITAR_PARCELA');
+    assert.equal(resComManual.itens[0].temDivergenciaValor, false);
     assert.deepEqual(obterSelecaoPadraoConciliacao(resComManual.itens), ['sem_match']);
-  });
-
-  it('valida diretrizes obrigatórias do SQL supabase/migrations/20261224_parcela_baixas_parciais.sql', () => {
-    const sqlPath = path.resolve(
-      process.cwd(),
-      'supabase',
-      'migrations',
-      '20261224_parcela_baixas_parciais.sql'
-    );
-    assert.equal(fs.existsSync(sqlPath), true, 'Arquivo de migration SQL deve existir');
-    const sql = fs.readFileSync(sqlPath, 'utf-8');
-
-    assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.parcela_baixas_parciais/i);
-    assert.match(sql, /ALTER TABLE public\.parcela_baixas_parciais ENABLE ROW LEVEL SECURITY;/i);
-    assert.match(sql, /GRANT SELECT ON public\.parcela_baixas_parciais TO anon;/i);
-    assert.match(
-      sql,
-      /GRANT SELECT,\s*INSERT,\s*UPDATE,\s*DELETE ON public\.parcela_baixas_parciais TO authenticated;/i
-    );
-    assert.match(sql, /GRANT ALL ON public\.parcela_baixas_parciais TO service_role;/i);
-    assert.match(sql, /ON public\.parcela_baixas_parciais\s*\(\s*parent_id,\s*data_pagamento\s*\)/i);
-    assert.match(sql, /ON public\.parcela_baixas_parciais\s*\(\s*venda_id,\s*mes_chave\s*\)/i);
   });
 });

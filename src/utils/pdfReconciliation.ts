@@ -1,7 +1,7 @@
 import type {
-  BaixaParcialParcela,
   LancamentoVenda,
   MesProjecao,
+  RelatorioComissaoStatusConciliacao,
   StatusParcela,
 } from '../types/index.ts';
 import {
@@ -16,7 +16,6 @@ import type { ItemRelatorioPDF } from './pdfParser.ts';
 // ──────────────────────────────────────────────────────────────────────────────
 
 export const TOLERANCIA_VALOR_PADRAO = 0.05;
-export const TOLERANCIA_DIAS_DUPLICIDADE_PADRAO = 3;
 export const SCORE_MINIMO_MATCH_PADRAO = 60;
 
 const DESCRICOES_GENERICAS = new Set([
@@ -30,11 +29,16 @@ const DESCRICOES_GENERICAS = new Set([
   'parcela',
   'mensalidade',
   'baixa',
-  'baixa parcial',
-  'pagamento parcial',
 ]);
 
-const STATUS_BAIXA_INATIVOS = new Set(['estornada', 'cancelada', 'pendente']);
+const STATUS_CANDIDATO_LIQUIDADOS = new Set([
+  'quitado',
+  'quitada',
+  'liquidado',
+  'liquidada',
+  'recebido',
+  'recebida',
+]);
 
 export const round2 = (value: number): number =>
   Math.round((value + Number.EPSILON) * 100) / 100;
@@ -78,11 +82,9 @@ function extrairCodigoContratoEstrito(codigo?: string | null): string {
   if (!codigo) return '';
   const limpo = codigo.trim();
   if (!limpo) return '';
-  // Rejeita datas ou frações puras de parcela
   if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(limpo)) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(limpo)) return '';
-  // Aceita apenas códigos numéricos ou com prefixo curto (PAC, CTR, CONT, COD)
-  if (!/^(?:(?:pac|ctr|cont|cod|contrato)\s*[:#\-]?\s*)?\d[\d.\-\s]{3,}$/i.test(limpo)) {
+  if (!/^(?:(?:pac|ctr|cont|cod|contrato)\s*[:#-]?\s*)?\d[\d.\-\s]{3,}$/i.test(limpo)) {
     return '';
   }
   const digitos = limpo.replace(/\D/g, '').replace(/^0+/, '');
@@ -117,75 +119,6 @@ export const calcularDiferencaDias = (
 };
 
 /**
- * Verifica se uma baixa filha é efetivada/paga e deve compor o valor realizado da parcela pai.
- */
-export const isBaixaFilhaEfetivada = (baixa: BaixaParcialParcela): boolean => {
-  if (!baixa || typeof baixa !== 'object') return false;
-  if (baixa.efetivado === false) return false;
-  if (!Number.isFinite(baixa.valor) || baixa.valor <= 0) return false;
-  const statusNorm = String(baixa.status || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-  if (statusNorm && STATUS_BAIXA_INATIVOS.has(statusNorm)) {
-    return false;
-  }
-  return true;
-};
-
-/**
- * Ordena baixas filhas cronologicamente por `dataPagamento` ascendente,
- * com desempate determinístico por `createdAt` e `id`.
- */
-export const ordenarBaixasFilhas = (
-  baixas: BaixaParcialParcela[]
-): BaixaParcialParcela[] => {
-  return [...baixas].sort((a, b) => {
-    const dataA = extrairDataISOPura(a.dataPagamento) || a.dataPagamento || '';
-    const dataB = extrairDataISOPura(b.dataPagamento) || b.dataPagamento || '';
-    const cmpData = dataA.localeCompare(dataB);
-    if (cmpData !== 0) return cmpData;
-
-    const createdA = a.createdAt || '';
-    const createdB = b.createdAt || '';
-    const cmpCreated = createdA.localeCompare(createdB);
-    if (cmpCreated !== 0) return cmpCreated;
-
-    return (a.id || '').localeCompare(b.id || '');
-  });
-};
-
-function resolverParentIdBaixa(baixa: BaixaParcialParcela): string {
-  if (baixa.parentId && baixa.parentId.trim()) return baixa.parentId.trim();
-  if (baixa.vendaId && baixa.mesChave) {
-    return criarParentId(baixa.vendaId, baixa.mesChave);
-  }
-  return '';
-}
-
-function deduplicarBaixasPorId(
-  listas: Array<BaixaParcialParcela[] | undefined>
-): BaixaParcialParcela[] {
-  const porId = new Map<string, BaixaParcialParcela>();
-  let fallbackCounter = 0;
-
-  for (const lista of listas) {
-    if (!Array.isArray(lista)) continue;
-    for (const baixa of lista) {
-      if (!baixa || typeof baixa !== 'object') continue;
-      const key =
-        baixa.id && String(baixa.id).trim()
-          ? String(baixa.id).trim()
-          : `sem_id_${++fallbackCounter}_${resolverParentIdBaixa(baixa)}_${baixa.valor}_${baixa.dataPagamento}`;
-      porId.set(key, baixa);
-    }
-  }
-
-  return Array.from(porId.values());
-}
-
-/**
  * Formata rótulo humano da parcela (ex.: "2/4" ou "Parcela 2").
  */
 export const formatarLabelParcela = (
@@ -196,7 +129,11 @@ export const formatarLabelParcela = (
     if (info.total !== undefined) return `${info.current}/${info.total}`;
     return `Parcela ${info.current}`;
   }
-  if (typeof fallbackParcela === 'number' && Number.isInteger(fallbackParcela) && fallbackParcela > 0) {
+  if (
+    typeof fallbackParcela === 'number' &&
+    Number.isInteger(fallbackParcela) &&
+    fallbackParcela > 0
+  ) {
     return `Parcela ${fallbackParcela}`;
   }
   return '';
@@ -224,33 +161,8 @@ function ordenarParcelasExistentes(parcelas: string[]): string[] {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Tipos públicos do motor de tabela filha e conciliação
+// Tipos públicos do motor de cruzamento de parcelas e status do relatório
 // ──────────────────────────────────────────────────────────────────────────────
-
-export interface SnapshotTabelaFilha {
-  parentId: string;
-  vendaId: string;
-  mesChave: string;
-  valorPai: number;
-  filhas: BaixaParcialParcela[];
-  todasFilhas: BaixaParcialParcela[];
-  qtdBaixasFilhas: number;
-  pagoNasFilhas: number;
-  realizadoEfetivo: number;
-  saldoRestante: number;
-  quitado: boolean;
-}
-
-export interface OpcoesMapaTabelaFilha {
-  vendasEspelhoPorOrigemId?: Map<string, LancamentoVenda[]>;
-  obterValorPai?: (
-    venda: LancamentoVenda,
-    mesChave: string,
-    celula: MesProjecao,
-    comissaoEspelho: number
-  ) => number;
-  toleranciaValor?: number;
-}
 
 export interface RegistroPaiCandidato {
   parentId: string;
@@ -268,9 +180,9 @@ export interface RegistroPaiCandidato {
   parcelaTotal?: number | null;
   parcelaRaw?: string | null;
   quitado?: boolean;
+  recebida?: boolean;
   cancelado?: boolean;
   statusParcela?: StatusParcela | string;
-  baixasParciais?: BaixaParcialParcela[];
   empresaId?: string;
   vendedorNome?: string;
   venda?: LancamentoVenda;
@@ -310,34 +222,38 @@ export type ItemPdfEntrada =
 
 export type ClassificacaoCruzamento =
   | 'BAIXA_TOTAL'
-  | 'BAIXA_PARCIAL'
   | 'JA_LIQUIDADO'
   | 'CONFLITO_PARCELA'
   | 'SEM_VINCULO';
 
-export type AcaoConciliacao =
-  | 'QUITAR_PARCELA'
-  | 'CRIAR_BAIXA_PARCIAL'
-  | 'NENHUMA';
+export type AcaoConciliacao = 'QUITAR_PARCELA' | 'NENHUMA';
+
+export interface OpcoesGerarCandidatos {
+  vendasEspelhoPorOrigemId?: Map<string, LancamentoVenda[]>;
+  obterValorPai?: (
+    venda: LancamentoVenda,
+    mesChave: string,
+    celula: MesProjecao,
+    comissaoEspelho: number
+  ) => number;
+}
 
 export interface OpcoesConciliacaoPdf {
-  baixasParciaisExternas?: BaixaParcialParcela[];
   vinculosManuais?: Record<string, string>; // itemPdf.id -> parentId (preferencial) ou vendaId (legado)
   toleranciaValor?: number;
-  toleranciaDiasDuplicidade?: number;
   scoreMinimoMatch?: number;
   evitarColisaoNaSelecaoPadrao?: boolean;
 }
 
-export interface OpcoesConciliacaoVendas extends OpcoesConciliacaoPdf {
-  vendasEspelhoPorOrigemId?: Map<string, LancamentoVenda[]>;
-  obterValorPai?: OpcoesMapaTabelaFilha['obterValorPai'];
-}
+export interface OpcoesConciliacaoVendas extends OpcoesConciliacaoPdf, OpcoesGerarCandidatos {}
 
 export interface ResultadoItemCruzamento {
   itemId: string;
   itemPdf: ItemPdfEntrada;
   valorPdf: number;
+  valorPrevistoSistema: number;
+  diferencaValor: number;
+  temDivergenciaValor: boolean;
   dataPdfISO: string;
   parcelaPdf: InstallmentInfo | null;
   parcelaLabel: string;
@@ -350,9 +266,6 @@ export interface ResultadoItemCruzamento {
   vendaEncontrada: LancamentoVenda | null;
   vendaSugerida: LancamentoVenda | null;
   vinculoManual: boolean;
-  snapshot: SnapshotTabelaFilha | null;
-  duplicidadeFilha: boolean;
-  baixaDuplicada: BaixaParcialParcela | null;
   parcelasExistentes: string[];
   score: number;
   motivo: string;
@@ -361,17 +274,15 @@ export interface ResultadoItemCruzamento {
 
 export interface ResultadoConciliacaoPdf {
   itens: ResultadoItemCruzamento[];
-  mapaSnapshots: Map<string, SnapshotTabelaFilha>;
   candidatos: RegistroPaiCandidato[];
   selecaoPadraoIds: string[];
   resumo: {
     total: number;
     baixaTotal: number;
-    baixaParcial: number;
     jaLiquidado: number;
-    duplicidadesFilha: number;
     conflitoParcela: number;
     semVinculo: number;
+    comDivergenciaValor: number;
   };
 }
 
@@ -389,8 +300,22 @@ export interface ResultadoValidacaoSelecao {
   mensagemErro: string | null;
 }
 
+export type RotuloStatusBaixaRelatorio = 'Pendente' | 'Baixa Parcial' | 'Baixa Completa';
+
+export interface ResumoStatusBaixaRelatorio {
+  totalItens: number;
+  conciliados: number;
+  emAberto: number;
+  prontosParaBaixa: number;
+  semVinculo: number;
+  conflitoParcela: number;
+  processado: boolean;
+  statusConciliacao: Extract<RelatorioComissaoStatusConciliacao, 'pendente' | 'parcial' | 'conciliado'>;
+  rotuloStatus: RotuloStatusBaixaRelatorio;
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
-// 1. Snapshot e Leitura da Tabela Filha (estritamente por parentId)
+// 1. Conversão de LancamentoVenda[] -> RegistroPaiCandidato[]
 // ──────────────────────────────────────────────────────────────────────────────
 
 function indexarEspelhosPorOrigem(
@@ -408,243 +333,18 @@ function indexarEspelhosPorOrigem(
   return mapa;
 }
 
-function indexarBaixasPorParentId(
-  baixas?: BaixaParcialParcela[]
-): Map<string, BaixaParcialParcela[]> {
-  const mapa = new Map<string, BaixaParcialParcela[]>();
-  if (!Array.isArray(baixas)) return mapa;
-  for (const b of baixas) {
-    if (!b || typeof b !== 'object') continue;
-    const pid = resolverParentIdBaixa(b);
-    if (!pid) continue;
-    const lista = mapa.get(pid) || [];
-    lista.push(b);
-    mapa.set(pid, lista);
+export function isCandidatoQuitado(cand: RegistroPaiCandidato): boolean {
+  if (cand.quitado === true || cand.recebida === true) return true;
+  if (cand.statusParcela) {
+    const norm = String(cand.statusParcela)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+    if (STATUS_CANDIDATO_LIQUIDADOS.has(norm)) return true;
   }
-  return mapa;
+  return false;
 }
-
-/**
- * Calcula o snapshot da tabela filha para um único `parentId`, filtrando estritamente
- * apenas baixas que pertençam exatamente a esse `parentId`.
- */
-export function calcularSnapshotTabelaFilha(params: {
-  parentId: string;
-  vendaId?: string;
-  mesChave?: string;
-  valorPai: number;
-  paiQuitado?: boolean;
-  baixas?: BaixaParcialParcela[];
-  toleranciaValor?: number;
-}): SnapshotTabelaFilha {
-  const tolerancia = params.toleranciaValor ?? TOLERANCIA_VALOR_PADRAO;
-  const parsed = parseParentId(params.parentId);
-  const vendaId = params.vendaId ?? parsed?.vendaId ?? '';
-  const mesChave = params.mesChave ?? parsed?.mesChave ?? '';
-  const valorPai = round2(Math.max(0, Number.isFinite(params.valorPai) ? params.valorPai : 0));
-  const paiQuitado = Boolean(params.paiQuitado);
-
-  // Isolamento estrito por parentId: nunca agrega filhas de outro parentId
-  const baixasDoPai = (params.baixas || []).filter(
-    (b) => resolverParentIdBaixa(b) === params.parentId
-  );
-
-  const todasFilhas = ordenarBaixasFilhas(deduplicarBaixasPorId([baixasDoPai]));
-  const filhas = todasFilhas.filter(isBaixaFilhaEfetivada);
-  const pagoNasFilhas = round2(filhas.reduce((acc, f) => acc + round2(f.valor), 0));
-
-  const realizadoEfetivo =
-    filhas.length > 0 ? pagoNasFilhas : paiQuitado ? valorPai : 0;
-
-  const saldoRestante = Math.max(0, round2(valorPai - realizadoEfetivo));
-  const quitado =
-    valorPai > 0
-      ? saldoRestante <= tolerancia || (filhas.length === 0 && paiQuitado)
-      : paiQuitado;
-
-  return {
-    parentId: params.parentId,
-    vendaId,
-    mesChave,
-    valorPai,
-    filhas,
-    todasFilhas,
-    qtdBaixasFilhas: filhas.length,
-    pagoNasFilhas,
-    realizadoEfetivo,
-    saldoRestante,
-    quitado,
-  };
-}
-
-/**
- * Constrói o mapa completo de snapshots da tabela filha indexado estritamente por
- * `parentId = "${venda.id}::${mesChave}"`, combinando `parcela_baixas_parciais` (externas)
- * e `mesProjecao.baixasParciais` (deduplicadas por `id`).
- */
-export function construirMapaTabelaFilha(
-  vendas: LancamentoVenda[],
-  baixasParciaisExternas?: BaixaParcialParcela[],
-  opcoes?: OpcoesMapaTabelaFilha
-): Map<string, SnapshotTabelaFilha> {
-  const mapa = new Map<string, SnapshotTabelaFilha>();
-  if (!Array.isArray(vendas)) return mapa;
-
-  const espelhosPorOrigem = indexarEspelhosPorOrigem(vendas, opcoes?.vendasEspelhoPorOrigemId);
-  const externasPorParentId = indexarBaixasPorParentId(baixasParciaisExternas);
-  const tolerancia = opcoes?.toleranciaValor ?? TOLERANCIA_VALOR_PADRAO;
-
-  for (const venda of vendas) {
-    if (!venda || !venda.id || venda.isVendaEspelho) continue;
-    const projecao = venda.projecaoMensal || {};
-    const espelhos = espelhosPorOrigem.get(venda.id) || [];
-
-    for (const [mesChave, celula] of Object.entries(projecao)) {
-      if (!celula) continue;
-      const parentId = criarParentId(venda.id, mesChave);
-      const comissaoEspelho = round2(
-        espelhos.reduce(
-          (acc, esp) => acc + (esp.projecaoMensal?.[mesChave]?.comissaoGerada || 0),
-          0
-        )
-      );
-
-      const valorPai = opcoes?.obterValorPai
-        ? opcoes.obterValorPai(venda, mesChave, celula, comissaoEspelho)
-        : round2((celula.comissaoGerada || 0) + comissaoEspelho);
-
-      const combinadas = deduplicarBaixasPorId([
-        celula.baixasParciais,
-        externasPorParentId.get(parentId),
-      ]);
-
-      const snapshot = calcularSnapshotTabelaFilha({
-        parentId,
-        vendaId: venda.id,
-        mesChave,
-        valorPai,
-        paiQuitado: Boolean(celula.recebida),
-        baixas: combinadas,
-        toleranciaValor: tolerancia,
-      });
-
-      mapa.set(parentId, snapshot);
-    }
-  }
-
-  return mapa;
-}
-
-/**
- * Constrói o mapa de snapshots da tabela filha a partir de candidatos normalizados
- * (`RegistroPaiCandidato[]`) e baixas externas opcionais.
- */
-export function construirMapaTabelaFilhaCandidatos(
-  candidatos: RegistroPaiCandidato[],
-  baixasParciaisExternas?: BaixaParcialParcela[],
-  toleranciaValor: number = TOLERANCIA_VALOR_PADRAO
-): Map<string, SnapshotTabelaFilha> {
-  const mapa = new Map<string, SnapshotTabelaFilha>();
-  const externasPorParentId = indexarBaixasPorParentId(baixasParciaisExternas);
-
-  for (const cand of candidatos) {
-    if (!cand || !cand.parentId) continue;
-    const combinadas = deduplicarBaixasPorId([
-      cand.baixasParciais,
-      externasPorParentId.get(cand.parentId),
-    ]);
-    const snapshot = calcularSnapshotTabelaFilha({
-      parentId: cand.parentId,
-      vendaId: cand.vendaId,
-      mesChave: cand.mesChave,
-      valorPai: cand.valorPrevisto,
-      paiQuitado: Boolean(cand.quitado),
-      baixas: combinadas,
-      toleranciaValor,
-    });
-    mapa.set(cand.parentId, snapshot);
-  }
-
-  return mapa;
-}
-
-/**
- * Aplica uma nova baixa filha em memória a um snapshot existente (recálculo ao vivo),
- * respeitando estritamente o `parentId`.
- */
-export function aplicarBaixaNoSnapshot(
-  snapshot: SnapshotTabelaFilha,
-  novaBaixa: BaixaParcialParcela,
-  toleranciaValor: number = TOLERANCIA_VALOR_PADRAO
-): SnapshotTabelaFilha {
-  if (resolverParentIdBaixa(novaBaixa) !== snapshot.parentId) {
-    return snapshot;
-  }
-  return calcularSnapshotTabelaFilha({
-    parentId: snapshot.parentId,
-    vendaId: snapshot.vendaId,
-    mesChave: snapshot.mesChave,
-    valorPai: snapshot.valorPai,
-    paiQuitado: snapshot.filhas.length === 0 ? snapshot.quitado : false,
-    baixas: [...snapshot.todasFilhas, novaBaixa],
-    toleranciaValor,
-  });
-}
-
-/**
- * Detecta duplicidade na tabela filha: retorna a baixa filha efetivada cujo valor
- * coincide com `valorPdf` (tolerância ±R$ 0,05) e cuja `dataPagamento` esteja dentro
- * de ±3 dias de `dataPdfISO` (quando ambas as datas existem).
- * Se não houver data no PDF, não dispara falso positivo de data (salvo `permitirSemData: true`).
- */
-export function detectarDuplicidadeFilha(
-  snapshot: SnapshotTabelaFilha | null | undefined,
-  valorPdf: number,
-  dataPdfISO?: string | null,
-  opcoes?: {
-    toleranciaValor?: number;
-    toleranciaDias?: number;
-    permitirSemData?: boolean;
-  }
-): BaixaParcialParcela | null {
-  if (!snapshot || snapshot.filhas.length === 0) return null;
-  if (!Number.isFinite(valorPdf) || valorPdf <= 0) return null;
-
-  const tolValor = opcoes?.toleranciaValor ?? TOLERANCIA_VALOR_PADRAO;
-  const tolDias = opcoes?.toleranciaDias ?? TOLERANCIA_DIAS_DUPLICIDADE_PADRAO;
-  const dataPdfLimpa = extrairDataISOPura(dataPdfISO);
-
-  let melhorMatch: { baixa: BaixaParcialParcela; diffDias: number; diffValor: number } | null = null;
-
-  for (const filha of snapshot.filhas) {
-    const diffValor = Math.abs(round2(filha.valor) - round2(valorPdf));
-    if (diffValor > tolValor + 1e-9) continue;
-
-    const dataFilhaLimpa = extrairDataISOPura(filha.dataPagamento);
-
-    if (dataPdfLimpa && dataFilhaLimpa) {
-      const diffDias = calcularDiferencaDias(dataFilhaLimpa, dataPdfLimpa);
-      if (diffDias === null || diffDias > tolDias) continue;
-      if (
-        !melhorMatch ||
-        diffDias < melhorMatch.diffDias ||
-        (diffDias === melhorMatch.diffDias && diffValor < melhorMatch.diffValor)
-      ) {
-        melhorMatch = { baixa: filha, diffDias, diffValor };
-      }
-    } else if (opcoes?.permitirSemData) {
-      if (!melhorMatch || diffValor < melhorMatch.diffValor) {
-        melhorMatch = { baixa: filha, diffDias: 0, diffValor };
-      }
-    }
-  }
-
-  return melhorMatch ? melhorMatch.baixa : null;
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// 2. Conversão de LancamentoVenda[] -> RegistroPaiCandidato[]
-// ──────────────────────────────────────────────────────────────────────────────
 
 /**
  * Converte as parcelas ativas de `LancamentoVenda[]` em `RegistroPaiCandidato[]`,
@@ -653,16 +353,11 @@ export function detectarDuplicidadeFilha(
  */
 export function gerarCandidatosDeVendas(
   vendas: LancamentoVenda[],
-  baixasParciaisExternas?: BaixaParcialParcela[],
-  opcoes?: {
-    vendasEspelhoPorOrigemId?: Map<string, LancamentoVenda[]>;
-    obterValorPai?: OpcoesMapaTabelaFilha['obterValorPai'];
-  }
+  opcoes?: OpcoesGerarCandidatos
 ): RegistroPaiCandidato[] {
   if (!Array.isArray(vendas)) return [];
 
   const espelhosPorOrigem = indexarEspelhosPorOrigem(vendas, opcoes?.vendasEspelhoPorOrigemId);
-  const externasPorParentId = indexarBaixasPorParentId(baixasParciaisExternas);
   const candidatos: RegistroPaiCandidato[] = [];
 
   for (const venda of vendas) {
@@ -693,7 +388,9 @@ export function gerarCandidatosDeVendas(
       const parentId = criarParentId(venda.id, mesChave);
       const parcelaAtual = idx + 1;
       const parcelaTotal = totalDeclarado;
-      const parcelaRaw = parcelaTotal ? `${parcelaAtual}/${parcelaTotal}` : `Parcela ${parcelaAtual}`;
+      const parcelaRaw = parcelaTotal
+        ? `${parcelaAtual}/${parcelaTotal}`
+        : `Parcela ${parcelaAtual}`;
 
       const comissaoFilhaSistema = round2(celula.comissaoGerada || 0);
       const comissaoEspelhoSistema = round2(
@@ -707,11 +404,6 @@ export function gerarCandidatosDeVendas(
         ? opcoes.obterValorPai(venda, mesChave, celula, comissaoEspelhoSistema)
         : round2(comissaoFilhaSistema + comissaoEspelhoSistema);
 
-      const baixasCombinadas = deduplicarBaixasPorId([
-        celula.baixasParciais,
-        externasPorParentId.get(parentId),
-      ]);
-
       const cancelado =
         venda.statusCliente === 'Cancelado' ||
         celula.status === 'Cancelada' ||
@@ -720,6 +412,8 @@ export function gerarCandidatosDeVendas(
       const descricaoBase = venda.pac
         ? `${venda.cliente} - ${venda.pac}`
         : venda.cliente || venda.id;
+
+      const jaRecebida = Boolean(celula.recebida);
 
       candidatos.push({
         parentId,
@@ -736,10 +430,10 @@ export function gerarCandidatosDeVendas(
         parcelaAtual,
         parcelaTotal,
         parcelaRaw,
-        quitado: Boolean(celula.recebida),
+        quitado: jaRecebida,
+        recebida: jaRecebida,
         cancelado,
         statusParcela: celula.status,
-        baixasParciais: baixasCombinadas,
         empresaId: venda.empresaId,
         vendedorNome: venda.vendedorNome,
         venda,
@@ -757,7 +451,7 @@ export function gerarCandidatosDeVendas(
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// 3. Motor de Cruzamento (Regra Rígida de Parcela + Atribuição Global 1-para-1)
+// 2. Motor de Cruzamento (Regra Rígida de Parcela + Atribuição Global 1-para-1)
 // ──────────────────────────────────────────────────────────────────────────────
 
 interface ItemPdfNormalizado {
@@ -777,13 +471,12 @@ interface ItemPdfNormalizado {
   codigoContratoPdf: string;
   clienteNormPdf: string;
   parcelaPdf: InstallmentInfo | null;
-  isPartialPayment: boolean;
 }
 
 interface CandidatoNormalizado {
   index: number;
   cand: RegistroPaiCandidato;
-  snapshot: SnapshotTabelaFilha;
+  quitado: boolean;
   nomeBaseCand: string;
   contratoNomeBaseCand: string;
   codigoContratoCand: string;
@@ -799,9 +492,6 @@ interface ArestaCruzamento {
   parcelaExata: boolean;
   diffValor: number;
   diffDias: number;
-  isDuplicidade: boolean;
-  valorPdf: number;
-  isPartialPayment: boolean;
 }
 
 function isDescricaoGenerica(nomeBase: string): boolean {
@@ -826,7 +516,6 @@ function calcularSimilaridadeTokens(a: string, b: string): number {
   const uniao = new Set([...setA, ...setB]).size;
   const jaccard = uniao > 0 ? intersecao / uniao : 0;
 
-  // Verifica contenção completa dos tokens do menor texto quando há >= 2 tokens
   const menor = setA.size <= setB.size ? setA : setB;
   const maior = setA.size <= setB.size ? setB : setA;
   if (menor.size >= 2 && intersecao === menor.size && maior.size >= menor.size) {
@@ -894,15 +583,10 @@ function normalizarItemPdf(raw: ItemPdfEntrada, index: number): ItemPdfNormaliza
     codigoContratoPdf: extrairCodigoContratoEstrito(contratoPdf),
     clienteNormPdf: normalizeContractBaseName(clientePdf),
     parcelaPdf,
-    isPartialPayment: Boolean(raw.isPartialPayment),
   };
 }
 
-function normalizarCandidato(
-  cand: RegistroPaiCandidato,
-  snapshot: SnapshotTabelaFilha,
-  index: number
-): CandidatoNormalizado {
+function normalizarCandidato(cand: RegistroPaiCandidato, index: number): CandidatoNormalizado {
   const parcelaCand = parseInstallmentInfo({
     installmentCurrent: cand.parcelaAtual,
     installmentTotal: cand.parcelaTotal,
@@ -914,7 +598,7 @@ function normalizarCandidato(
   return {
     index,
     cand,
-    snapshot,
+    quitado: isCandidatoQuitado(cand),
     nomeBaseCand: normalizeContractBaseName(cand.descricao),
     contratoNomeBaseCand: normalizeContractBaseName(cand.contratoRef),
     codigoContratoCand: extrairCodigoContratoEstrito(cand.contratoRef),
@@ -974,12 +658,10 @@ function avaliarIdentidadeContrato(
 
   const mesmoContratoPorNomeBase = melhorSimNome >= 0.65;
 
-  // Similaridade de cliente/contato
   let simCliente = 0;
   if (item.clienteNormPdf && cand.clienteNormCand) {
     simCliente = calcularSimilaridadeTokens(item.clienteNormPdf, cand.clienteNormCand);
   } else if (!item.clienteNormPdf && cand.clienteNormCand && nomesPdf.length > 0) {
-    // Em relatórios genéricos o nome do cliente pode vir embutido na descrição
     for (const np of nomesPdf) {
       if (np.includes(cand.clienteNormCand) && cand.clienteNormCand.length >= 4) {
         simCliente = Math.max(simCliente, 0.75);
@@ -987,7 +669,6 @@ function avaliarIdentidadeContrato(
     }
   }
 
-  // Se ambos possuem cliente preenchido e totalmente divergentes, evita falso match por nome genérico
   const clientesConflitantes = Boolean(
     item.clienteNormPdf &&
       cand.clienteNormCand &&
@@ -1065,10 +746,16 @@ function buscarVendaSugerida(
     const bateValor = Math.abs((v.valorVenda || 0) - valorAlvo) < 1;
     if (!bateValor) continue;
 
-    const diffDias = calcularDiferencaDias(v.dataVenda, item.dataVendaPdfISO || item.dataPdfISO);
+    const diffDias = calcularDiferencaDias(
+      v.dataVenda,
+      item.dataVendaPdfISO || item.dataPdfISO
+    );
     const codPdfNorm = normalizarCodigoContrato(item.contratoPdf);
     const prefixoComum = Boolean(
-      pacNorm && codPdfNorm && pacNorm.length >= 7 && pacNorm.slice(0, 7) === codPdfNorm.slice(0, 7)
+      pacNorm &&
+        codPdfNorm &&
+        pacNorm.length >= 7 &&
+        pacNorm.slice(0, 7) === codPdfNorm.slice(0, 7)
     );
 
     let score = 0;
@@ -1091,56 +778,42 @@ function classificarItemVinculado(params: {
   vinculoManual: boolean;
   score: number;
   tolValor: number;
-  tolDias: number;
 }): ResultadoItemCruzamento {
-  const { item, candNorm, vinculoManual, score, tolValor, tolDias } = params;
-  const { cand, snapshot } = candNorm;
+  const { item, candNorm, vinculoManual, score, tolValor } = params;
+  const { cand, quitado } = candNorm;
 
-  const baixaDuplicada = detectarDuplicidadeFilha(snapshot, item.valorPdf, item.dataPdfISO, {
-    toleranciaValor: tolValor,
-    toleranciaDias: tolDias,
-  });
-
+  const valorPrevistoSistema = round2(Math.max(0, cand.valorPrevisto || 0));
+  const diferencaValor = round2(item.valorPdf - valorPrevistoSistema);
+  const temDivergenciaValor = Math.abs(diferencaValor) > tolValor;
   const parcelaLabel = formatarLabelParcela(item.parcelaPdf, item.raw.parcela);
 
   let classificacao: ClassificacaoCruzamento;
   let acaoRecomendada: AcaoConciliacao;
-  let duplicidadeFilha = false;
-  let motivo = '';
+  let motivo: string;
 
-  if (baixaDuplicada) {
+  if (quitado) {
     classificacao = 'JA_LIQUIDADO';
     acaoRecomendada = 'NENHUMA';
-    duplicidadeFilha = true;
-    motivo = `Baixa duplicada detectada na tabela filha (R$ ${baixaDuplicada.valor.toFixed(2)} em ${baixaDuplicada.dataPagamento}).`;
-  } else if (snapshot.quitado || snapshot.saldoRestante <= tolValor) {
-    classificacao = 'JA_LIQUIDADO';
-    acaoRecomendada = 'NENHUMA';
-    motivo =
-      snapshot.qtdBaixasFilhas > 0
-        ? `Parcela já quitada via ${snapshot.qtdBaixasFilhas} baixa(s) filha(s) (realizado R$ ${snapshot.realizadoEfetivo.toFixed(2)}).`
-        : 'Parcela já marcada como recebida/quitada no sistema.';
-  } else if (item.valorPdf >= snapshot.saldoRestante - tolValor) {
+    motivo = 'Parcela já marcada como recebida/quitada no sistema.';
+  } else {
+    // Sem pagamento parcial de parcela individual: toda parcela não recebida cruzada
+    // fica pronta para quitação (eventual diferença de comissão é tratada como divergência de valor).
     classificacao = 'BAIXA_TOTAL';
     acaoRecomendada = 'QUITAR_PARCELA';
-    motivo =
-      snapshot.qtdBaixasFilhas > 0
-        ? `Quita o saldo restante de R$ ${snapshot.saldoRestante.toFixed(2)} (após ${snapshot.qtdBaixasFilhas} baixa(s) filha(s)).`
-        : `Quita integralmente a parcela prevista de R$ ${snapshot.valorPai.toFixed(2)}.`;
-  } else {
-    classificacao = 'BAIXA_PARCIAL';
-    acaoRecomendada = 'CRIAR_BAIXA_PARCIAL';
-    const saldoApos = Math.max(0, round2(snapshot.saldoRestante - item.valorPdf));
-    motivo = `Baixa parcial de R$ ${item.valorPdf.toFixed(2)} sobre saldo de R$ ${snapshot.saldoRestante.toFixed(2)} (restará R$ ${saldoApos.toFixed(2)}).`;
+    motivo = temDivergenciaValor
+      ? `Parcela localizada com divergência de comissão (PDF R$ ${item.valorPdf.toFixed(2)} vs Sistema R$ ${valorPrevistoSistema.toFixed(2)}).`
+      : `Pronta para quitar parcela (R$ ${valorPrevistoSistema.toFixed(2)}).`;
   }
 
-  const preSelecionar =
-    (classificacao === 'BAIXA_TOTAL' || classificacao === 'BAIXA_PARCIAL') && !cand.cancelado;
+  const preSelecionar = classificacao === 'BAIXA_TOTAL' && !cand.cancelado;
 
   return {
     itemId: item.id,
     itemPdf: item.raw,
     valorPdf: item.valorPdf,
+    valorPrevistoSistema,
+    diferencaValor,
+    temDivergenciaValor,
     dataPdfISO: item.dataPdfISO,
     parcelaPdf: item.parcelaPdf,
     parcelaLabel,
@@ -1153,9 +826,6 @@ function classificarItemVinculado(params: {
     vendaEncontrada: cand.venda || null,
     vendaSugerida: null,
     vinculoManual,
-    snapshot,
-    duplicidadeFilha,
-    baixaDuplicada,
     parcelasExistentes: [],
     score,
     motivo,
@@ -1167,12 +837,13 @@ function classificarItemVinculado(params: {
  * Motor principal de cruzamento de itens do PDF contra candidatos normalizados (`RegistroPaiCandidato[]`).
  *
  * Garantias:
- * - Leitura da tabela filha estritamente por `parentId`.
  * - Regra rígida de parcela (nunca cruza 2/4 com 3/4).
  * - Proteção contra falso positivo (retorna `CONFLITO_PARCELA` listando parcelas existentes e
  *   impede que registros não parcelados de mesmo valor/data sequestrem o match).
- * - Atribuição global 1-para-1 do maior score para o menor, permitindo múltiplos itens no mesmo
- *   `parentId` apenas quando forem baixas parciais cuja soma não exceda `saldoRestante + tolerância`.
+ * - Atribuição global estritamente 1-para-1 do maior score para o menor (cada linha do PDF
+ *   reivindica no máximo um `parentId` disponível).
+ * - Parcelas cruzadas e ainda não recebidas classificam como `BAIXA_TOTAL` (`QUITAR_PARCELA`),
+ *   sendo diferenças de valor sinalizadas em `temDivergenciaValor` / `diferencaValor`.
  */
 export function conciliarItensPdfComCandidatos(
   itensPdf: ItemPdfEntrada[],
@@ -1180,33 +851,12 @@ export function conciliarItensPdfComCandidatos(
   opcoes?: OpcoesConciliacaoPdf
 ): ResultadoConciliacaoPdf {
   const tolValor = opcoes?.toleranciaValor ?? TOLERANCIA_VALOR_PADRAO;
-  const tolDias = opcoes?.toleranciaDiasDuplicidade ?? TOLERANCIA_DIAS_DUPLICIDADE_PADRAO;
   const scoreMinimo = opcoes?.scoreMinimoMatch ?? SCORE_MINIMO_MATCH_PADRAO;
   const vinculosManuais = opcoes?.vinculosManuais || {};
   const evitarColisaoSelecao = opcoes?.evitarColisaoNaSelecaoPadrao !== false;
 
-  const mapaSnapshots = construirMapaTabelaFilhaCandidatos(
-    candidatos,
-    opcoes?.baixasParciaisExternas,
-    tolValor
-  );
-
   const itensNorm = (itensPdf || []).map((it, idx) => normalizarItemPdf(it, idx));
-  const candsNorm = (candidatos || []).map((cand, idx) => {
-    const snap =
-      mapaSnapshots.get(cand.parentId) ||
-      calcularSnapshotTabelaFilha({
-        parentId: cand.parentId,
-        vendaId: cand.vendaId,
-        mesChave: cand.mesChave,
-        valorPai: cand.valorPrevisto,
-        paiQuitado: Boolean(cand.quitado),
-        baixas: cand.baixasParciais,
-        toleranciaValor: tolValor,
-      });
-    mapaSnapshots.set(cand.parentId, snap);
-    return normalizarCandidato(cand, snap, idx);
-  });
+  const candsNorm = (candidatos || []).map((cand, idx) => normalizarCandidato(cand, idx));
 
   const candPorParentId = new Map<string, CandidatoNormalizado>();
   const candsPorVendaId = new Map<string, CandidatoNormalizado[]>();
@@ -1219,44 +869,7 @@ export function conciliarItensPdfComCandidatos(
 
   const resultadosPorIndice = new Map<number, ResultadoItemCruzamento>();
   const itensResolvidos = new Set<number>();
-
-  // Controle de uso por parentId (para atribuição global 1-para-1 com exceção de baixas parciais)
-  const usoParentId = new Map<
-    string,
-    { count: number; allocatedSum: number; hasNonPartial: boolean; saldoInicial: number }
-  >();
-
-  const registrarUsoParent = (
-    parentId: string,
-    snapshot: SnapshotTabelaFilha,
-    valorPdf: number,
-    isPartialPayment: boolean,
-    isDuplicidade: boolean
-  ) => {
-    const atual = usoParentId.get(parentId);
-    const ehParcial =
-      !isDuplicidade &&
-      !snapshot.quitado &&
-      snapshot.saldoRestante > tolValor &&
-      (valorPdf < snapshot.saldoRestante - tolValor || isPartialPayment);
-
-    if (!atual) {
-      usoParentId.set(parentId, {
-        count: 1,
-        allocatedSum: isDuplicidade ? 0 : valorPdf,
-        hasNonPartial: !ehParcial,
-        saldoInicial: snapshot.saldoRestante,
-      });
-    } else {
-      atual.count += 1;
-      if (!isDuplicidade) {
-        atual.allocatedSum = round2(atual.allocatedSum + valorPdf);
-      }
-      if (!ehParcial) {
-        atual.hasNonPartial = true;
-      }
-    }
-  };
+  const parentIdsAtribuidos = new Set<string>();
 
   // Passo 1: Resolver vínculos manuais explícitos (por parentId ou por vendaId legado)
   for (const item of itensNorm) {
@@ -1272,17 +885,10 @@ export function conciliarItensPdfComCandidatos(
         vinculoManual: true,
         score: 1000,
         tolValor,
-        tolDias,
       });
       resultadosPorIndice.set(item.index, res);
       itensResolvidos.add(item.index);
-      registrarUsoParent(
-        candDireto.cand.parentId,
-        candDireto.snapshot,
-        item.valorPdf,
-        item.isPartialPayment,
-        res.duplicidadeFilha
-      );
+      parentIdsAtribuidos.add(candDireto.cand.parentId);
       continue;
     }
 
@@ -1312,17 +918,10 @@ export function conciliarItensPdfComCandidatos(
           vinculoManual: true,
           score: 1000,
           tolValor,
-          tolDias,
         });
         resultadosPorIndice.set(item.index, res);
         itensResolvidos.add(item.index);
-        registrarUsoParent(
-          candEncontrado.cand.parentId,
-          candEncontrado.snapshot,
-          item.valorPdf,
-          item.isPartialPayment,
-          res.duplicidadeFilha
-        );
+        parentIdsAtribuidos.add(candEncontrado.cand.parentId);
       } else {
         const parcelasExistentes = ordenarParcelasExistentes(
           candsDaVenda
@@ -1335,6 +934,9 @@ export function conciliarItensPdfComCandidatos(
           itemId: item.id,
           itemPdf: item.raw,
           valorPdf: item.valorPdf,
+          valorPrevistoSistema: 0,
+          diferencaValor: 0,
+          temDivergenciaValor: false,
           dataPdfISO: item.dataPdfISO,
           parcelaPdf: item.parcelaPdf,
           parcelaLabel,
@@ -1347,9 +949,6 @@ export function conciliarItensPdfComCandidatos(
           vendaEncontrada: vendaRef,
           vendaSugerida: null,
           vinculoManual: true,
-          snapshot: null,
-          duplicidadeFilha: false,
-          baixaDuplicada: null,
           parcelasExistentes,
           score: 0,
           motivo: `Contrato vinculado manualmente não possui ${parcelaLabel || 'a parcela informada'}. Parcelas existentes: ${parcelasExistentes.join(', ') || 'nenhuma'}.`,
@@ -1381,7 +980,6 @@ export function conciliarItensPdfComCandidatos(
     for (const cand of candsNorm) {
       const identidade = avaliarIdentidadeContrato(item, cand);
 
-      // Proteção contra falso positivo: nunca cruzar sem identidade mínima de contrato/nome/cliente
       if (identidade.conflitoCodigoExplicito || identidade.scoreIdentidade <= 0) {
         continue;
       }
@@ -1399,7 +997,9 @@ export function conciliarItensPdfComCandidatos(
         if (mesmoCurrent && totalCompativel) {
           parcelaExata = true;
           bonusParcela =
-            item.parcelaPdf.total !== undefined && cand.parcelaCand.total !== undefined ? 65 : 50;
+            item.parcelaPdf.total !== undefined && cand.parcelaCand.total !== undefined
+              ? 65
+              : 50;
           if (identidade.contratoCompativel) {
             encontrouParcelaExataNoContrato = true;
           }
@@ -1413,15 +1013,10 @@ export function conciliarItensPdfComCandidatos(
           continue;
         }
       } else if (item.parcelaPdf && !cand.parcelaCand) {
-        // PDF pediu parcela (ex.: 3/4), candidato é NÃO parcelado:
-        // Exige vínculo explícito de contrato e sofre forte penalidade;
-        // além disso, será descartado abaixo se o contrato existir com parcelas no banco.
         if (!identidade.contratoCompativel) {
           continue;
         }
         if (item.parcelaPdf.total !== undefined && !identidade.mesmoContratoPorCodigo) {
-          // Se o PDF especifica explicitamente fração X/Y sem código PAC idêntico,
-          // não permite que um registro não parcelado sequestre automaticamente o match.
           continue;
         }
         bonusParcela = -35;
@@ -1429,40 +1024,21 @@ export function conciliarItensPdfComCandidatos(
         bonusParcela = -10;
       }
 
-      // Pontuação de valor considerando o snapshot da tabela filha
-      const duplicidade = detectarDuplicidadeFilha(
-        cand.snapshot,
-        item.valorPdf,
-        item.dataPdfISO,
-        { toleranciaValor: tolValor, toleranciaDias: tolDias }
-      );
-
+      // Pontuação de valor (comissão prevista e/ou valor base do crédito)
+      const valorPrevisto = round2(Math.max(0, cand.cand.valorPrevisto || 0));
+      const diffValor = Math.abs(item.valorPdf - valorPrevisto);
       let bonusValor = 0;
-      const diffSaldo = Math.abs(item.valorPdf - cand.snapshot.saldoRestante);
-      const diffPai = Math.abs(item.valorPdf - cand.snapshot.valorPai);
-      const diffValor = Math.min(diffSaldo, diffPai);
 
-      if (duplicidade) {
-        bonusValor = 38;
-      } else if (!cand.snapshot.quitado && cand.snapshot.saldoRestante > tolValor && diffSaldo <= tolValor) {
+      if (diffValor <= tolValor) {
         bonusValor = 40;
-      } else if (diffPai <= tolValor) {
-        bonusValor = 35;
-      } else if (
-        !cand.snapshot.quitado &&
-        cand.snapshot.saldoRestante > tolValor &&
-        item.valorPdf > 0 &&
-        item.valorPdf < cand.snapshot.saldoRestante - tolValor
-      ) {
-        bonusValor = item.isPartialPayment ? 25 : 20;
       } else if (
         item.valorBasePdf > 0 &&
         cand.cand.valorBase &&
         Math.abs(item.valorBasePdf - cand.cand.valorBase) <= 1
       ) {
         bonusValor = 25;
-      } else if (cand.snapshot.valorPai > 0 && diffPai / cand.snapshot.valorPai <= 0.2) {
-        bonusValor = 5;
+      } else if (valorPrevisto > 0 && diffValor / valorPrevisto <= 0.25) {
+        bonusValor = 15;
       }
 
       // Pontuação de data
@@ -1475,10 +1051,10 @@ export function conciliarItensPdfComCandidatos(
         else if (diffDias <= 31) bonusData = 5;
       }
 
-      // Pequeno desempate favorecendo parcelas em aberto (exceto duplicidade já detectada)
-      const bonusAberto = !cand.snapshot.quitado && !cand.cand.cancelado ? 8 : 0;
+      const bonusAberto = !cand.quitado && !cand.cand.cancelado ? 8 : 0;
 
-      const scoreTotal = identidade.scoreIdentidade + bonusParcela + bonusValor + bonusData + bonusAberto;
+      const scoreTotal =
+        identidade.scoreIdentidade + bonusParcela + bonusValor + bonusData + bonusAberto;
       if (scoreTotal < scoreMinimo) continue;
 
       const aresta: ArestaCruzamento = {
@@ -1489,9 +1065,6 @@ export function conciliarItensPdfComCandidatos(
         parcelaExata,
         diffValor,
         diffDias: diffDias ?? 9999,
-        isDuplicidade: Boolean(duplicidade),
-        valorPdf: item.valorPdf,
-        isPartialPayment: item.isPartialPayment,
       };
 
       if (parcelaExata) {
@@ -1509,10 +1082,8 @@ export function conciliarItensPdfComCandidatos(
       });
     }
 
-    // Proteção contra falso positivo:
-    // Se o PDF pediu uma parcela específica e o contrato foi encontrado no banco com outras
-    // parcelas (ex.: 1/4 e 2/4), mas NÃO existe a parcela pedida (3/4), NÃO deixar registros
-    // não parcelados competirem pelo match -> forçar CONFLITO_PARCELA!
+    // Proteção contra falso positivo: contrato existe com outras parcelas (ex.: 1/4 e 2/4),
+    // mas a parcela pedida (ex.: 3/4) está ausente -> bloqueia registros não parcelados.
     if (item.parcelaPdf && parcelasDoContrato.size > 0 && !encontrouParcelaExataNoContrato) {
       continue;
     }
@@ -1524,7 +1095,7 @@ export function conciliarItensPdfComCandidatos(
     }
   }
 
-  // Passo 3: Ordenação global das arestas (maior score -> parcela exata -> menor dif valor -> menor dif dias)
+  // Passo 3: Ordenação global determinística das arestas
   arestasGlobais.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (a.parcelaExata !== b.parcelaExata) return a.parcelaExata ? -1 : 1;
@@ -1534,29 +1105,13 @@ export function conciliarItensPdfComCandidatos(
     return a.parentId.localeCompare(b.parentId);
   });
 
-  // Passo 4: Atribuição global 1-para-1 (com exceção controlada para múltiplas baixas parciais
-  // da mesma parcela cuja soma não exceda saldoRestante + tolerância)
+  // Passo 4: Atribuição global estritamente 1-para-1 (cada parentId só pode ser atribuído a 1 linha)
   for (const aresta of arestasGlobais) {
     if (itensResolvidos.has(aresta.itemIndex)) continue;
+    if (parentIdsAtribuidos.has(aresta.parentId)) continue;
 
     const candNorm = candsNorm[aresta.candIndex];
     const item = itensNorm[aresta.itemIndex];
-    const usoAtual = usoParentId.get(aresta.parentId);
-
-    if (usoAtual) {
-      const itemAtualEhParcial =
-        !aresta.isDuplicidade &&
-        !candNorm.snapshot.quitado &&
-        usoAtual.saldoInicial > tolValor &&
-        (aresta.valorPdf < usoAtual.saldoInicial - tolValor || aresta.isPartialPayment);
-
-      const somaAlocada = round2(usoAtual.allocatedSum + aresta.valorPdf);
-      const cabeNoSaldo = somaAlocada <= round2(usoAtual.saldoInicial + tolValor);
-
-      if (usoAtual.hasNonPartial || !itemAtualEhParcial || !cabeNoSaldo) {
-        continue;
-      }
-    }
 
     const res = classificarItemVinculado({
       item,
@@ -1564,18 +1119,11 @@ export function conciliarItensPdfComCandidatos(
       vinculoManual: false,
       score: aresta.score,
       tolValor,
-      tolDias,
     });
 
     resultadosPorIndice.set(item.index, res);
     itensResolvidos.add(item.index);
-    registrarUsoParent(
-      aresta.parentId,
-      candNorm.snapshot,
-      aresta.valorPdf,
-      aresta.isPartialPayment,
-      res.duplicidadeFilha
-    );
+    parentIdsAtribuidos.add(aresta.parentId);
   }
 
   // Passo 5: Classificar itens não atribuídos como CONFLITO_PARCELA ou SEM_VINCULO
@@ -1595,6 +1143,9 @@ export function conciliarItensPdfComCandidatos(
         itemId: item.id,
         itemPdf: item.raw,
         valorPdf: item.valorPdf,
+        valorPrevistoSistema: 0,
+        diferencaValor: 0,
+        temDivergenciaValor: false,
         dataPdfISO: item.dataPdfISO,
         parcelaPdf: item.parcelaPdf,
         parcelaLabel,
@@ -1607,9 +1158,6 @@ export function conciliarItensPdfComCandidatos(
         vendaEncontrada: diag.vendaRef,
         vendaSugerida: null,
         vinculoManual: false,
-        snapshot: null,
-        duplicidadeFilha: false,
-        baixaDuplicada: null,
         parcelasExistentes,
         score: 0,
         motivo: `Contrato localizado, mas ${parcelaLabel || 'a parcela do PDF'} não existe no banco. Parcelas existentes: ${parcelasExistentes.join(', ')}.`,
@@ -1621,6 +1169,9 @@ export function conciliarItensPdfComCandidatos(
         itemId: item.id,
         itemPdf: item.raw,
         valorPdf: item.valorPdf,
+        valorPrevistoSistema: 0,
+        diferencaValor: 0,
+        temDivergenciaValor: false,
         dataPdfISO: item.dataPdfISO,
         parcelaPdf: item.parcelaPdf,
         parcelaLabel,
@@ -1633,9 +1184,6 @@ export function conciliarItensPdfComCandidatos(
         vendaEncontrada: null,
         vendaSugerida,
         vinculoManual: false,
-        snapshot: null,
-        duplicidadeFilha: false,
-        baixaDuplicada: null,
         parcelasExistentes: [],
         score: 0,
         motivo: 'Nenhum registro pai compatível encontrado no sistema.',
@@ -1644,7 +1192,6 @@ export function conciliarItensPdfComCandidatos(
     }
   }
 
-  // Monta lista ordenada na mesma ordem dos itens do PDF
   const itensOrdenados = itensNorm.map((it) => resultadosPorIndice.get(it.index)!);
 
   const selecaoPadraoIds = obterSelecaoPadraoConciliacao(itensOrdenados, {
@@ -1654,16 +1201,16 @@ export function conciliarItensPdfComCandidatos(
   const resumo = {
     total: itensOrdenados.length,
     baixaTotal: itensOrdenados.filter((i) => i.classificacao === 'BAIXA_TOTAL').length,
-    baixaParcial: itensOrdenados.filter((i) => i.classificacao === 'BAIXA_PARCIAL').length,
     jaLiquidado: itensOrdenados.filter((i) => i.classificacao === 'JA_LIQUIDADO').length,
-    duplicidadesFilha: itensOrdenados.filter((i) => i.duplicidadeFilha).length,
     conflitoParcela: itensOrdenados.filter((i) => i.classificacao === 'CONFLITO_PARCELA').length,
     semVinculo: itensOrdenados.filter((i) => i.classificacao === 'SEM_VINCULO').length,
+    comDivergenciaValor: itensOrdenados.filter(
+      (i) => i.classificacao === 'BAIXA_TOTAL' && i.temDivergenciaValor
+    ).length,
   };
 
   return {
     itens: itensOrdenados,
-    mapaSnapshots,
     candidatos,
     selecaoPadraoIds,
     resumo,
@@ -1672,14 +1219,14 @@ export function conciliarItensPdfComCandidatos(
 
 /**
  * Wrapper de alto nível para conciliar itens extraídos do PDF diretamente contra
- * o modelo `LancamentoVenda[]` do Parcelas Vertex (incluindo vendas espelho e baixas parciais).
+ * o modelo `LancamentoVenda[]` do Parcelas Vertex (incluindo vendas espelho).
  */
 export function conciliarItensPdfComVendas(
   itensPdf: ItemPdfEntrada[],
   vendas: LancamentoVenda[],
   opcoes?: OpcoesConciliacaoVendas
 ): ResultadoConciliacaoPdf {
-  const candidatos = gerarCandidatosDeVendas(vendas, opcoes?.baixasParciaisExternas, {
+  const candidatos = gerarCandidatosDeVendas(vendas, {
     vendasEspelhoPorOrigemId: opcoes?.vendasEspelhoPorOrigemId,
     obterValorPai: opcoes?.obterValorPai,
   });
@@ -1687,25 +1234,26 @@ export function conciliarItensPdfComVendas(
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// 4. Helpers de UI, Pré-seleção e Validação de Confirmação
+// 3. Helpers de UI, Pré-seleção, Validação e Status de Baixa do Relatório
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
  * Retorna os IDs que devem vir pré-marcados ao abrir a prévia:
- * APENAS `BAIXA_TOTAL` e `BAIXA_PARCIAL` (nunca `JA_LIQUIDADO`, `CONFLITO_PARCELA` ou `SEM_VINCULO`).
- * Por padrão evita pré-marcar duas linhas apontando para o mesmo `parentId`.
+ * APENAS itens `BAIXA_TOTAL` elegíveis (nunca `JA_LIQUIDADO`, `CONFLITO_PARCELA` ou `SEM_VINCULO`).
  */
 export function obterSelecaoPadraoConciliacao(
   resultados: ResultadoItemCruzamento[],
-  opcoes?: { evitarColisaoParentId?: boolean }
+  opcoes?: { evitarColisaoParentId?: boolean; incluirDivergentesValor?: boolean }
 ): string[] {
   const evitarColisao = opcoes?.evitarColisaoParentId !== false;
+  const incluirDivergentes = opcoes?.incluirDivergentesValor !== false;
   const parentIdsUsados = new Set<string>();
   const selecionados: string[] = [];
 
   for (const r of resultados) {
     if (!r.preSelecionar || !r.parentId) continue;
-    if (r.classificacao !== 'BAIXA_TOTAL' && r.classificacao !== 'BAIXA_PARCIAL') continue;
+    if (r.classificacao !== 'BAIXA_TOTAL') continue;
+    if (!incluirDivergentes && r.temDivergenciaValor) continue;
     if (evitarColisao && parentIdsUsados.has(r.parentId)) continue;
     parentIdsUsados.add(r.parentId);
     selecionados.push(r.itemId);
@@ -1716,8 +1264,8 @@ export function obterSelecaoPadraoConciliacao(
 
 /**
  * Valida se a seleção para confirmação em lote contém 2+ linhas apontando para o MESMO
- * `parentId` no mesmo clique (bloqueando a confirmação simultânea no mesmo `parentId`,
- * enquanto `2/4` e `3/4` — que possuem `parentId` distintos — passam normalmente).
+ * `parentId` no mesmo clique (bloqueando colisão no mesmo `parentId`, enquanto `2/4` e `3/4`
+ * — que possuem `parentId` distintos — passam normalmente).
  */
 export function validarSelecaoConfirmacao(
   itensSelecionados: Array<{
@@ -1744,7 +1292,7 @@ export function validarSelecaoConfirmacao(
         parentId,
         itemIds,
         quantidade: itemIds.length,
-        mensagem: `${itemIds.length} linhas selecionadas apontam para a mesma parcela (${parentId}). Confirme uma por vez para recalcular o saldo da tabela filha.`,
+        mensagem: `${itemIds.length} linhas selecionadas apontam para a mesma parcela (${parentId}). Selecione apenas uma linha por parcela.`,
       });
     }
   }
@@ -1755,7 +1303,7 @@ export function validarSelecaoConfirmacao(
     ? null
     : conflitos.length === 1
       ? conflitos[0].mensagem
-      : `Existem ${conflitos.length} parcelas com múltiplas linhas selecionadas no mesmo clique (${parentIdsDuplicados.join(', ')}). Confirme uma linha por parcela de cada vez.`;
+      : `Existem ${conflitos.length} parcelas com múltiplas linhas selecionadas no mesmo clique (${parentIdsDuplicados.join(', ')}).`;
 
   return {
     valido,
@@ -1766,46 +1314,63 @@ export function validarSelecaoConfirmacao(
 }
 
 /**
- * Cria um registro de baixa parcial (`BaixaParcialParcela`) pronto para persistência na tabela
- * `parcela_baixas_parciais` e atualização em `mesProjecao.baixasParciais`.
+ * Calcula o status consolidado do RELATÓRIO PDF como um todo:
+ * - **Baixa Completa (`conciliado`, `processado: true`)**: 100% das parcelas do relatório foram conciliadas e recebidas.
+ * - **Baixa Parcial (`parcial`, `processado: false`)**: ao menos 1 parcela do relatório foi recebida, mas ainda restam parcelas em aberto/pendentes.
+ * - **Pendente (`pendente`, `processado: false`)**: nenhuma parcela do relatório foi recebida ainda.
  */
-export function criarBaixaParcialDoItem(params: {
-  parentId: string;
-  vendaId?: string;
-  mesChave?: string;
-  empresaId?: string;
-  valor: number;
-  dataPagamento: string;
-  numeroRelatorio?: string;
-  notaFiscal?: string;
-  observacao?: string;
-  origem?: 'pdf_import' | 'manual';
-  id?: string;
-}): BaixaParcialParcela {
-  const parsed = parseParentId(params.parentId);
-  const vendaId = params.vendaId ?? parsed?.vendaId ?? '';
-  const mesChave = params.mesChave ?? parsed?.mesChave ?? '';
-  const dataLimpa =
-    extrairDataISOPura(params.dataPagamento) || new Date().toISOString().slice(0, 10);
-  const valorLimpo = round2(Math.max(0, params.valor));
-  const idFinal =
-    params.id ||
-    `bx_${vendaId}_${mesChave}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+export function calcularStatusRelatorioConciliacao(
+  itens: ResultadoItemCruzamento[],
+  idsConfirmadosAgora?: Iterable<string>
+): ResumoStatusBaixaRelatorio {
+  const confirmadosSet = new Set<string>(idsConfirmadosAgora || []);
+  const totalItens = itens.length;
+
+  let conciliados = 0;
+  let prontosParaBaixa = 0;
+  let semVinculo = 0;
+  let conflitoParcela = 0;
+
+  for (const item of itens) {
+    const foiQuitado =
+      item.classificacao === 'JA_LIQUIDADO' ||
+      (item.classificacao === 'BAIXA_TOTAL' && confirmadosSet.has(item.itemId));
+
+    if (foiQuitado) {
+      conciliados += 1;
+    } else if (item.classificacao === 'BAIXA_TOTAL') {
+      prontosParaBaixa += 1;
+    } else if (item.classificacao === 'CONFLITO_PARCELA') {
+      conflitoParcela += 1;
+    } else if (item.classificacao === 'SEM_VINCULO') {
+      semVinculo += 1;
+    }
+  }
+
+  const emAberto = Math.max(0, totalItens - conciliados);
+  const tudoConciliado = totalItens > 0 && conciliados === totalItens;
+
+  const statusConciliacao: ResumoStatusBaixaRelatorio['statusConciliacao'] = tudoConciliado
+    ? 'conciliado'
+    : conciliados > 0
+      ? 'parcial'
+      : 'pendente';
+
+  const rotuloStatus: RotuloStatusBaixaRelatorio = tudoConciliado
+    ? 'Baixa Completa'
+    : conciliados > 0
+      ? 'Baixa Parcial'
+      : 'Pendente';
 
   return {
-    id: idFinal,
-    parentId: params.parentId,
-    vendaId,
-    mesChave,
-    empresaId: params.empresaId,
-    valor: valorLimpo,
-    dataPagamento: dataLimpa,
-    efetivado: true,
-    status: 'Paga',
-    numeroRelatorio: params.numeroRelatorio,
-    notaFiscal: params.notaFiscal,
-    observacao: params.observacao,
-    origem: params.origem ?? 'pdf_import',
-    createdAt: new Date().toISOString(),
+    totalItens,
+    conciliados,
+    emAberto,
+    prontosParaBaixa,
+    semVinculo,
+    conflitoParcela,
+    processado: tudoConciliado,
+    statusConciliacao,
+    rotuloStatus,
   };
 }
