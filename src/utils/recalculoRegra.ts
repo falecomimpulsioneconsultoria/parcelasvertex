@@ -59,17 +59,22 @@ const expandirGradePercentuais = (
   return Array.from({ length: qtdParcelas }, () => linear);
 };
 
-const encontrarRegraMasterParaVenda = (
+export const encontrarRegraMasterParaVenda = (
   venda: LancamentoVenda,
   regras: RegraMaster[],
   empresaAlvoId?: string
 ): RegraMaster | undefined => {
-  const candidatas = regras.filter(
-    (r) =>
+  const candidatas = regras.filter((r) => {
+    // Isolamento estrito de tenant: quando empresaAlvoId é informado, nunca casar regra de outra empresa
+    if (empresaAlvoId && r.empresaId && r.empresaId !== empresaAlvoId) {
+      return false;
+    }
+    return (
       r.segmento === venda.segmento &&
       r.tabela === venda.tabela &&
       r.qtdParcelas === venda.qtdParcelas
-  );
+    );
+  });
 
   if (candidatas.length === 0) return undefined;
 
@@ -141,26 +146,41 @@ export const encontrarRegraVigenteVenda = (
       regraFilha.percentualMensal,
       regraFilha.percentuaisParcelas
     );
-    const gradeDif = gradeMae.map((v, i) => Number(Math.max(0, v - (gradeFilha[i] ?? 0)).toFixed(4)));
-    const percTotalDif = Number(gradeDif.reduce((a, b) => a + b, 0).toFixed(4));
+    const gradeDif = gradeMae.map((v, i) => Number(Math.max(0, v - (gradeFilha[i] ?? 0)).toFixed(2)));
+    const percTotalDif = Number(gradeDif.reduce((a, b) => a + b, 0).toFixed(2));
 
     return {
       tipoTabela: regraMae.tipoTabela || 'Linear',
       percentualComissao: percTotalDif,
       percentualAdesao: gradeDif[0] ?? 0,
-      percentualMensal: Number(gradeDif.slice(1).reduce((a, b) => a + b, 0).toFixed(4)),
+      percentualMensal: Number(gradeDif.slice(1).reduce((a, b) => a + b, 0).toFixed(2)),
       percentuaisParcelas: gradeDif,
       origem: 'espelho',
     };
   }
 
-  // Caso 2: Venda de Empresa Filha (usa RegraFilha vinculada à RegraMaster da mãe)
+  // Caso 2: Venda de Empresa Filha (prioriza regra própria da filha; depois RegraFilha vinculada à RegraMaster da mãe)
   const empresaVenda = empresas.find((e) => e.id === venda.empresaId);
-  if (empresaVenda?.empresaMaeId) {
+  if (!venda.isVendaEspelho && empresaVenda?.empresaMaeId) {
+    // 1) Primeiro procura regra própria da empresa filha
+    const regrasPropriasFilha = regras.filter((r) => r.empresaId === empresaVenda.id);
+    const regraPropria = encontrarRegraMasterParaVenda(venda, regrasPropriasFilha, empresaVenda.id);
+    if (regraPropria) {
+      return {
+        tipoTabela: regraPropria.tipoTabela || 'Linear',
+        percentualComissao: regraPropria.percentualComissao,
+        percentualAdesao: regraPropria.percentualAdesao,
+        percentualMensal: regraPropria.percentualMensal,
+        percentuaisParcelas: regraPropria.percentuaisParcelas,
+        origem: 'filha',
+      };
+    }
+
+    // 2) Caso contrário, busca regra da mãe e a RegraFilha vinculada
     const regraMae = encontrarRegraMasterParaVenda(venda, regras, empresaVenda.empresaMaeId);
     if (regraMae) {
       const regraFilha = regrasFilha.find(
-        (rf) => rf.empresaFilhaId === venda.empresaId && rf.regraMasterId === regraMae.id
+        (rf) => rf.empresaFilhaId === empresaVenda.id && rf.regraMasterId === regraMae.id
       );
       if (regraFilha) {
         return {
@@ -172,21 +192,14 @@ export const encontrarRegraVigenteVenda = (
           origem: 'filha',
         };
       }
-      // Fallback para regra da mãe caso a filha ainda não tenha tabela customizada
-      return {
-        tipoTabela: regraMae.tipoTabela || 'Linear',
-        percentualComissao: regraMae.percentualComissao,
-        percentualAdesao: regraMae.percentualAdesao,
-        percentualMensal: regraMae.percentualMensal,
-        percentuaisParcelas: regraMae.percentuaisParcelas,
-        origem: 'master',
-      };
     }
+
+    // 3) Nunca fazer fallback silencioso para o percentual cheio da empresa mãe
     return null;
   }
 
-  // Caso 3: Venda de Empresa Principal / Mãe
-  const regraMaster = encontrarRegraMasterParaVenda(venda, regras, venda.empresaId);
+  // Caso 3: Venda de Empresa Principal / Mãe (ou standalone)
+  const regraMaster = encontrarRegraMasterParaVenda(venda, regras, empresaVenda?.id || venda.empresaId);
   if (!regraMaster) return null;
 
   return {
@@ -217,7 +230,19 @@ export const calcularComissaoParcelaPelaRegra = (
       regra.percentuaisParcelas![indiceParcelaZeroBased] !== undefined
         ? regra.percentuaisParcelas![indiceParcelaZeroBased]
         : 0;
-    comissao = valorVenda * (perc / 100);
+    let proporcao = 1;
+    if (
+      indiceParcelaZeroBased === 0 &&
+      regra.tipoTabela === 'Adesão' &&
+      valorParcelaOriginal &&
+      valorParcelaOriginal > 0 &&
+      valorParcelaCelula !== undefined &&
+      valorParcelaCelula > 0 &&
+      Math.abs(valorParcelaCelula - valorParcelaOriginal) > 0.01
+    ) {
+      proporcao = valorParcelaCelula / valorParcelaOriginal;
+    }
+    comissao = valorVenda * (perc / 100) * proporcao;
   } else if (regra.tipoTabela === 'Adesão') {
     if (indiceParcelaZeroBased === 0) {
       let proporcao = 1;
@@ -241,6 +266,167 @@ export const obterMesesAtivosOrdenados = (venda: LancamentoVenda): string[] => {
   return Object.keys(venda.projecaoMensal || {})
     .filter((m) => (venda.projecaoMensal[m]?.valorVenda || 0) > 0)
     .sort();
+};
+
+/**
+ * Resolve o índice 0-based real da parcela na grade de percentuais.
+ * Em vendas espelho com parcelas zeradas (ex.: 1ª parcela de Adesão com diferencial 0),
+ * mesesAtivos pula os meses zerados e deslocaria o índice — usa mesInicio quando possível.
+ */
+export const obterIndiceParcelaVenda = (
+  venda: LancamentoVenda,
+  mesKey: string,
+  mesesAtivos: string[]
+): number => {
+  if (
+    venda.isVendaEspelho &&
+    mesesAtivos.length < venda.qtdParcelas &&
+    venda.mesInicio &&
+    /^\d{4}-\d{2}$/.test(venda.mesInicio) &&
+    /^\d{4}-\d{2}$/.test(mesKey)
+  ) {
+    const [anoI, mesI] = venda.mesInicio.split('-').map(Number);
+    const [anoK, mesK] = mesKey.split('-').map(Number);
+    const diff = (anoK - anoI) * 12 + (mesK - mesI);
+    if (diff >= 0 && diff < venda.qtdParcelas) {
+      return diff;
+    }
+  }
+  return mesesAtivos.indexOf(mesKey);
+};
+
+export const calcularValorComissaoEsperado = (
+  venda: LancamentoVenda,
+  celula: MesProjecao,
+  mesKey: string,
+  regra: RegraEfetiva
+): number => {
+  if (!celula || (celula.valorVenda || 0) <= 0) return 0;
+  const mesesAtivos = obterMesesAtivosOrdenados(venda);
+  if (!mesesAtivos.includes(mesKey)) return Number((celula.comissaoGerada || 0).toFixed(2));
+  const idx = obterIndiceParcelaVenda(venda, mesKey, mesesAtivos);
+  if (idx < 0) return Number((celula.comissaoGerada || 0).toFixed(2));
+  return calcularComissaoParcelaPelaRegra(
+    regra,
+    venda.qtdParcelas,
+    celula.valorVenda,
+    idx,
+    celula.valorParcela,
+    venda.valorParcela
+  );
+};
+
+/**
+ * Resolve as regras efetivas disponíveis para uma empresa específica (mãe/standalone ou filha).
+ * Para empresa filha, evita expor regras da mãe com % cheio caso a filha já tenha
+ * ao menos uma regra própria ou RegraFilha configurada.
+ */
+export const resolverRegrasEfetivasParaEmpresa = (
+  empresaId: string,
+  regrasMaster: RegraMaster[],
+  regrasFilha: RegraFilha[],
+  empresas: Empresa[]
+): RegraMaster[] => {
+  const empObj = empresas.find((e) => e.id === empresaId);
+
+  if (!empObj?.empresaMaeId) {
+    return regrasMaster.filter((r) => !r.empresaId || r.empresaId === empresaId);
+  }
+
+  const regrasDaMae = regrasMaster.filter(
+    (r) => !r.empresaId || r.empresaId === empObj.empresaMaeId
+  );
+  const regrasDaFilha = regrasMaster.filter((r) => r.empresaId === empresaId);
+  const filhaTemConfiguracao =
+    regrasDaFilha.length > 0 ||
+    regrasFilha.some((rf) => rf.empresaFilhaId === empresaId);
+
+  const regrasMaeEfetivas: RegraMaster[] = [];
+  for (const rm of regrasDaMae) {
+    const rFilha = regrasFilha.find(
+      (rf) => rf.regraMasterId === rm.id && rf.empresaFilhaId === empresaId
+    );
+    if (rFilha) {
+      regrasMaeEfetivas.push({
+        ...rm,
+        tipoTabela: rFilha.tipoTabela || rm.tipoTabela || 'Linear',
+        percentualComissao: rFilha.percentualComissao,
+        percentualAdesao: rFilha.percentualAdesao,
+        percentualMensal: rFilha.percentualMensal,
+        percentuaisParcelas: rFilha.percentuaisParcelas,
+        percentualComissaoContemplacao: rFilha.percentualComissaoContemplacao,
+      });
+    } else if (!filhaTemConfiguracao) {
+      // Fallback apenas enquanto a empresa filha ainda não tem nenhuma regra própria/RegraFilha
+      regrasMaeEfetivas.push(rm);
+    }
+  }
+
+  return [...regrasMaeEfetivas, ...regrasDaFilha];
+};
+
+/**
+ * Obtém a comissão efetiva de uma parcela considerando regras de filha/espelho
+ * sem sobrescrever comissões manuais nem vendas da empresa master já gravadas.
+ */
+export const obterComissaoEfetivaParcelaParaEmpresa = (
+  venda: LancamentoVenda,
+  celula: MesProjecao,
+  mesKey: string,
+  regrasMaster: RegraMaster[],
+  regrasFilha: RegraFilha[],
+  empresas: Empresa[]
+): {
+  comissao: number;
+  origemRegra?: 'master' | 'filha' | 'espelho';
+  percentualEfetivo?: number;
+  calculadoPelaTabela: boolean;
+} => {
+  if (celula.comissaoManual) {
+    return {
+      comissao: celula.comissaoGerada || 0,
+      calculadoPelaTabela: false,
+    };
+  }
+
+  const regraVigente = encontrarRegraVigenteVenda(
+    venda,
+    regrasMaster,
+    regrasFilha,
+    empresas
+  );
+
+  if (
+    regraVigente &&
+    (regraVigente.origem === 'filha' || regraVigente.origem === 'espelho')
+  ) {
+    const comissao = calcularValorComissaoEsperado(
+      venda,
+      celula,
+      mesKey,
+      regraVigente
+    );
+    return {
+      comissao,
+      origemRegra: regraVigente.origem,
+      percentualEfetivo: regraVigente.percentualComissao,
+      calculadoPelaTabela: true,
+    };
+  }
+
+  if (regraVigente?.origem === 'master') {
+    return {
+      comissao: celula.comissaoGerada || 0,
+      origemRegra: 'master',
+      percentualEfetivo: regraVigente.percentualComissao,
+      calculadoPelaTabela: false,
+    };
+  }
+
+  return {
+    comissao: celula.comissaoGerada || 0,
+    calculadoPelaTabela: false,
+  };
 };
 
 /**
@@ -276,7 +462,9 @@ export const analisarRecalculoParcela = (
   }
 
   const mesesAtivos = obterMesesAtivosOrdenados(venda);
-  const indice = mesesAtivos.indexOf(mesChave);
+  const indice = mesesAtivos.includes(mesChave)
+    ? obterIndiceParcelaVenda(venda, mesChave, mesesAtivos)
+    : -1;
   if (indice < 0) {
     return {
       precisaRecalcular: false,
@@ -321,17 +509,24 @@ export const simularEscoposRecalculo = (
   if (!regraEfetiva) return null;
 
   const mesesAtivos = obterMesesAtivosOrdenados(venda);
-  const indiceAlvo = mesesAtivos.indexOf(mesChave);
+  if (!mesesAtivos.includes(mesChave)) return null;
+  const indiceAlvo = obterIndiceParcelaVenda(venda, mesChave, mesesAtivos);
   if (indiceAlvo < 0) return null;
 
+  const itensAtivos = mesesAtivos.map((m) => ({
+    m,
+    idx: obterIndiceParcelaVenda(venda, m, mesesAtivos),
+  }));
+
   const calcularResumo = (escopo: EscopoRecalculo): ResumoEscopoRecalculo => {
-    const indicesSelecionados: number[] = [];
-    mesesAtivos.forEach((m, idx) => {
+    const selecionados: Array<{ m: string; idx: number }> = [];
+    itensAtivos.forEach(({ m, idx }) => {
+      if (idx < 0) return;
       const cel = venda.projecaoMensal[m];
       if (!cel || ['Cancelada', 'Estornada'].includes(cel.status)) return;
-      if (escopo === 'parcela' && idx === indiceAlvo) indicesSelecionados.push(idx);
-      else if (escopo === 'adiante' && idx >= indiceAlvo) indicesSelecionados.push(idx);
-      else if (escopo === 'cota') indicesSelecionados.push(idx);
+      if (escopo === 'parcela' && idx === indiceAlvo) selecionados.push({ m, idx });
+      else if (escopo === 'adiante' && idx >= indiceAlvo) selecionados.push({ m, idx });
+      else if (escopo === 'cota') selecionados.push({ m, idx });
     });
 
     let totalAtual = 0;
@@ -339,8 +534,7 @@ export const simularEscoposRecalculo = (
     let qtdComMudanca = 0;
     let qtdJaRecebidas = 0;
 
-    indicesSelecionados.forEach((idx) => {
-      const m = mesesAtivos[idx];
+    selecionados.forEach(({ m, idx }) => {
       const cel = venda.projecaoMensal[m];
       const atual = Number((cel.comissaoGerada || 0).toFixed(2));
       const novo = calcularComissaoParcelaPelaRegra(
@@ -359,10 +553,10 @@ export const simularEscoposRecalculo = (
       }
     });
 
-    const primeiro = indicesSelecionados.length > 0 ? indicesSelecionados[0] + 1 : indiceAlvo + 1;
+    const primeiro = selecionados.length > 0 ? selecionados[0].idx + 1 : indiceAlvo + 1;
     const ultimo =
-      indicesSelecionados.length > 0
-        ? indicesSelecionados[indicesSelecionados.length - 1] + 1
+      selecionados.length > 0
+        ? selecionados[selecionados.length - 1].idx + 1
         : indiceAlvo + 1;
     const faixaParcelas =
       primeiro === ultimo
@@ -371,7 +565,7 @@ export const simularEscoposRecalculo = (
 
     return {
       escopo,
-      qtdParcelasNoEscopo: indicesSelecionados.length,
+      qtdParcelasNoEscopo: selecionados.length,
       qtdParcelasComMudanca: qtdComMudanca,
       qtdJaRecebidas,
       totalAtual: Number(totalAtual.toFixed(2)),
@@ -404,14 +598,19 @@ export const aplicarRecalculoVenda = (
   if (!regraEfetiva) return null;
 
   const mesesAtivos = obterMesesAtivosOrdenados(venda);
-  const indiceAlvo = mesesAtivos.indexOf(mesChave);
+  const temMesAlvo = mesesAtivos.includes(mesChave);
+  const indiceAlvo = temMesAlvo
+    ? obterIndiceParcelaVenda(venda, mesChave, mesesAtivos)
+    : -1;
   if (indiceAlvo < 0 && escopo !== 'cota') return null;
 
   const novaProjecao: Record<string, MesProjecao> = { ...venda.projecaoMensal };
 
-  mesesAtivos.forEach((m, idx) => {
+  mesesAtivos.forEach((m) => {
     const cel = novaProjecao[m];
     if (!cel || ['Cancelada', 'Estornada'].includes(cel.status)) return;
+    const idx = obterIndiceParcelaVenda(venda, m, mesesAtivos);
+    if (idx < 0) return;
 
     const deveRecalcular =
       escopo === 'cota' ||

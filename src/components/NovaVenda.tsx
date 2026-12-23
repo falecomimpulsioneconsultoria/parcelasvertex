@@ -12,8 +12,9 @@ import PercentIcon from '@mui/icons-material/Percent';
 
 import { gerarProjecaoVazia, getStatusInicial, calcularTotaisLinha } from '../data/initialData';
 import { normalizarDataISO, validarDataISO, formatarData } from '../utils/formatters';
+import { resolverRegrasEfetivasParaEmpresa } from '../utils/recalculoRegra';
 
-import type { LancamentoVenda, Vendedor, RegraMaster, TipoTabela, SegmentoType, ProjecaoMensalType, Administradora, Cliente, StatusPosVenda, Empresa } from '../types';
+import type { LancamentoVenda, Vendedor, RegraMaster, RegraFilha, TipoTabela, SegmentoType, ProjecaoMensalType, Administradora, Cliente, StatusPosVenda, Empresa } from '../types';
 
 const extrairValorCru = (valorFormatado: string): number => {
   const apenasNumeros = valorFormatado.replace(/\D/g, '');
@@ -101,6 +102,7 @@ export interface NovaVendaDialogProps {
   onSave: (venda: LancamentoVenda) => void;
   vendedores: Vendedor[];
   regras: RegraMaster[];
+  regrasFilha?: RegraFilha[];
   ciclos: Record<string, [number, number]>;
   administradoras?: Administradora[];
   clientes: Cliente[];
@@ -121,6 +123,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
   onSave,
   vendedores,
   regras,
+  regrasFilha = [],
   ciclos,
   administradoras = [],
   clientes = [],
@@ -163,6 +166,14 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
   const [parcelasDisponiveis, setParcelasDisponiveis] = useState<number[]>([]);
 
   const exigeSelecaoEmpresa = Boolean(canFilterCompany && !empresaAtivaId && empresas.length > 0);
+  const empresaIdEfetivaModal = empresaSelecionadaId || empresaAtivaId;
+
+  const regrasEfetivasModal = useMemo(() => {
+    if (empresaIdEfetivaModal && empresas.length > 0) {
+      return resolverRegrasEfetivasParaEmpresa(empresaIdEfetivaModal, regras, regrasFilha, empresas);
+    }
+    return regras;
+  }, [empresaIdEfetivaModal, empresas, regrasFilha, regras]);
 
   useEffect(() => {
     if (!open) return;
@@ -260,7 +271,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
   useEffect(() => {
     if (segmento) {
       const tabs = Array.from(
-        new Set(regras.filter((r) => r.segmento === segmento).map((r) => r.tabela))
+        new Set(regrasEfetivasModal.filter((r) => r.segmento === segmento).map((r) => r.tabela))
       );
       setTabelasDisponiveis(tabs);
       setTabela((prev) => (prev && tabs.includes(prev) ? prev : ''));
@@ -271,7 +282,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
       setQtdParcelas('');
       setPercentualComissao(0);
     }
-  }, [segmento, regras]);
+  }, [segmento, regrasEfetivasModal]);
 
   const [tipoTabelaInput, setTipoTabelaInput] = useState<TipoTabela>('Linear');
   const [percentualAdesaoInput, setPercentualAdesaoInput] = useState<number>(0);
@@ -294,7 +305,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
     if (segmento && tabela) {
       const parsFiltrado = Array.from(
         new Set(
-          regras
+          regrasEfetivasModal
             .filter((r) => r.segmento === segmento && r.tabela === tabela)
             .map((r) => r.qtdParcelas)
         )
@@ -310,29 +321,44 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
       setPercentualMensalInput(0);
       setPercentuaisParcelasInput(undefined);
     }
-  }, [tabela, segmento, regras]);
+  }, [tabela, segmento, regrasEfetivasModal]);
 
   useEffect(() => {
     if (segmento && tabela && qtdParcelas !== '') {
-      const regra = regras.find(
+      const candidatas = regrasEfetivasModal.filter(
         (r) =>
           r.segmento === segmento &&
           r.tabela === tabela &&
           r.qtdParcelas === Number(qtdParcelas)
       );
+      const regra =
+        (administradoraIdInput
+          ? candidatas.find((r) => r.administradoraId === administradoraIdInput)
+          : undefined) ||
+        (administradoraNomeInput
+          ? candidatas.find(
+              (r) =>
+                r.administradoraNome &&
+                r.administradoraNome.toLowerCase() === administradoraNomeInput.toLowerCase()
+            )
+          : undefined) ||
+        candidatas.find((r) => !r.administradoraId) ||
+        candidatas[0];
       if (regra) {
         setPercentualComissao(regra.percentualComissao);
         setTipoTabelaInput(regra.tipoTabela || 'Linear');
         setPercentualAdesaoInput(regra.percentualAdesao || 0);
         setPercentualMensalInput(regra.percentualMensal || 0);
         setPercentuaisParcelasInput(regra.percentuaisParcelas);
-        if (regra.administradoraId) {
-          setAdministradoraIdInput(regra.administradoraId);
-          setAdministradoraNomeInput(regra.administradoraNome || '');
-        } else if (regra.administradoraNome) {
-          setAdministradoraNomeInput(regra.administradoraNome);
-          const adm = administradoras.find(a => a.nome.toLowerCase() === regra.administradoraNome?.toLowerCase());
-          if (adm) setAdministradoraIdInput(adm.id);
+        if (!administradoraIdInput) {
+          if (regra.administradoraId) {
+            setAdministradoraIdInput(regra.administradoraId);
+            setAdministradoraNomeInput(regra.administradoraNome || '');
+          } else if (regra.administradoraNome) {
+            setAdministradoraNomeInput(regra.administradoraNome);
+            const adm = administradoras.find(a => a.nome.toLowerCase() === regra.administradoraNome?.toLowerCase());
+            if (adm) setAdministradoraIdInput(adm.id);
+          }
         }
       } else {
         setPercentualComissao(0);
@@ -348,7 +374,7 @@ export const NovaVendaDialog: React.FC<NovaVendaDialogProps> = ({
       setPercentualMensalInput(0);
       setPercentuaisParcelasInput(undefined);
     }
-  }, [qtdParcelas, tabela, segmento, regras, administradoras]);
+  }, [qtdParcelas, tabela, segmento, administradoraIdInput, administradoraNomeInput, regrasEfetivasModal, administradoras]);
 
   const handleSalvarVenda = () => {
     const tempErrors: Record<string, string> = {};

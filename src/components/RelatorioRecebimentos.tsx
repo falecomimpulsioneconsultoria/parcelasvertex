@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
@@ -55,6 +55,7 @@ import Snackbar from '@mui/material/Snackbar';
 import type { LancamentoVenda, Vendedor, RegraMaster, RegraFilha, Empresa, UserPermissions, StatusParcela, Administradora } from '../types';
 import {
   analisarRecalculoParcela,
+  obterComissaoEfetivaParcelaParaEmpresa,
   simularEscoposRecalculo,
   type EscopoRecalculo,
 } from '../utils/recalculoRegra';
@@ -140,8 +141,13 @@ interface ParcelaLinha {
   dataRelatorioRecebimento?: string;    // Data de recebimento da comissão (YYYY-MM-DD)
   dataCancelamento?: string;            // Data em que a parcela foi cancelada (YYYY-MM-DD)
   precisaRecalcular?: boolean;          // true quando a tabela base vigente diverge da comissão atual
+  comissaoGravadaRegra?: number;        // Valor gravado atualmente na célula (antes do recálculo)
   comissaoEsperadaRegra?: number;       // Valor esperado pela tabela base (Master ou Filha)
-  diferencaRegra?: number;              // comissaoEsperadaRegra - comissao
+  diferencaRegra?: number;              // comissaoEsperadaRegra - comissaoGravadaRegra
+  origemRegra?: 'master' | 'filha' | 'espelho'; // Origem da regra usada no cálculo efetivo exibido
+  origemRegraRecalculo?: 'master' | 'filha' | 'espelho'; // Origem da regra usada na análise de recálculo
+  percentualEfetivo?: number;           // Percentual efetivo da parcela na tabela da empresa
+  isVendaEspelho?: boolean;             // True se for venda espelho (diferencial da matriz sobre venda da filha)
   // Espelhamento
   grupoVisual: string;                 // Mês em que a linha será renderizada (YYYY-MM)
   isEspelho: boolean;                  // True se for a linha de caixa (gerada no mês do pagamento)
@@ -390,6 +396,16 @@ const obterDadosRelatorioParcela = (item: ParcelaLinha): { numero?: string; data
   return { numero, data };
 };
 
+const labelOrigemRegra = (origem?: 'master' | 'filha' | 'espelho'): string => {
+  if (origem === 'filha') return 'Tabela Filha';
+  if (origem === 'espelho') return 'Diferencial Espelho';
+  if (origem === 'master') return 'Tabela Master';
+  return 'Tabela Base';
+};
+
+const formatarPercentualCurto = (v: number): string =>
+  `${v.toFixed(2).replace('.', ',')}%`;
+
 // ──────────────────────────────────────────────────────────
 // PDF Export Helper
 // ──────────────────────────────────────────────────────────
@@ -415,18 +431,17 @@ const exportarRecebimentosParaPDF = (
         if (item.empresaId) {
           const empObj = mapaEmpresas.get(item.empresaId);
           if (empObj?.nome) return empObj.nome;
-          if (item.empresaId === 'emp_shazam') return 'Shazam';
-          if (item.empresaId === 'emp_winvest') return 'Winvest';
         }
-        return 'Vertex';
+        return empresasLista.length > 0 ? 'Empresa' : 'Vertex';
       })
     ),
   ];
-  const empresaCabecalho = empresasNomes.length > 0 ? empresasNomes.join(' / ') : 'Vertex';
+  const empresaCabecalho = empresasNomes.length > 0 ? empresasNomes.join(' / ') : 'Empresa';
 
   // Calcula imposto sobre o VALOR TOTAL de comissão por empresa filha (com percentualImposto > 0)
   const totalBrutoPorAliquota = new Map<number, number>();
   itens.forEach((item) => {
+    if (item.isEspelho) return;
     const empObj = item.empresaId ? mapaEmpresas.get(item.empresaId) : undefined;
     const pctImposto =
       empObj && empObj.empresaMaeId && Number(empObj.percentualImposto || 0) > 0
@@ -609,7 +624,9 @@ const exportarRecebimentosParaPDF = (
       formatarData(item.dataVencimento),
       formatarMoeda(item.valorVenda),
       formatarMoeda(item.valorParcela),
-      item.tabela,
+      item.percentualEfetivo != null
+        ? `${item.tabela}\n${item.origemRegra === 'espelho' ? 'Dif. ' : ''}${formatarPercentualCurto(item.percentualEfetivo)}`
+        : item.tabela,
       item.statusParcela,
       item.situacaoRecebimento,
       textoRelatorio,
@@ -822,6 +839,7 @@ const SubGrupoData = ({
   onRecalcularComissao,
   permissoes,
   isMaster,
+  isEmpresaFilhaView = false,
   podeVerFinanceiro,
   podeEditarFinanceiro = true,
   podeReceberParcelas = true,
@@ -845,6 +863,7 @@ const SubGrupoData = ({
   onRecalcularComissao?: (item: ParcelaLinha) => void;
   permissoes?: UserPermissions;
   isMaster?: boolean;
+  isEmpresaFilhaView?: boolean;
   podeVerFinanceiro?: boolean;
   podeEditarFinanceiro?: boolean;
   podeReceberParcelas?: boolean;
@@ -1246,7 +1265,29 @@ const SubGrupoData = ({
                         {formatarMoeda(item.valorParcela)}
                       </TableCell>
                       <TableCell sx={{ bgcolor: rowBg, py: 0.8, fontSize: '0.68rem', color: 'text.secondary' }}>
-                        {item.tabela}
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.2 }}>
+                          <span>{item.tabela}</span>
+                          {podeVerFinanceiro && item.percentualEfetivo != null && (
+                            <Tooltip
+                              title={labelOrigemRegra(item.origemRegra)}
+                              arrow
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontSize: '0.62rem',
+                                  fontWeight: 700,
+                                  color: item.origemRegra === 'espelho' ? '#8b5cf6' : 'text.secondary',
+                                  lineHeight: 1.1,
+                                  width: 'fit-content',
+                                }}
+                              >
+                                {item.origemRegra === 'espelho' ? 'Dif. ' : ''}
+                                {formatarPercentualCurto(item.percentualEfetivo)}
+                              </Typography>
+                            </Tooltip>
+                          )}
+                        </Box>
                       </TableCell>
                       <TableCell sx={{ bgcolor: rowBg, py: 0.8 }}>
                         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
@@ -1346,9 +1387,10 @@ const SubGrupoData = ({
                             {item.precisaRecalcular &&
                               !item.isEspelho &&
                               onRecalcularComissao &&
-                              podeEditarFinanceiro && (
+                              podeEditarFinanceiro &&
+                              (!isEmpresaFilhaView || item.origemRegraRecalculo === 'filha') && (
                                 <Tooltip
-                                  title={`Tabela base atualizada: ${formatarMoeda(item.comissao)} → ${formatarMoeda(item.comissaoEsperadaRegra ?? item.comissao)} (${(item.diferencaRegra ?? 0) >= 0 ? '+' : ''}${formatarMoeda(item.diferencaRegra ?? 0)}). Clique para recalcular.`}
+                                  title={`${labelOrigemRegra(item.origemRegraRecalculo)} atualizada: ${formatarMoeda(item.comissaoGravadaRegra ?? item.comissao)} → ${formatarMoeda(item.comissaoEsperadaRegra ?? item.comissao)} (${(item.diferencaRegra ?? 0) >= 0 ? '+' : ''}${formatarMoeda(item.diferencaRegra ?? 0)}). Clique para recalcular.`}
                                   arrow
                                 >
                                   <IconButton
@@ -1544,6 +1586,7 @@ const GrupoRecebimento = ({
   onRecalcularComissao,
   permissoes,
   isMaster,
+  isEmpresaFilhaView = false,
   podeVerFinanceiro,
   podeEditarFinanceiro = true,
   podeReceberParcelas = true,
@@ -1564,6 +1607,7 @@ const GrupoRecebimento = ({
   onRecalcularComissao?: (item: ParcelaLinha) => void;
   permissoes?: UserPermissions;
   isMaster?: boolean;
+  isEmpresaFilhaView?: boolean;
   podeVerFinanceiro?: boolean;
   podeEditarFinanceiro?: boolean;
   podeReceberParcelas?: boolean;
@@ -1575,6 +1619,11 @@ const GrupoRecebimento = ({
   const isDark = theme.palette.mode === 'dark';
 
   const [selecionados, setSelecionados] = useState<string[]>(() => grupo.itens.map(i => i.id));
+  const idsGrupoKey = useMemo(() => grupo.itens.map((i) => i.id).join('|'), [grupo.itens]);
+
+  useEffect(() => {
+    setSelecionados(grupo.itens.map((i) => i.id));
+  }, [idsGrupoKey]);
 
   const handleToggleSelecionar = (id: string) => {
     setSelecionados(prev =>
@@ -1615,11 +1664,11 @@ const GrupoRecebimento = ({
       return 0;
     });
 
-    const totalComissoes = itensParaExportar.reduce((acc, i) => acc + i.comissao, 0);
+    const totalComissoes = itensParaExportar.reduce((acc, i) => acc + (i.isEspelho ? 0 : i.comissao), 0);
     const pacsUnicos = new Set<string>();
     let totalCredito = 0;
     itensParaExportar.forEach(i => {
-      if (!pacsUnicos.has(i.vendaId)) {
+      if (!i.isEspelho && !i.isVendaEspelho && !pacsUnicos.has(i.vendaId)) {
         pacsUnicos.add(i.vendaId);
         totalCredito += i.valorVenda;
       }
@@ -1918,8 +1967,15 @@ const GrupoRecebimento = ({
         <Box sx={{ display: 'flex', flexDirection: 'column' }}>
           {datasUnicas.map((dtPrev) => {
             const itensDaData = grupo.itens.filter((i) => i.dataPrevisaoRecebimento === dtPrev);
-            const totalComissaoData = itensDaData.reduce((acc, i) => acc + i.comissao, 0);
-            const totalCreditoData = itensDaData.reduce((acc, i) => acc + i.valorVenda, 0);
+            const totalComissaoData = itensDaData.reduce((acc, i) => acc + (i.isEspelho ? 0 : i.comissao), 0);
+            const pacsData = new Set<string>();
+            let totalCreditoData = 0;
+            itensDaData.forEach((i) => {
+              if (!i.isEspelho && !i.isVendaEspelho && !pacsData.has(i.vendaId)) {
+                pacsData.add(i.vendaId);
+                totalCreditoData += i.valorVenda;
+              }
+            });
             return (
               <SubGrupoData
                 key={dtPrev}
@@ -1942,6 +1998,7 @@ const GrupoRecebimento = ({
                 onRecalcularComissao={onRecalcularComissao}
                 permissoes={permissoes}
                 isMaster={isMaster}
+                isEmpresaFilhaView={isEmpresaFilhaView}
                 podeVerFinanceiro={podeVerFinanceiro}
                 podeEditarFinanceiro={podeEditarFinanceiro}
                 podeReceberParcelas={podeReceberParcelas}
@@ -1967,6 +2024,9 @@ interface RelatorioRecebimentosProps {
   regrasMasterBase?: RegraMaster[];
   regrasFilha?: RegraFilha[];
   empresas?: Empresa[];
+  empresaAtivaId?: string;
+  empresaAtual?: Empresa;
+  isEmpresaFilha?: boolean;
   dataInicio: string;
   dataFim: string;
   ciclos: Record<string, [number, number]>;
@@ -1990,6 +2050,9 @@ export const RelatorioRecebimentos = ({
   regrasMasterBase,
   regrasFilha = [],
   empresas = [],
+  empresaAtivaId,
+  empresaAtual,
+  isEmpresaFilha,
   dataInicio,
   dataFim,
   ciclos,
@@ -2029,6 +2092,20 @@ export const RelatorioRecebimentos = ({
   }>({ open: false, item: null, escopo: 'adiante', salvando: false });
 
   const regrasBaseParaRecalculo = regrasMasterBase && regrasMasterBase.length > 0 ? regrasMasterBase : regras;
+
+  const empresaAtualResolvida = useMemo(
+    () => empresaAtual || (empresaAtivaId ? empresas.find((e) => e.id === empresaAtivaId) : undefined),
+    [empresaAtual, empresaAtivaId, empresas]
+  );
+  const isFilhaEfetiva = Boolean(isEmpresaFilha || empresaAtualResolvida?.empresaMaeId);
+
+  const vendasIsoladas = useMemo(() => {
+    return vendas.filter((v) => {
+      if (empresaAtivaId && (v.empresaId || 'emp_vertex') !== empresaAtivaId) return false;
+      if (isFilhaEfetiva && v.isVendaEspelho) return false;
+      return true;
+    });
+  }, [vendas, empresaAtivaId, isFilhaEfetiva]);
 
   const handleAbrirModalRecalculo = (item: ParcelaLinha) => {
     setModalRecalculo({
@@ -2070,7 +2147,7 @@ export const RelatorioRecebimentos = ({
 
   const resumoModalRecalculo = useMemo(() => {
     if (!modalRecalculo.open || !modalRecalculo.item) return null;
-    const venda = vendas.find((v) => v.id === modalRecalculo.item!.vendaId);
+    const venda = vendasIsoladas.find((v) => v.id === modalRecalculo.item!.vendaId);
     if (!venda) return null;
     return simularEscoposRecalculo(
       venda,
@@ -2079,7 +2156,7 @@ export const RelatorioRecebimentos = ({
       regrasFilha,
       empresas
     );
-  }, [modalRecalculo.open, modalRecalculo.item, vendas, regrasBaseParaRecalculo, regrasFilha, empresas]);
+  }, [modalRecalculo.open, modalRecalculo.item, vendasIsoladas, regrasBaseParaRecalculo, regrasFilha, empresas]);
 
   // ── Modal: Registrar Pagamento do Cliente ──
   const [modalPaga, setModalPaga] = useState<{
@@ -2374,7 +2451,7 @@ export const RelatorioRecebimentos = ({
   const parcelas = useMemo<ParcelaLinha[]>(() => {
     const lista: ParcelaLinha[] = [];
 
-    vendas.forEach((venda) => {
+    vendasIsoladas.forEach((venda) => {
       if (venda.statusCliente === 'Cancelado') return;
 
       const todasParcelasVenda = Object.keys(venda.projecaoMensal)
@@ -2420,9 +2497,13 @@ export const RelatorioRecebimentos = ({
           (venda.vendedorNome || '').toLowerCase().includes(termoBusca)
         )) return;
 
-        // Filtro por número de relatório ADM
+        // Filtro por número de relatório ADM ou de recebimento da parcela
         const termoRel = buscaRelatorio.trim().toLowerCase();
-        if (termoRel && !(venda.numeroRelatorio || '').toLowerCase().includes(termoRel)) return;
+        if (termoRel) {
+          const matchVendaRel = (venda.numeroRelatorio || '').toLowerCase().includes(termoRel);
+          const matchParcelaRel = (celula.numeroRelatorioRecebimento || '').toLowerCase().includes(termoRel);
+          if (!matchVendaRel && !matchParcelaRel) return;
+        }
 
         const dtPag = statusParcela === 'Paga'
           ? (celula.dataRelatorioRecebimento || celula.dataPagamentoCliente || celula.dataRecebimento || celula.dataVencimento)
@@ -2432,6 +2513,15 @@ export const RelatorioRecebimentos = ({
         const mesPagamento = dtPag ? dtPag.substring(0, 7) : undefined;
         const pagaForaCompetencia = !!mesPagamento && (mesPagamento !== mesVencimento);
 
+        const comissaoEfetivaInfo = obterComissaoEfetivaParcelaParaEmpresa(
+          venda,
+          celula,
+          mesChave,
+          regrasBaseParaRecalculo,
+          regrasFilha,
+          empresas
+        );
+
         const infoRecalculo = analisarRecalculoParcela(
           venda,
           mesChave,
@@ -2439,6 +2529,9 @@ export const RelatorioRecebimentos = ({
           regrasFilha,
           empresas
         );
+
+        const origemRecalculo = infoRecalculo.regraEfetiva?.origem;
+        const recalculoPermitidoEmpresa = !isFilhaEfetiva || origemRecalculo === 'filha';
 
         const linhaBase: Omit<ParcelaLinha, 'id' | 'grupoVisual' | 'isEspelho' | 'pagaForaCompetencia'> = {
           vendaId: venda.id,
@@ -2453,7 +2546,7 @@ export const RelatorioRecebimentos = ({
           mesReferencia: mesChave,
           dataVencimento: dtVenc,
           dataPrevisaoRecebimento: dtPrev,
-          comissao: celula.comissaoGerada || 0,
+          comissao: comissaoEfetivaInfo.comissao,
           valorParcela: celula.valorParcela || venda.valorParcela,
           valorVenda: venda.valorVenda,
           statusParcela,
@@ -2469,9 +2562,14 @@ export const RelatorioRecebimentos = ({
             ? (celula.dataRelatorioRecebimento || celula.dataRecebimento)
             : undefined,
           dataCancelamento: celula.dataCancelamento,
-          precisaRecalcular: infoRecalculo.precisaRecalcular,
+          precisaRecalcular: recalculoPermitidoEmpresa ? infoRecalculo.precisaRecalcular : false,
+          comissaoGravadaRegra: infoRecalculo.comissaoAtual,
           comissaoEsperadaRegra: infoRecalculo.comissaoEsperada,
           diferencaRegra: infoRecalculo.diferenca,
+          origemRegra: comissaoEfetivaInfo.origemRegra,
+          origemRegraRecalculo: origemRecalculo,
+          percentualEfetivo: comissaoEfetivaInfo.percentualEfetivo,
+          isVendaEspelho: Boolean(venda.isVendaEspelho),
         };
 
         // 1. Linha Original (Competência)
@@ -2528,7 +2626,7 @@ export const RelatorioRecebimentos = ({
     });
 
     return lista;
-  }, [vendas, regrasBaseParaRecalculo, regrasFilha, empresas, dataInicio, dataFim, ciclos, busca, buscaRelatorio, filtroStatus, filtroTipo, filtroDataPagamentoInicio, filtroDataPagamentoFim]);
+  }, [vendasIsoladas, isFilhaEfetiva, regrasBaseParaRecalculo, regrasFilha, empresas, dataInicio, dataFim, ciclos, busca, buscaRelatorio, filtroStatus, filtroTipo, filtroDataPagamentoInicio, filtroDataPagamentoFim]);
 
   // 1.1 Vendas (1ª parcela) avaliadas pela Data da Venda (dataVenda) para o cálculo de "Vendas do Mês" e "Crédito de Vendas"
   const vendasPorDataVenda = useMemo(() => {
@@ -2540,9 +2638,10 @@ export const RelatorioRecebimentos = ({
       mesVenda: string;
       valorVenda: number;
       comissaoPrimeiraParcela: number;
+      isVendaEspelho: boolean;
     }[] = [];
 
-    vendas.forEach((venda) => {
+    vendasIsoladas.forEach((venda) => {
       if (venda.statusCliente === 'Cancelado') return;
 
       const todasParcelasVenda = Object.keys(venda.projecaoMensal)
@@ -2585,7 +2684,11 @@ export const RelatorioRecebimentos = ({
       )) return;
 
       const termoRel = buscaRelatorio.trim().toLowerCase();
-      if (termoRel && !(venda.numeroRelatorio || '').toLowerCase().includes(termoRel)) return;
+      if (termoRel) {
+        const matchVendaRel = (venda.numeroRelatorio || '').toLowerCase().includes(termoRel);
+        const matchParcelaRel = (celula1.numeroRelatorioRecebimento || '').toLowerCase().includes(termoRel);
+        if (!matchVendaRel && !matchParcelaRel) return;
+      }
 
       const dtPag1 = statusParcela1 === 'Paga'
         ? (celula1.dataRelatorioRecebimento || celula1.dataPagamentoCliente || celula1.dataRecebimento || celula1.dataVencimento)
@@ -2597,17 +2700,27 @@ export const RelatorioRecebimentos = ({
       const dtVenda = venda.dataVenda || dtVenc1;
       const mesVenda = dtVenda.substring(0, 7);
 
+      const comissaoEfetiva1 = obterComissaoEfetivaParcelaParaEmpresa(
+        venda,
+        celula1,
+        mesChave1,
+        regrasBaseParaRecalculo,
+        regrasFilha,
+        empresas
+      );
+
       resultado.push({
         vendaId: venda.id,
         dataVenda: dtVenda,
         mesVenda,
         valorVenda: venda.valorVenda,
-        comissaoPrimeiraParcela: celula1.comissaoGerada || 0,
+        comissaoPrimeiraParcela: comissaoEfetiva1.comissao,
+        isVendaEspelho: Boolean(venda.isVendaEspelho),
       });
     });
 
     return resultado;
-  }, [vendas, busca, buscaRelatorio, filtroStatus, filtroTipo, filtroDataPagamentoInicio, filtroDataPagamentoFim]);
+  }, [vendasIsoladas, regrasBaseParaRecalculo, regrasFilha, empresas, busca, buscaRelatorio, filtroStatus, filtroTipo, filtroDataPagamentoInicio, filtroDataPagamentoFim]);
 
 
   // 2. Agrupa por grupoVisual (que é o Mês/Ano onde a linha deve aparecer)
@@ -2643,8 +2756,8 @@ export const RelatorioRecebimentos = ({
         const mesDaVenda = p.dataVenda ? p.dataVenda.substring(0, 7) : p.grupoVisual;
         const isVendaDoProprioMes = p.parcelaIndex === 1 && mesDaVenda === key;
         
-        // Garante que o crédito da cota (valorVenda) seja somado apenas 1x por PAC no mês
-        if (!pacsDoMes.has(p.vendaId)) {
+        // Garante que o crédito da cota (valorVenda) seja somado apenas 1x por PAC no mês (ignorando vendas espelho)
+        if (!p.isVendaEspelho && !pacsDoMes.has(p.vendaId)) {
           pacsDoMes.add(p.vendaId);
           // Parcela de venda realizada em mês anterior ou 2ª+ parcela conta como Recorrência no mês de vencimento
           if (!isVendaDoProprioMes) {
@@ -2662,16 +2775,18 @@ export const RelatorioRecebimentos = ({
     vendasPorDataVenda.forEach((v) => {
       const g = mapa.get(v.mesVenda);
       if (!g) return;
-      if (!pacsVendaPorMes.has(v.mesVenda)) {
-        pacsVendaPorMes.set(v.mesVenda, new Set<string>());
-      }
-      const pacsVenda = pacsVendaPorMes.get(v.mesVenda)!;
-      if (!pacsVenda.has(v.vendaId)) {
-        pacsVenda.add(v.vendaId);
-        g.totalCreditoVendas += v.valorVenda;
+      if (!v.isVendaEspelho) {
+        if (!pacsVendaPorMes.has(v.mesVenda)) {
+          pacsVendaPorMes.set(v.mesVenda, new Set<string>());
+        }
+        const pacsVenda = pacsVendaPorMes.get(v.mesVenda)!;
+        if (!pacsVenda.has(v.vendaId)) {
+          pacsVenda.add(v.vendaId);
+          g.totalCreditoVendas += v.valorVenda;
+        }
+        g.qtdNovasVendas += 1;
       }
       g.totalComissaoVendas += v.comissaoPrimeiraParcela;
-      g.qtdNovasVendas += 1;
     });
 
     // Recalcula totais por status após montar os grupos
@@ -2688,12 +2803,12 @@ export const RelatorioRecebimentos = ({
   const totalComissoes = grupos.reduce((acc, g) => acc + g.totalComissoes, 0);
   const totalQtd = grupos.reduce((acc, g) => acc + g.qtdParcelas, 0);
 
-  // Calcula o crédito total considerando PACs únicos (em vez de somar todos os grupos e duplicar se o mesmo PAC aparecer em meses diferentes)
+  // Calcula o crédito total considerando PACs únicos (ignorando vendas espelho e espelhos de caixa)
   const totalCredito = useMemo(() => {
     const pacsUnicos = new Set<string>();
     let creditoUnico = 0;
     parcelas.forEach(p => {
-      if (!p.isEspelho && !pacsUnicos.has(p.vendaId)) {
+      if (!p.isEspelho && !p.isVendaEspelho && !pacsUnicos.has(p.vendaId)) {
         pacsUnicos.add(p.vendaId);
         creditoUnico += p.valorVenda;
       }
@@ -2710,16 +2825,20 @@ export const RelatorioRecebimentos = ({
     });
     const pacsUnicos = new Set<string>();
     let creditoUnico = 0;
+    let qtdReais = 0;
     vendasNoPeriodo.forEach(v => {
-      if (!pacsUnicos.has(v.vendaId)) {
-        pacsUnicos.add(v.vendaId);
-        creditoUnico += v.valorVenda;
+      if (!v.isVendaEspelho) {
+        if (!pacsUnicos.has(v.vendaId)) {
+          pacsUnicos.add(v.vendaId);
+          creditoUnico += v.valorVenda;
+        }
+        qtdReais += 1;
       }
     });
     return {
       comissao: vendasNoPeriodo.reduce((acc, v) => acc + v.comissaoPrimeiraParcela, 0),
       credito: creditoUnico,
-      qtd: vendasNoPeriodo.length
+      qtd: qtdReais
     };
   }, [vendasPorDataVenda, dataInicio, dataFim]);
 
@@ -2732,7 +2851,7 @@ export const RelatorioRecebimentos = ({
     const pacsUnicos = new Set<string>();
     let creditoUnico = 0;
     itensRecorrentes.forEach(p => {
-      if (!pacsUnicos.has(p.vendaId)) {
+      if (!p.isVendaEspelho && !pacsUnicos.has(p.vendaId)) {
         pacsUnicos.add(p.vendaId);
         creditoUnico += p.valorVenda;
       }
@@ -2745,7 +2864,7 @@ export const RelatorioRecebimentos = ({
   }, [parcelas]);
 
   const totalCreditosVencidos = useMemo(() => {
-    const itensVencidos = parcelas.filter(p => !p.isEspelho && p.statusParcela === 'Vencida');
+    const itensVencidos = parcelas.filter(p => !p.isEspelho && !p.isVendaEspelho && p.statusParcela === 'Vencida');
     const pacsUnicos = new Set<string>();
     let creditoUnico = 0;
     itensVencidos.forEach(p => {
@@ -2758,7 +2877,7 @@ export const RelatorioRecebimentos = ({
   }, [parcelas]);
 
   const totalCreditosCancelados = useMemo(() => {
-    const itensCancelados = parcelas.filter(p => !p.isEspelho && ['Cancelada', 'Estornada'].includes(p.statusParcela));
+    const itensCancelados = parcelas.filter(p => !p.isEspelho && !p.isVendaEspelho && ['Cancelada', 'Estornada'].includes(p.statusParcela));
     const pacsUnicos = new Set<string>();
     let creditoUnico = 0;
     itensCancelados.forEach(p => {
@@ -3218,6 +3337,7 @@ export const RelatorioRecebimentos = ({
                 onRecalcularComissao={handleAbrirModalRecalculo}
                 permissoes={permissoes}
                 isMaster={isMaster}
+                isEmpresaFilhaView={isFilhaEfetiva}
                 podeVerFinanceiro={podeVerFinanceiro}
                 podeEditarFinanceiro={podeEditarFinanceiro}
                 podeReceberParcelas={podeReceberEfetivo}
@@ -3570,7 +3690,10 @@ export const RelatorioRecebimentos = ({
             setSnackbarMsg('✅ Venda lançada com sucesso!');
           }}
           vendedores={vendedores}
-          regras={regras}
+          regras={regrasBaseParaRecalculo}
+          regrasFilha={regrasFilha}
+          empresas={empresas}
+          empresaAtivaId={empresaAtivaId}
           ciclos={ciclos}
           administradoras={administradoras}
           clientes={clientes}
@@ -3735,10 +3858,33 @@ export const RelatorioRecebimentos = ({
               Recalcular Comissão pela Tabela Base
             </Typography>
             {modalRecalculo.item && (
-              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 500 }}>
-                {modalRecalculo.item.cliente}
-                {modalRecalculo.item.pac ? ` · PAC ${modalRecalculo.item.pac}` : ''} · {modalRecalculo.item.tabela}
-              </Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap', mt: 0.3 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 500 }}>
+                  {modalRecalculo.item.cliente}
+                  {modalRecalculo.item.pac ? ` · PAC ${modalRecalculo.item.pac}` : ''} · {modalRecalculo.item.tabela}
+                </Typography>
+                <Chip
+                  size="small"
+                  label={labelOrigemRegra(modalRecalculo.item.origemRegraRecalculo)}
+                  sx={{
+                    height: 18,
+                    fontSize: '0.62rem',
+                    fontWeight: 700,
+                    bgcolor:
+                      modalRecalculo.item.origemRegraRecalculo === 'filha'
+                        ? 'rgba(14,165,233,0.14)'
+                        : modalRecalculo.item.origemRegraRecalculo === 'espelho'
+                        ? 'rgba(139,92,246,0.14)'
+                        : 'rgba(99,102,241,0.14)',
+                    color:
+                      modalRecalculo.item.origemRegraRecalculo === 'filha'
+                        ? '#0ea5e9'
+                        : modalRecalculo.item.origemRegraRecalculo === 'espelho'
+                        ? '#8b5cf6'
+                        : '#6366f1',
+                  }}
+                />
+              </Box>
             )}
           </Box>
         </DialogTitle>
@@ -3766,7 +3912,7 @@ export const RelatorioRecebimentos = ({
                   </Typography>
                   <Typography variant="body2" sx={{ fontWeight: 700, mt: 0.2 }}>
                     <Box component="span" sx={{ color: 'text.secondary', textDecoration: 'line-through', mr: 1 }}>
-                      {formatarMoeda(modalRecalculo.item.comissao)}
+                      {formatarMoeda(modalRecalculo.item.comissaoGravadaRegra ?? modalRecalculo.item.comissao)}
                     </Box>
                     <Box component="span" sx={{ color: '#10b981', fontWeight: 800 }}>
                       → {formatarMoeda(modalRecalculo.item.comissaoEsperadaRegra ?? modalRecalculo.item.comissao)}

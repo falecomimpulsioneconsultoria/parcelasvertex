@@ -137,6 +137,7 @@ export const getNavItem = (view: NavViewId): NavItemConfig =>
 export interface NavPermissionContext {
   role?: UserRole | string;
   podeVerFinanceiro: boolean;
+  podeVerRecebimentos?: boolean;
   podeVerAbaRepasse: boolean;
   podeVerConciliacaoPdf: boolean;
   podeVerConfiguracoes: boolean;
@@ -170,6 +171,7 @@ export const isViewAllowed = (view: NavViewId, ctx: NavPermissionContext): boole
     case 'minhas_comissoes':
       return false;
     case 'relatorio':
+      return Boolean(ctx.podeVerRecebimentos ?? ctx.podeVerFinanceiro);
     case 'relatorio_comissoes':
       return ctx.podeVerFinanceiro;
     case 'conciliacao_pdf':

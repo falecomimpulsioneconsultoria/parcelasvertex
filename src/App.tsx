@@ -37,7 +37,13 @@ import {
   parseHashRoute,
   type NavViewId,
 } from './components/layout/navigationConfig';
-import { aplicarRecalculoVenda, type EscopoRecalculo } from './utils/recalculoRegra';
+import {
+  aplicarRecalculoVenda,
+  encontrarRegraMasterParaVenda,
+  encontrarRegraVigenteVenda,
+  resolverRegrasEfetivasParaEmpresa,
+  type EscopoRecalculo,
+} from './utils/recalculoRegra';
 
 import {
   type RegraMaster,
@@ -431,6 +437,7 @@ function App() {
       ? (usuarioLogado?.empresaId || 'emp_vertex')
       : (empresaAtivaId || 'emp_vertex');
   const podeVerFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster || isRepresentante;
+  const podeVerRecebimentos = podeVerFinanceiro || isEditor;
   const podeEditarFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster;
   const podeReceberParcelas = Boolean(
     podeEditarFinanceiro &&
@@ -559,37 +566,12 @@ function App() {
   // Regras efetivas para exibição no SimuladorVendas:
   // Se for uma empresa filha (ou se o master estiver visualizando uma filha), usa as regrasMaster da mãe mas sobrescreve % com os da filha.
   const regrasEfetivasParaEmpresaAtual = useMemo((): RegraMaster[] => {
-    const empId = empresaAtivaIdEfetiva || 'emp_vertex';
-    const empObj = empresas.find(e => e.id === empId);
-
-    if (!empObj?.empresaMaeId) {
-      // Empresa mãe ou standalone: vê apenas as regras da sua empresa (ou globais)
-      return regras.filter(r => !r.empresaId || r.empresaId === empId);
-    }
-
-    // Empresa filha: mostra as regras da empresa mãe com os %s da filha sobrepostos, MAIS as regras próprias da filha
-    const regrasDaMae = regras.filter(r => !r.empresaId || r.empresaId === empObj.empresaMaeId);
-    const regrasDaFilha = regras.filter(r => r.empresaId === empId);
-
-    const regrasMaeEfetivas = regrasDaMae.map(rm => {
-      const rFilha = regrasFilha.find(
-        rf => rf.regraMasterId === rm.id && rf.empresaFilhaId === empId
-      );
-      if (rFilha) {
-        return {
-          ...rm,
-          tipoTabela: rFilha.tipoTabela || rm.tipoTabela || 'Linear',
-          percentualComissao: rFilha.percentualComissao,
-          percentualAdesao: rFilha.percentualAdesao ?? rm.percentualAdesao,
-          percentualMensal: rFilha.percentualMensal ?? rm.percentualMensal,
-          percentuaisParcelas: rFilha.percentuaisParcelas ?? rm.percentuaisParcelas,
-          percentualComissaoContemplacao: rFilha.percentualComissaoContemplacao ?? rm.percentualComissaoContemplacao,
-        };
-      }
-      return rm; // Sem regra filha: usa o % da mãe
-    });
-    
-    return [...regrasMaeEfetivas, ...regrasDaFilha];
+    return resolverRegrasEfetivasParaEmpresa(
+      empresaAtivaIdEfetiva || 'emp_vertex',
+      regras,
+      regrasFilha,
+      empresas
+    );
   }, [regras, regrasFilha, empresas, empresaAtivaIdEfetiva]);
 
   // Para o super_master sem tenant vê tudo (filtro interno); com tenant ou master/filial vê regras efetivas da empresa ativa; financeiro_master sem filtro vê matriz + suas filhas
@@ -643,6 +625,9 @@ function App() {
     if (isSuperMaster) {
       if (empresaAtivaId) {
         base = base.filter(v => (v.empresaId || 'emp_vertex') === empresaAtivaId);
+        if (empresaAtivaEhFilha) {
+          base = base.filter(v => !v.isVendaEspelho);
+        }
       }
     } else if (isFinanceiroMaster) {
       if (empresaAtivaId) {
@@ -1302,6 +1287,7 @@ function App() {
     () => ({
       role: usuarioLogado?.role,
       podeVerFinanceiro,
+      podeVerRecebimentos,
       podeVerAbaRepasse,
       podeVerConciliacaoPdf,
       podeVerConfiguracoes,
@@ -1310,6 +1296,7 @@ function App() {
     [
       usuarioLogado?.role,
       podeVerFinanceiro,
+      podeVerRecebimentos,
       podeVerAbaRepasse,
       podeVerConciliacaoPdf,
       podeVerConfiguracoes,
@@ -1508,7 +1495,9 @@ function App() {
     const espelhosParaSalvar: LancamentoVenda[] = [];
     const espelhosMap = new Map<string, LancamentoVenda>();
 
-    if (!vendaAlvo.isVendaEspelho) {
+    const podeRecalcularEspelhosMae =
+      isSuperMaster || (!empresaUsuarioEhFilha && podeEditarFinanceiro);
+    if (!vendaAlvo.isVendaEspelho && podeRecalcularEspelhosMae) {
       vendas.forEach((v) => {
         if (v.vendaOrigemId === vendaAlvo.id && v.isVendaEspelho) {
           const espRecalc = aplicarRecalculoVenda(v, mesChave, escopo, regras, regrasFilha, empresas);
@@ -2376,12 +2365,37 @@ function App() {
       vendedorId: ehVendedor ? (vendedorIdEfetivo || novaVenda.vendedorId) : novaVenda.vendedorId,
       vendedorNome: ehVendedor ? (vendedorNomeEfetivo || novaVenda.vendedorNome) : novaVenda.vendedorNome,
     };
-    setVendas((prev) => [...prev, vendaComEmpresa]);
-    salvarVendaSupabase(vendaComEmpresa).catch((err) => console.error('Erro Supabase Vendas:', err));
+    const empresaFilhaObj = empresas.find((e) => e.id === empId);
+    let vendaAjustada: LancamentoVenda = vendaComEmpresa;
+    let regraFilhaVigente = null as ReturnType<typeof encontrarRegraVigenteVenda>;
+    if (empresaFilhaObj?.empresaMaeId && !vendaAjustada.isVendaEspelho) {
+      regraFilhaVigente = encontrarRegraVigenteVenda(
+        vendaAjustada,
+        regras,
+        regrasFilha,
+        empresas
+      );
+      if (regraFilhaVigente?.origem === 'filha') {
+        const recalculada = aplicarRecalculoVenda(
+          vendaAjustada,
+          '',
+          'cota',
+          regras,
+          regrasFilha,
+          empresas
+        );
+        if (recalculada) {
+          vendaAjustada = recalculada;
+        }
+      }
+    }
+
+    setVendas((prev) => [...prev, vendaAjustada]);
+    salvarVendaSupabase(vendaAjustada).catch((err) => console.error('Erro Supabase Vendas:', err));
 
     // Se a venda veio da conversão de uma oportunidade do Pipeline CRM, marca como Ganha + loga timeline
-    if (vendaComEmpresa.oportunidadeId) {
-      const opOrigem = oportunidadesCrm.find((o) => o.id === vendaComEmpresa.oportunidadeId);
+    if (vendaAjustada.oportunidadeId) {
+      const opOrigem = oportunidadesCrm.find((o) => o.id === vendaAjustada.oportunidadeId);
       if (opOrigem) {
         const etapaGanho = etapasFunil.find(
           (e) => e.empresaId === (opOrigem.empresaId || empId) && e.tipo === 'ganho'
@@ -2392,22 +2406,22 @@ function App() {
           etapaId: etapaGanho?.id || opOrigem.etapaId,
           status: 'ganha',
           probabilidade: 100,
-          vendaGeradaId: vendaComEmpresa.id,
+          vendaGeradaId: vendaAjustada.id,
         });
 
-        if (vendaComEmpresa.clienteId) {
+        if (vendaAjustada.clienteId) {
           handleAdicionarInteracao({
             id: `int_conv_${Date.now()}`,
             empresaId: empId,
-            clienteId: vendaComEmpresa.clienteId,
+            clienteId: vendaAjustada.clienteId,
             oportunidadeId: opOrigem.id,
-            vendaId: vendaComEmpresa.id,
+            vendaId: vendaAjustada.id,
             usuarioId: usuarioLogado?.id,
             usuarioNome: usuarioLogado?.nome,
             tipo: 'sistema',
             direcao: 'interno',
             resumo: `Oportunidade "${opOrigem.titulo}" convertida em venda`,
-            detalhes: vendaComEmpresa.pac ? `PAC ${vendaComEmpresa.pac} · ${vendaComEmpresa.segmento}` : vendaComEmpresa.segmento,
+            detalhes: vendaAjustada.pac ? `PAC ${vendaAjustada.pac} · ${vendaAjustada.segmento}` : vendaAjustada.segmento,
             ocorridoEm: new Date().toISOString(),
           });
         }
@@ -2415,17 +2429,11 @@ function App() {
     }
 
     // ===== Lógica de geração de venda espelho para a empresa mãe =====
-    const empresaFilhaObj = empresas.find(e => e.id === empId);
-    if (empresaFilhaObj?.empresaMaeId) {
+    if (empresaFilhaObj?.empresaMaeId && !vendaAjustada.isVendaEspelho) {
       const maeId = empresaFilhaObj.empresaMaeId;
 
-      // Encontrar a regra mestre correspondente (da empresa mãe)
-      const regraMae = regras.find(r =>
-        r.segmento === novaVenda.segmento &&
-        r.tabela === novaVenda.tabela &&
-        r.qtdParcelas === novaVenda.qtdParcelas &&
-        (!r.empresaId || r.empresaId === maeId)
-      );
+      // Encontrar a regra mestre correspondente (da empresa mãe) considerando administradora e empresa
+      const regraMae = encontrarRegraMasterParaVenda(vendaAjustada, regras, maeId);
 
       // Encontrar a regra filha correspondente
       const regraFilhaCorrespondente = regrasFilha.find(rf =>
@@ -2434,7 +2442,7 @@ function App() {
       );
 
       if (regraMae && regraFilhaCorrespondente) {
-        const qtd = novaVenda.qtdParcelas;
+        const qtd = vendaAjustada.qtdParcelas;
         
         // Obter grade completa de parcelas da mãe
         let gradeMae = regraMae.percentuaisParcelas;
@@ -2450,10 +2458,10 @@ function App() {
           }
         }
 
-        // Obter grade completa de parcelas da filha
-        let gradeFilha = novaVenda.percentuaisParcelas || regraFilhaCorrespondente.percentuaisParcelas;
+        // Obter grade completa de parcelas da filha (usa estritamente regraFilhaCorrespondente)
+        let gradeFilha = regraFilhaCorrespondente.percentuaisParcelas;
         if (!gradeFilha || gradeFilha.length !== qtd) {
-          if (regraFilhaCorrespondente.tipoTabela === 'Adesão') {
+          if ((regraFilhaCorrespondente.tipoTabela || regraMae.tipoTabela) === 'Adesão') {
             const rest = Math.max(1, qtd - 1);
             const vM = Number(((regraFilhaCorrespondente.percentualMensal || 0) / rest).toFixed(3));
             gradeFilha = [regraFilhaCorrespondente.percentualAdesao || 0];
@@ -2473,7 +2481,7 @@ function App() {
         const temDiferencialPositivo = gradeDiferencial.some(d => d > 0);
 
         if (temDiferencialPositivo) {
-          const projecaoEspelho = { ...novaVenda.projecaoMensal };
+          const projecaoEspelho = { ...vendaAjustada.projecaoMensal };
           const difAdesao = gradeDiferencial[0] || 0;
           const difMensal = Number(gradeDiferencial.slice(1).reduce((a, b) => a + b, 0).toFixed(2));
 
@@ -2481,12 +2489,12 @@ function App() {
             calcularTotaisLinha(
               projecaoEspelho,
               percDifTotal,
-              novaVenda.qtdParcelas,
+              vendaAjustada.qtdParcelas,
               regraMae.tipoTabela || 'Linear',
               difAdesao,
               difMensal,
               gradeDiferencial,
-              novaVenda.valorParcela
+              vendaAjustada.valorParcela
             );
 
           // A empresa mãe deve ver apenas as parcelas geradas pelas diferenças de tabelas (onde comissão > 0)
@@ -2498,8 +2506,8 @@ function App() {
           });
 
           const vendaEspelho: LancamentoVenda = {
-            ...vendaComEmpresa,
-            id: `esp_${vendaComEmpresa.id}_${Date.now()}`,
+            ...vendaAjustada,
+            id: `esp_${vendaAjustada.id}_${Date.now()}`,
             empresaId: maeId,
             vendedorId: undefined,
             vendedorNome: undefined,
@@ -2512,7 +2520,7 @@ function App() {
             totalVendas: tvEsp,
             totalComissoes: tcEsp,
             isVendaEspelho: true,
-            vendaOrigemId: vendaComEmpresa.id,
+            vendaOrigemId: vendaAjustada.id,
             empresaFilhaOrigemId: empId,
           };
 
@@ -2526,8 +2534,8 @@ function App() {
           regraFilhaCorrespondente.percentualComissaoContemplacao != null
         ) {
           const percDifContempl = regraMae.percentualComissaoContemplacao - regraFilhaCorrespondente.percentualComissaoContemplacao;
-          if (percDifContempl > 0 && novaVenda.contemplado && novaVenda.comissaoContemplacao != null) {
-            const comissaoContemplEspelho = (novaVenda.comissaoContemplacao / regraFilhaCorrespondente.percentualComissaoContemplacao) * percDifContempl;
+          if (percDifContempl > 0 && vendaAjustada.contemplado && vendaAjustada.comissaoContemplacao != null) {
+            const comissaoContemplEspelho = (vendaAjustada.comissaoContemplacao / regraFilhaCorrespondente.percentualComissaoContemplacao) * percDifContempl;
             console.log('[ESPELHO] Diferencial de contemplação:', comissaoContemplEspelho);
           }
         }
@@ -2595,13 +2603,57 @@ function App() {
       // 2. Atualiza as vendas espelho
       nextVendas = nextVendas.map((v) => {
         if (v.vendaOrigemId !== vendaAtualizada.id || !v.isVendaEspelho) return v;
-        
+
+        const espelhoAtualizadoBase: LancamentoVenda = {
+          ...v,
+          cliente: vendaAtualizada.cliente,
+          pac: vendaAtualizada.pac,
+          segmento: vendaAtualizada.segmento,
+          tabela: vendaAtualizada.tabela,
+          qtdParcelas: vendaAtualizada.qtdParcelas,
+          administradoraId: vendaAtualizada.administradoraId,
+          administradoraNome: vendaAtualizada.administradoraNome,
+          valorVenda: vendaAtualizada.valorVenda,
+          valorParcela: vendaAtualizada.valorParcela,
+          dataVenda: vendaAtualizada.dataVenda,
+          statusCliente: vendaAtualizada.statusCliente,
+          statusPosVenda: vendaAtualizada.statusPosVenda,
+        };
+        const regraEspelho = encontrarRegraVigenteVenda(
+          espelhoAtualizadoBase,
+          regras,
+          regrasFilha,
+          empresas
+        );
+        const tipoTabelaEsp =
+          regraEspelho?.origem === 'espelho' ? regraEspelho.tipoTabela : (v.tipoTabela || 'Linear');
+        const percComissaoEsp =
+          regraEspelho?.origem === 'espelho' ? regraEspelho.percentualComissao : v.percentualComissao;
+        const percAdesaoEsp =
+          regraEspelho?.origem === 'espelho' ? regraEspelho.percentualAdesao : v.percentualAdesao;
+        const percMensalEsp =
+          regraEspelho?.origem === 'espelho' ? regraEspelho.percentualMensal : v.percentualMensal;
+        const percParcelasEsp =
+          regraEspelho?.origem === 'espelho' ? regraEspelho.percentuaisParcelas : v.percentuaisParcelas;
+
         const projecaoEspelho: Record<string, any> = {};
         Object.keys(vendaAtualizada.projecaoMensal).forEach((mes) => {
           const celVenda = vendaAtualizada.projecaoMensal[mes];
           const celEspAnterior = v.projecaoMensal?.[mes];
           projecaoEspelho[mes] = {
             ...celVenda,
+            // Preserva dados financeiros de recebimento/repasse do espelho (independentes da filha)
+            recebida: celEspAnterior?.recebida ?? false,
+            dataRecebimento: celEspAnterior?.dataRecebimento,
+            dataPrevisaoRecebimento: celEspAnterior?.dataPrevisaoRecebimento ?? celVenda.dataPrevisaoRecebimento,
+            dataPagamentoCliente: celEspAnterior?.dataPagamentoCliente,
+            numeroRelatorioRecebimento: celEspAnterior?.numeroRelatorioRecebimento,
+            dataRelatorioRecebimento: celEspAnterior?.dataRelatorioRecebimento,
+            notaFiscalRecebimento: celEspAnterior?.notaFiscalRecebimento,
+            repasseEmpresaPago: celEspAnterior?.repasseEmpresaPago,
+            dataRepasseEmpresa: celEspAnterior?.dataRepasseEmpresa,
+            comprovanteRepasseEmpresa: celEspAnterior?.comprovanteRepasseEmpresa,
+            observacaoRepasseEmpresa: celEspAnterior?.observacaoRepasseEmpresa,
             // Preserva comissão manual do espelho (caso tenha sido recalculado parcialmente)
             comissaoGerada: celEspAnterior?.comissaoManual ? celEspAnterior.comissaoGerada : celVenda.comissaoGerada,
             comissaoManual: celEspAnterior?.comissaoManual ? true : false,
@@ -2610,12 +2662,12 @@ function App() {
         const { totalVendas: tvEsp, totalComissoes: tcEsp, projecaoAtualizada: projEsp } =
           calcularTotaisLinha(
             projecaoEspelho,
-            v.percentualComissao,
+            percComissaoEsp,
             vendaAtualizada.qtdParcelas,
-            v.tipoTabela || 'Linear',
-            v.percentualAdesao,
-            v.percentualMensal,
-            v.percentuaisParcelas,
+            tipoTabelaEsp,
+            percAdesaoEsp,
+            percMensalEsp,
+            percParcelasEsp,
             vendaAtualizada.valorParcela
           );
 
@@ -2628,18 +2680,12 @@ function App() {
         });
 
         const espelhoAtualizado: LancamentoVenda = {
-          ...v,
-          cliente: vendaAtualizada.cliente,
-          pac: vendaAtualizada.pac,
-          segmento: vendaAtualizada.segmento,
-          tabela: vendaAtualizada.tabela,
-          qtdParcelas: vendaAtualizada.qtdParcelas,
-          tipoTabela: v.tipoTabela || 'Linear',
-          valorVenda: vendaAtualizada.valorVenda,
-          valorParcela: vendaAtualizada.valorParcela,
-          dataVenda: vendaAtualizada.dataVenda,
-          statusCliente: vendaAtualizada.statusCliente,
-          statusPosVenda: vendaAtualizada.statusPosVenda,
+          ...espelhoAtualizadoBase,
+          tipoTabela: tipoTabelaEsp,
+          percentualComissao: percComissaoEsp,
+          percentualAdesao: percAdesaoEsp,
+          percentualMensal: percMensalEsp,
+          percentuaisParcelas: percParcelasEsp,
           projecaoMensal: projEsp,
           totalVendas: tvEsp,
           totalComissoes: tcEsp,
@@ -2928,7 +2974,7 @@ function App() {
                           dataInicio={dataInicio}
                           dataFim={dataFim}
                           podeVerFinanceiro={podeVerFinanceiro}
-                          onVerRecebimentos={podeVerFinanceiro ? () => navegarPara('relatorio') : undefined}
+                          onVerRecebimentos={podeVerRecebimentos ? () => navegarPara('relatorio') : undefined}
                           onVerClientes={() => navegarPara('clientes')}
                         />
                         <AnalyticsCharts
@@ -3153,7 +3199,7 @@ function App() {
                 />
               )}
 
-              {abaAtiva === 'relatorio' && isViewAllowed('relatorio', navPermissions) && podeVerFinanceiro && (
+              {abaAtiva === 'relatorio' && isViewAllowed('relatorio', navPermissions) && podeVerRecebimentos && (
                 <RelatorioRecebimentos
                   vendas={vendasFiltradas}
                   vendedores={vendedoresFiltrados}
@@ -3162,6 +3208,9 @@ function App() {
                   regrasMasterBase={regras}
                   regrasFilha={regrasFilha}
                   empresas={empresas}
+                  empresaAtivaId={isFinanceiroMaster && !empresaFiltroValido ? undefined : (empresaAtivaId || empresaAtivaIdEfetiva)}
+                  empresaAtual={empresaAtual}
+                  isEmpresaFilha={empresaAtivaEhFilha}
                   dataInicio={dataInicio}
                   dataFim={dataFim}
                   ciclos={ciclos}
@@ -3181,7 +3230,7 @@ function App() {
                     editarParcelas: podeEditarFinanceiro,
                   }}
                   isMaster={isMaster || isSuperMaster}
-                  podeVerFinanceiro={podeVerFinanceiro}
+                  podeVerFinanceiro={podeVerRecebimentos}
                   podeEditarFinanceiro={podeEditarFinanceiro}
                   podeReceberParcelas={podeReceberParcelas}
                 />
@@ -3565,7 +3614,8 @@ function App() {
             mostrarSnackbar('Venda lançada com sucesso!', 'success');
           }}
           vendedores={vendedoresFiltrados}
-          regras={regrasParaExibicao}
+          regras={regras}
+          regrasFilha={regrasFilha}
           ciclos={ciclos}
           administradoras={administradorasFiltradas}
           clientes={clientesFiltrados}
