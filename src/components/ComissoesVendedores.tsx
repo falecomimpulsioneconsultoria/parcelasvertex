@@ -28,8 +28,9 @@ import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import TableChartIcon from '@mui/icons-material/TableChart';
 import ListAltIcon from '@mui/icons-material/ListAlt';
-import { type LancamentoVenda, type Vendedor, type StatusParcela } from '../types';
+import { type Empresa, type LancamentoVenda, type RegraFilha, type RegraMaster, type StatusComissao, type StatusParcela, type Vendedor } from '../types';
 import { formatarMoeda, formatarChaveMesExibicao } from '../utils/formatters';
+import { calcularComissaoVendedorParcela } from '../utils/recalculoRegra';
 
 interface ComissoesVendedoresProps {
   vendas: LancamentoVenda[];
@@ -40,6 +41,10 @@ interface ComissoesVendedoresProps {
   podeVerComissaoEmpresa?: boolean;
   podeVerComissaoVendedor?: boolean;
   vendedorIdTravado?: string;
+  empresaAtivaId?: string;
+  regrasMasterBase?: RegraMaster[];
+  regrasFilha?: RegraFilha[];
+  empresas?: Empresa[];
 }
 
 interface LinhaComissao {
@@ -53,6 +58,8 @@ interface LinhaComissao {
   valorVenda: number;
   valorParcela: number;
   status: StatusParcela | 'Recebida';
+  statusCliente?: string;
+  statusComissao: StatusComissao;
   comissaoMaster: number;
   comissaoVendedor: number;
   parcelaIndex: number;
@@ -68,6 +75,10 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
   podeVerComissaoEmpresa,
   podeVerComissaoVendedor,
   vendedorIdTravado,
+  empresaAtivaId,
+  regrasMasterBase = [],
+  regrasFilha = [],
+  empresas = [],
 }) => {
   const theme = useTheme();
   const [vendedorId, setVendedorId] = useState<string>('');
@@ -77,17 +88,30 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
   const exibirComissaoVendedor = podeVerComissaoVendedor ?? podeVerFinanceiro;
   const vendedorIdEfetivo = vendedorIdTravado || vendedorId;
 
-  const vendedorSelecionado = useMemo(() => {
-    if (vendedorIdEfetivo) return vendedores.find((v) => v.id === vendedorIdEfetivo) || null;
-    if (vendedorIdTravado && vendedores.length === 1) return vendedores[0];
-    return null;
-  }, [vendedorIdEfetivo, vendedorIdTravado, vendedores]);
+  const vendasDaEmpresa = useMemo(() => {
+    return vendas.filter(
+      (v) =>
+        !v.isVendaEspelho &&
+        (!empresaAtivaId || (v.empresaId || 'emp_vertex') === empresaAtivaId)
+    );
+  }, [vendas, empresaAtivaId]);
 
-  // Filtra vendas deste vendedor
+  const vendedoresDaEmpresa = useMemo(() => {
+    if (!empresaAtivaId) return vendedores;
+    return vendedores.filter((v) => (v.empresaId || 'emp_vertex') === empresaAtivaId);
+  }, [vendedores, empresaAtivaId]);
+
+  const vendedorSelecionado = useMemo(() => {
+    if (vendedorIdEfetivo) return vendedoresDaEmpresa.find((v) => v.id === vendedorIdEfetivo) || null;
+    if (vendedorIdTravado && vendedoresDaEmpresa.length === 1) return vendedoresDaEmpresa[0];
+    return null;
+  }, [vendedorIdEfetivo, vendedorIdTravado, vendedoresDaEmpresa]);
+
+  // Filtra vendas deste vendedor (sem vendas espelho diferenciais da matriz)
   const vendasDoVendedor = useMemo(() => {
     if (!vendedorSelecionado) return [];
-    return vendas.filter((v) => v.vendedorId === vendedorSelecionado.id);
-  }, [vendedorSelecionado, vendas]);
+    return vendasDaEmpresa.filter((v) => v.vendedorId === vendedorSelecionado.id);
+  }, [vendedorSelecionado, vendasDaEmpresa]);
 
   // Gera dinamicamente a lista de chaves "YYYY-MM" cobrindo TODOS os meses que possuem parcelas reais do vendedor selecionado
   const listaMesesTimeline = useMemo(() => {
@@ -148,12 +172,10 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
     if (!vendedorSelecionado) return [];
 
     const linhas: LinhaComissao[] = [];
-    const pctVendedor = Number(vendedorSelecionado.percentualComissao || 0);
     const mesInicioChave = dataInicio.substring(0, 7);
     const mesFimChave = dataFim.substring(0, 7);
 
     vendasDoVendedor.forEach((venda) => {
-      
       const mesesAtivos = Object.keys(venda.projecaoMensal)
         .filter((mesChave) => {
           const celula = venda.projecaoMensal[mesChave];
@@ -174,16 +196,19 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
         })
         .sort();
 
-
       mesesAtivos.forEach((mesChave) => {
         const parcelaIndexReal = todasParcelasVendaGlobal.indexOf(mesChave) + 1;
-
         const celula = venda.projecaoMensal[mesChave];
 
-        // Calcula comissão do vendedor proporcional à comissão gerada (mestre)
-        const proporcaoVendedor = venda.percentualComissao > 0 ? pctVendedor / venda.percentualComissao : 0;
-        const comissaoVendedorCalculada = (celula.comissaoGerada || 0) * proporcaoVendedor;
-
+        const calc = calcularComissaoVendedorParcela(
+          venda,
+          celula,
+          mesChave,
+          vendedorSelecionado,
+          regrasMasterBase,
+          regrasFilha,
+          empresas
+        );
 
         linhas.push({
           id: `${venda.id}_${mesChave}`,
@@ -196,8 +221,10 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
           valorVenda: venda.valorVenda,
           valorParcela: celula.valorParcela || venda.valorParcela,
           status: (celula.recebida || (celula.status as string) === 'Recebida') ? 'Recebida' as any : celula.status,
-          comissaoMaster: celula.comissaoGerada || 0,
-          comissaoVendedor: Number(comissaoVendedorCalculada.toFixed(2)),
+          statusCliente: venda.statusCliente,
+          statusComissao: celula.statusComissao ?? 'A pagar',
+          comissaoMaster: calc.comissaoEmpresa,
+          comissaoVendedor: calc.comissaoVendedor,
           parcelaIndex: parcelaIndexReal,
           qtdParcelas: venda.qtdParcelas
         });
@@ -205,7 +232,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
     });
 
     return linhas.sort((a, b) => a.mesChave.localeCompare(b.mesChave));
-  }, [vendedorSelecionado, vendasDoVendedor, dataInicio, dataFim, tipoFiltro]);
+  }, [vendedorSelecionado, vendasDoVendedor, dataInicio, dataFim, tipoFiltro, regrasMasterBase, regrasFilha, empresas]);
 
   // Cálculos consolidados para os cards de resumo
   const resumoFinanceiro = useMemo(() => {
@@ -215,6 +242,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
 
     comissoesDoVendedor.forEach((c) => {
       if (['Cancelada', 'Estornada'].includes(c.status as string)) return;
+      if (c.statusCliente?.toLowerCase() === 'cancelado') return;
 
       comissaoTotal += c.comissaoVendedor;
       if (c.status === 'Recebida' || c.status === 'Paga') {
@@ -230,20 +258,15 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
   // Totais mensais para a matriz horizontal
   const totaisMensaisMatriz = useMemo(() => {
     const totais: Record<string, { faturamento: number; comissao: number }> = {};
-    
+
     listaMesesTimeline.forEach((mes) => {
       totais[mes] = { faturamento: 0, comissao: 0 };
     });
 
     if (!vendedorSelecionado) return totais;
 
-    const pctVendedor = Number(vendedorSelecionado.percentualComissao || 0);
-
     vendasDoVendedor.forEach((venda) => {
-      if (venda.statusCliente === 'Cancelado') return;
-
-
-
+      if (venda.statusCliente?.toLowerCase() === 'cancelado') return;
 
       Object.keys(venda.projecaoMensal).forEach((mesChave) => {
         const celula = venda.projecaoMensal[mesChave];
@@ -251,19 +274,76 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
           if (tipoFiltro === 'vendas' && mesChave !== venda.mesInicio) return;
           if (tipoFiltro === 'recorrencia' && mesChave === venda.mesInicio) return;
 
-          const proporcaoVendedor = venda.percentualComissao > 0 ? pctVendedor / venda.percentualComissao : 0;
-          const comissaoVendedorCalculada = (celula.comissaoGerada || 0) * proporcaoVendedor;
+          const calc = calcularComissaoVendedorParcela(
+            venda,
+            celula,
+            mesChave,
+            vendedorSelecionado,
+            regrasMasterBase,
+            regrasFilha,
+            empresas
+          );
 
           if (totais[mesChave]) {
             totais[mesChave].faturamento += celula.valorVenda;
-            totais[mesChave].comissao += comissaoVendedorCalculada;
+            totais[mesChave].comissao += calc.comissaoVendedor;
           }
         }
       });
     });
 
     return totais;
-  }, [vendedorSelecionado, vendasDoVendedor, listaMesesTimeline, tipoFiltro]);
+  }, [vendedorSelecionado, vendasDoVendedor, listaMesesTimeline, tipoFiltro, regrasMasterBase, regrasFilha, empresas]);
+
+  const getStatusComissaoChip = (statusComissao: StatusComissao) => {
+    switch (statusComissao) {
+      case 'Paga':
+        return (
+          <Chip
+            label="Paga"
+            size="small"
+            sx={{
+              fontWeight: 700,
+              borderRadius: 1.5,
+              fontSize: '0.7rem',
+              bgcolor: 'rgba(16,185,129,0.14)',
+              color: '#10b981',
+              border: '1px solid rgba(16,185,129,0.35)',
+            }}
+          />
+        );
+      case 'Contestada':
+        return (
+          <Chip
+            label="Contestada"
+            size="small"
+            sx={{
+              fontWeight: 700,
+              borderRadius: 1.5,
+              fontSize: '0.7rem',
+              bgcolor: 'rgba(168,85,247,0.14)',
+              color: '#a855f7',
+              border: '1px solid rgba(168,85,247,0.35)',
+            }}
+          />
+        );
+      default:
+        return (
+          <Chip
+            label="A pagar"
+            size="small"
+            sx={{
+              fontWeight: 700,
+              borderRadius: 1.5,
+              fontSize: '0.7rem',
+              bgcolor: 'rgba(249,115,22,0.14)',
+              color: '#f97316',
+              border: '1px solid rgba(249,115,22,0.35)',
+            }}
+          />
+        );
+    }
+  };
 
   const getStatusChip = (status: StatusParcela | 'Recebida') => {
     switch (status) {
@@ -332,7 +412,7 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
               <MenuItem value="">
                 <em>Selecione um Corretor...</em>
               </MenuItem>
-              {vendedores.map((v) => (
+              {vendedoresDaEmpresa.map((v) => (
                 <MenuItem key={v.id} value={v.id}>
                   {v.nome} ({Number(v.percentualComissao || 0).toFixed(1)}%)
                 </MenuItem>
@@ -487,13 +567,16 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                         </TableCell>
                       </>
                     )}
-                    <TableCell align="center" sx={{ fontWeight: 700, py: 1.5 }}>Status</TableCell>
+                    <TableCell align="center" sx={{ fontWeight: 700, py: 1.5 }}>Status Parcela</TableCell>
+                    {exibirComissaoVendedor && (
+                      <TableCell align="center" sx={{ fontWeight: 700, py: 1.5 }}>Status Comissão</TableCell>
+                    )}
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {comissoesDoVendedor.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} align="center" sx={{ py: 6, color: 'text.secondary' }}>
+                      <TableCell colSpan={exibirComissaoVendedor ? 9 : 6} align="center" sx={{ py: 6, color: 'text.secondary' }}>
                         Nenhuma venda ou parcela ativa associada a este corretor.
                       </TableCell>
                     </TableRow>
@@ -559,6 +642,11 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                         <TableCell align="center">
                           {getStatusChip(linha.status)}
                         </TableCell>
+                        {exibirComissaoVendedor && (
+                          <TableCell align="center">
+                            {getStatusComissaoChip(linha.statusComissao)}
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))
                   )}
@@ -717,8 +805,6 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                     </TableRow>
                   ) : (
                     vendasDoVendedor.map((venda) => {
-                      const pctVendedor = Number(vendedorSelecionado.percentualComissao || 0);
-
                       return (
                         <TableRow
                           key={venda.id}
@@ -814,8 +900,18 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                               if (tipoFiltro === 'vendas' && mes !== venda.mesInicio) possuiDados = false;
                               if (tipoFiltro === 'recorrencia' && mes === venda.mesInicio) possuiDados = false;
                             }
-                            const proporcaoVendedor = venda.percentualComissao > 0 ? pctVendedor / venda.percentualComissao : 0;
-                            const comissaoVendedorCalculada = celula ? (celula.comissaoGerada || 0) * proporcaoVendedor : 0;
+                            const calc = celula
+                              ? calcularComissaoVendedorParcela(
+                                  venda,
+                                  celula,
+                                  mes,
+                                  vendedorSelecionado,
+                                  regrasMasterBase,
+                                  regrasFilha,
+                                  empresas
+                                )
+                              : null;
+                            const comissaoVendedorCalculada = calc ? calc.comissaoVendedor : 0;
 
                             return (
                               <React.Fragment key={`cell-${venda.id}-${mes}`}>
@@ -928,13 +1024,20 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
 
                           {/* Totais do Lado Direito */}
                           {(() => {
-                            const pctV = Number(vendedorSelecionado.percentualComissao || 0);
-                            const proporcao = venda.percentualComissao > 0 ? pctV / venda.percentualComissao : 0;
                             const totaisVenda = listaMesesTimeline.reduce((acc, mes) => {
                               const cel = venda.projecaoMensal[mes];
                               if (cel && cel.valorVenda && cel.valorVenda > 0 && cel.status !== 'Cancelada' && cel.status !== 'Estornada') {
+                                const calc = calcularComissaoVendedorParcela(
+                                  venda,
+                                  cel,
+                                  mes,
+                                  vendedorSelecionado,
+                                  regrasMasterBase,
+                                  regrasFilha,
+                                  empresas
+                                );
                                 acc.vendas += cel.valorVenda;
-                                acc.comissoes += (cel.comissaoGerada || 0) * proporcao;
+                                acc.comissoes += calc.comissaoVendedor;
                               }
                               return acc;
                             }, { vendas: 0, comissoes: 0 });
@@ -1046,14 +1149,21 @@ export const ComissoesVendedores: React.FC<ComissoesVendedoresProps> = ({
                         }, 0);
 
                         const totalGeralComissoes = vendasDoVendedor.reduce((acc, v) => {
-                          if (v.statusCliente === 'Cancelado') return acc;
+                          if (v.statusCliente?.toLowerCase() === 'cancelado') return acc;
                           let totalC = 0;
-                          const pctV = Number(vendedorSelecionado.percentualComissao || 0);
-                          const proporcao = v.percentualComissao > 0 ? pctV / v.percentualComissao : 0;
                           listaMesesTimeline.forEach((mes) => {
                             const cel = v.projecaoMensal[mes];
                             if (cel && cel.valorVenda && cel.valorVenda > 0 && cel.status !== 'Cancelada' && cel.status !== 'Estornada') {
-                              totalC += (cel.comissaoGerada || 0) * proporcao;
+                              const calc = calcularComissaoVendedorParcela(
+                                v,
+                                cel,
+                                mes,
+                                vendedorSelecionado,
+                                regrasMasterBase,
+                                regrasFilha,
+                                empresas
+                              );
+                              totalC += calc.comissaoVendedor;
                             }
                           });
                           return acc + totalC;

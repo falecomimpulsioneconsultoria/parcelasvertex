@@ -38,8 +38,9 @@ import {
   Tooltip as ChartTooltip,
   Legend
 } from 'recharts';
-import { type LancamentoVenda, type Vendedor } from '../types';
+import { type Empresa, type LancamentoVenda, type RegraFilha, type RegraMaster, type Vendedor } from '../types';
 import { formatarMoeda, formatarMoedaEixo, formatarChaveMesExibicao } from '../utils/formatters';
+import { calcularComissaoVendedorParcela } from '../utils/recalculoRegra';
 
 interface DashboardVendedoresProps {
   vendas: LancamentoVenda[];
@@ -47,6 +48,9 @@ interface DashboardVendedoresProps {
   dataInicio: string;
   dataFim: string;
   podeVerFinanceiro?: boolean;
+  regrasMasterBase?: RegraMaster[];
+  regrasFilha?: RegraFilha[];
+  empresas?: Empresa[];
 }
 
 export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
@@ -54,11 +58,19 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
   vendedores,
   dataInicio,
   dataFim,
-  podeVerFinanceiro = true
+  podeVerFinanceiro = true,
+  regrasMasterBase = [],
+  regrasFilha = [],
+  empresas = [],
 }) => {
   const theme = useTheme();
   
   const [vendedorSelecionadoId, setVendedorSelecionadoId] = React.useState<string>('todos');
+
+  const vendasSemEspelho = useMemo(
+    () => vendas.filter((v) => !v.isVendaEspelho),
+    [vendas]
+  );
 
   const dadosVendedores = useMemo(() => {
     const mesInicioChave = dataInicio.substring(0, 7);
@@ -70,22 +82,26 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
       let comissaoTotalVendedor = 0;
       const vendasSet = new Set<string>();
 
-      // Filtra as vendas vinculadas a este vendedor
-      const vendasDoVend = vendas.filter(v => v.vendedorId === vendedor.id);
+      // Filtra as vendas vinculadas a este vendedor (sem espelhos diferenciais da matriz)
+      const vendasDoVend = vendasSemEspelho.filter(v => v.vendedorId === vendedor.id);
 
       vendasDoVend.forEach((venda) => {
-        const pctVendedor = Number(vendedor.percentualComissao || 0);
-        const proporcao = venda.percentualComissao > 0 ? pctVendedor / venda.percentualComissao : 0;
-        
-        // 1. Calcula a Comissão fluindo no período (Fluxo de Caixa / Parcelas ativas)
+        // 1. Calcula a Comissão fluindo no período pela tabela efetiva da empresa
         Object.keys(venda.projecaoMensal).forEach((mesChave) => {
           const celula = venda.projecaoMensal[mesChave];
           if (celula && celula.valorVenda > 0 && celula.status !== 'Cancelada' && celula.status !== 'Estornada') {
             if (mesChave >= mesInicioChave && mesChave <= mesFimChave) {
-              const comissaoEmpresa = (celula.comissaoGerada || 0);
-              const comissaoVendedor = comissaoEmpresa * proporcao;
-              comissaoTotalEmpresa += comissaoEmpresa;
-              comissaoTotalVendedor += comissaoVendedor;
+              const calc = calcularComissaoVendedorParcela(
+                venda,
+                celula,
+                mesChave,
+                vendedor,
+                regrasMasterBase,
+                regrasFilha,
+                empresas
+              );
+              comissaoTotalEmpresa += calc.comissaoEmpresa;
+              comissaoTotalVendedor += calc.comissaoVendedor;
             }
           }
         });
@@ -111,7 +127,7 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
         qtdVendas: vendasSet.size
       };
     });
-  }, [vendedores, vendas, dataInicio, dataFim]);
+  }, [vendedores, vendasSemEspelho, dataInicio, dataFim, regrasMasterBase, regrasFilha, empresas]);
 
   // Derivação das métricas globais para os cards de KPI
   const kpis = useMemo(() => {
@@ -175,8 +191,8 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
     const meses = obterMesesEvolucao();
     
     const vendasFiltradas = vendedorSelecionadoId === 'todos' 
-      ? vendas 
-      : vendas.filter(v => v.vendedorId === vendedorSelecionadoId);
+      ? vendasSemEspelho 
+      : vendasSemEspelho.filter(v => v.vendedorId === vendedorSelecionadoId);
 
     return meses.map(mesChave => {
       let volumeVendidoAtivo = 0;
@@ -216,7 +232,7 @@ export const DashboardVendedores: React.FC<DashboardVendedoresProps> = ({
         taxaCancelamento: Number(taxaCancelamento.toFixed(2))
       };
     });
-  }, [vendas, vendedorSelecionadoId, dataInicio, dataFim]);
+  }, [vendasSemEspelho, vendedorSelecionadoId, dataInicio, dataFim]);
 
   return (
     <Box sx={{ p: 1 }}>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
@@ -22,6 +22,12 @@ import {
   InputLabel,
   Select,
   MenuItem,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Alert,
+  Stack,
 } from '@mui/material';
 import Checkbox from '@mui/material/Checkbox';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -39,7 +45,12 @@ import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
 import CancelIcon from '@mui/icons-material/Cancel';
 import PersonIcon from '@mui/icons-material/Person';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
-import type { LancamentoVenda, StatusComissao, Vendedor } from '../types';
+import TuneIcon from '@mui/icons-material/Tune';
+import SaveIcon from '@mui/icons-material/Save';
+import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import CloseIcon from '@mui/icons-material/Close';
+import type { Empresa, LancamentoVenda, RegraFilha, RegraMaster, StatusComissao, Vendedor } from '../types';
+import { calcularComissaoVendedorParcela } from '../utils/recalculoRegra';
 import { ImportarRelatorioComissaoModal } from './ImportarRelatorioComissaoModal';
 
 // ──────────────────────────────────────────────────────────
@@ -189,7 +200,21 @@ const StatusComissaoBadge = ({
 // PDF Export Helper
 // ──────────────────────────────────────────────────────────
 
-const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissaoLinha[], totais: { totalComissoes: number, totalCredito: number }) => {
+const exportarComissoesParaPDF = (
+  mesAnoFormatado: string,
+  itens: ParcelaComissaoLinha[],
+  totais: { totalComissoes: number; totalCredito: number },
+  opcoes?: { empresaNome?: string; podeVerFinanceiro?: boolean }
+) => {
+  const empresaNome = opcoes?.empresaNome || 'Gestão CRM';
+  const podeVerFinanceiro = opcoes?.podeVerFinanceiro ?? true;
+  const slugEmpresa = empresaNome
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '') || 'gestao_crm';
+
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -200,7 +225,7 @@ const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissa
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(245, 158, 11); // Âmbar / Ouro (marca de comissões)
-  doc.text('APEX - Relatório de Comissões de Vendedores', 14, 15);
+  doc.text(`${empresaNome} - Relatório de Comissões de Vendedores`, 14, 15);
 
   doc.setFontSize(12);
   doc.setFont('helvetica', 'normal');
@@ -215,7 +240,9 @@ const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissa
   doc.setTextColor(30, 41, 59);
   doc.text(`Total de Parcelas: ${itens.length}`, 20, 34);
   doc.text(`Crédito Total: ${formatarMoeda(totais.totalCredito)}`, 100, 34);
-  doc.text(`Comissões Totais: ${formatarMoeda(totais.totalComissoes)}`, 190, 34);
+  if (podeVerFinanceiro) {
+    doc.text(`Comissões Totais: ${formatarMoeda(totais.totalComissoes)}`, 190, 34);
+  }
 
   // Tabela
   const headers = [
@@ -228,8 +255,7 @@ const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissa
     'Tabela',
     'Status Venda',
     'Parcela Nº',
-    '% Comissão',
-    'Comissão Vendedor',
+    ...(podeVerFinanceiro ? ['% Comissão', 'Comissão Vendedor'] : []),
     'Status Comissão'
   ];
 
@@ -243,10 +269,42 @@ const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissa
     item.tabela,
     item.status,
     `${item.parcelaIndex}/${item.qtdParcelas}`,
-    `${item.percentualVendedor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}%`,
-    formatarMoeda(item.comissaoVendedor),
+    ...(podeVerFinanceiro
+      ? [
+          `${item.percentualVendedor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}%`,
+          formatarMoeda(item.comissaoVendedor),
+        ]
+      : []),
     item.statusComissao
   ]);
+
+  const columnStyles: Record<number, any> = podeVerFinanceiro
+    ? {
+        0: { cellWidth: 20 }, // Vendedor
+        1: { cellWidth: 34 }, // Cliente / PAC
+        2: { cellWidth: 18 }, // Data Venda
+        3: { cellWidth: 18 }, // Vencimento
+        4: { cellWidth: 22, halign: 'right' }, // Valor da Cota
+        5: { cellWidth: 20, halign: 'right' }, // Parcela
+        6: { cellWidth: 28 }, // Tabela
+        7: { cellWidth: 20, halign: 'center' }, // Status Venda
+        8: { cellWidth: 14, halign: 'center' }, // Parcela Nº
+        9: { cellWidth: 16, halign: 'right' }, // % Comissão
+        10: { cellWidth: 24, halign: 'right' }, // Comissão Vendedor
+        11: { cellWidth: 22, halign: 'center' } // Status Comissão
+      }
+    : {
+        0: { cellWidth: 24 }, // Vendedor
+        1: { cellWidth: 42 }, // Cliente / PAC
+        2: { cellWidth: 20 }, // Data Venda
+        3: { cellWidth: 20 }, // Vencimento
+        4: { cellWidth: 26, halign: 'right' }, // Valor da Cota
+        5: { cellWidth: 24, halign: 'right' }, // Parcela
+        6: { cellWidth: 34 }, // Tabela
+        7: { cellWidth: 22, halign: 'center' }, // Status Venda
+        8: { cellWidth: 16, halign: 'center' }, // Parcela Nº
+        9: { cellWidth: 24, halign: 'center' } // Status Comissão
+      };
 
   autoTable(doc, {
     startY: 45,
@@ -266,20 +324,7 @@ const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissa
       textColor: [51, 65, 85],
       valign: 'top'
     },
-    columnStyles: {
-      0: { cellWidth: 20 }, // Vendedor
-      1: { cellWidth: 34 }, // Cliente / PAC
-      2: { cellWidth: 18 }, // Data Venda
-      3: { cellWidth: 18 }, // Vencimento
-      4: { cellWidth: 22, halign: 'right' }, // Valor da Cota
-      5: { cellWidth: 20, halign: 'right' }, // Parcela
-      6: { cellWidth: 28 }, // Tabela
-      7: { cellWidth: 20, halign: 'center' }, // Status Venda
-      8: { cellWidth: 14, halign: 'center' }, // Parcela Nº
-      9: { cellWidth: 16, halign: 'right' }, // % Comissão
-      10: { cellWidth: 24, halign: 'right' }, // Comissão Vendedor
-      11: { cellWidth: 22, halign: 'center' } // Status Comissão
-    },
+    columnStyles,
     margin: { left: 14, right: 14 }
   });
 
@@ -292,11 +337,11 @@ const exportarComissoesParaPDF = (mesAnoFormatado: string, itens: ParcelaComissa
     doc.setTextColor(148, 163, 184);
     const numPaginaStr = `Página ${i} de ${totalPages}`;
     doc.text(numPaginaStr, 283 - doc.getTextWidth(numPaginaStr), 200);
-    doc.text('Gerado por APEX - Comissões de Vendedores', 14, 200);
+    doc.text(`Gerado por ${empresaNome} - Comissões de Vendedores`, 14, 200);
   }
 
   // Salvar PDF
-  doc.save(`apex_comissoes_${mesAnoFormatado.replace('/', '_')}.pdf`);
+  doc.save(`${slugEmpresa}_comissoes_${mesAnoFormatado.replace('/', '_')}.pdf`);
 };
 
 // ──────────────────────────────────────────────────────────
@@ -751,21 +796,54 @@ const GrupoPagamentoComissao = ({
   isAtual,
   isPast,
   onAlterarStatusComissao,
+  onAlterarStatusComissaoLote,
   podeEditarComissao,
   podeVerFinanceiro,
+  empresaNome,
 }: {
   grupo: GrupoPeriodoComissao;
   isAtual: boolean;
   isPast: boolean;
   onAlterarStatusComissao: (vendaId: string, mesChave: string, novoStatus: StatusComissao) => void;
+  onAlterarStatusComissaoLote?: (itens: Array<{ vendaId: string; mesChave: string }>, novoStatus: StatusComissao) => void;
   podeEditarComissao: boolean;
   podeVerFinanceiro?: boolean;
+  empresaNome?: string;
 }) => {
   const theme = useTheme();
   const [open, setOpen] = useState(false);
   const isDark = theme.palette.mode === 'dark';
 
+  const idsChave = useMemo(
+    () => grupo.itens.map((i) => i.id).sort().join('|'),
+    [grupo.itens]
+  );
+
   const [selecionados, setSelecionados] = useState<string[]>(() => grupo.itens.map(i => i.id));
+
+  useEffect(() => {
+    setSelecionados(grupo.itens.map((i) => i.id));
+  }, [idsChave]);
+
+  const itensSelecionadosPendentes = useMemo(
+    () => grupo.itens.filter((i) => selecionados.includes(i.id) && i.statusComissao !== 'Paga'),
+    [grupo.itens, selecionados]
+  );
+
+  const handleMarcarPagas = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!podeEditarComissao || itensSelecionadosPendentes.length === 0) return;
+    if (onAlterarStatusComissaoLote) {
+      onAlterarStatusComissaoLote(
+        itensSelecionadosPendentes.map((item) => ({ vendaId: item.vendaId, mesChave: item.mesChave })),
+        'Paga'
+      );
+      return;
+    }
+    itensSelecionadosPendentes.forEach((item) => {
+      onAlterarStatusComissao(item.vendaId, item.mesChave, 'Paga');
+    });
+  };
 
   const handleToggleSelecionar = (id: string) => {
     setSelecionados(prev =>
@@ -802,7 +880,8 @@ const GrupoPagamentoComissao = ({
     exportarComissoesParaPDF(
       formatarMesAno(grupo.mesPeriodo + '-01'),
       itensParaExportar,
-      { totalComissoes, totalCredito }
+      { totalComissoes, totalCredito },
+      { empresaNome, podeVerFinanceiro }
     );
   };
 
@@ -949,8 +1028,28 @@ const GrupoPagamentoComissao = ({
           })}
         </Box>
 
-        {/* Ações do Grupo (Exportar PDF) */}
+        {/* Ações do Grupo (Marcar Pagas + Exportar PDF) */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 1 }}>
+          {podeEditarComissao && itensSelecionadosPendentes.length > 0 && (
+            <Button
+              variant="contained"
+              color="success"
+              size="small"
+              startIcon={<CheckCircleIcon />}
+              onClick={handleMarcarPagas}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                py: 0.5,
+                px: 1.5,
+                borderRadius: 1.5,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Marcar Pagas ({itensSelecionadosPendentes.length})
+            </Button>
+          )}
           <Button
             variant="contained"
             color="error"
@@ -1015,10 +1114,17 @@ interface RelatorioComissoesProps {
   dataFim: string;
   ciclos: Record<string, [number, number]>;
   onAlterarStatusComissao: (vendaId: string, mesChave: string, novoStatus: StatusComissao) => void;
+  onAlterarStatusComissaoLote?: (itens: Array<{ vendaId: string; mesChave: string }>, novoStatus: StatusComissao) => void;
   onAtualizarVenda?: (venda: LancamentoVenda) => void;
   podeEditarComissao?: boolean;
   podeVerFinanceiro?: boolean;
   podeImportarPdf?: boolean;
+  empresaAtivaId?: string;
+  empresaAtual?: Empresa;
+  regrasMasterBase?: RegraMaster[];
+  regrasFilha?: RegraFilha[];
+  empresas?: Empresa[];
+  onSalvarVendedor?: (vendedor: Vendedor) => void;
 }
 
 export const RelatorioComissoes = ({
@@ -1028,22 +1134,113 @@ export const RelatorioComissoes = ({
   dataFim,
   ciclos,
   onAlterarStatusComissao,
+  onAlterarStatusComissaoLote,
   onAtualizarVenda,
   podeEditarComissao = false,
   podeVerFinanceiro = true,
   podeImportarPdf = false,
+  empresaAtivaId,
+  empresaAtual,
+  regrasMasterBase = [],
+  regrasFilha = [],
+  empresas = [],
+  onSalvarVendedor,
 }: RelatorioComissoesProps) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const hoje = new Date().toISOString().split('T')[0];
 
   const [openImportarPdf, setOpenImportarPdf] = useState(false);
+  const [openConfigComissoes, setOpenConfigComissoes] = useState(false);
+  const [percentuaisEditados, setPercentuaisEditados] = useState<Record<string, string>>({});
+  const [novoVendedorNome, setNovoVendedorNome] = useState('');
+  const [novoVendedorEmail, setNovoVendedorEmail] = useState('');
+  const [novoVendedorPct, setNovoVendedorPct] = useState('');
+  const [configFeedback, setConfigFeedback] = useState<{ tipo: 'success' | 'error'; msg: string } | null>(null);
 
   const [busca, setBusca] = useState('');
   const [buscaRelatorio, setBuscaRelatorio] = useState('');
   const [vendedorIdFiltro, setVendedorIdFiltro] = useState<string>('Todos');
   const [filtroStatusComissao, setFiltroStatusComissao] = useState<string>('Todos');
-  const [filtroStatus, setFiltroStatus] = useState<Array<'A receber' | 'Paga' | 'Recebida' | 'Cancelada'>>([]); 
+  const [filtroStatus, setFiltroStatus] = useState<Array<'A receber' | 'Paga' | 'Recebida' | 'Cancelada'>>([]);
+
+  // Isolamento defensivo por empresa e exclusão obrigatória de vendas espelho
+  const vendasDaEmpresa = useMemo(() => {
+    return vendas.filter(
+      (v) =>
+        !v.isVendaEspelho &&
+        (!empresaAtivaId || (v.empresaId || 'emp_vertex') === empresaAtivaId)
+    );
+  }, [vendas, empresaAtivaId]);
+
+  const vendedoresDaEmpresa = useMemo(() => {
+    if (!empresaAtivaId) return vendedores;
+    return vendedores.filter((v) => (v.empresaId || 'emp_vertex') === empresaAtivaId);
+  }, [vendedores, empresaAtivaId]);
+
+  const abrirModalConfigComissoes = () => {
+    const iniciais: Record<string, string> = {};
+    vendedoresDaEmpresa.forEach((v) => {
+      iniciais[v.id] = String(v.percentualComissao ?? 0);
+    });
+    setPercentuaisEditados(iniciais);
+    setNovoVendedorNome('');
+    setNovoVendedorEmail('');
+    setNovoVendedorPct('');
+    setConfigFeedback(null);
+    setOpenConfigComissoes(true);
+  };
+
+  const handleSalvarPercentualVendedor = (vendedor: Vendedor) => {
+    if (!onSalvarVendedor) return;
+    const raw = (percentuaisEditados[vendedor.id] ?? '').replace(',', '.').trim();
+    const pct = Number(raw);
+    if (raw === '' || Number.isNaN(pct) || pct < 0 || pct > 100) {
+      setConfigFeedback({ tipo: 'error', msg: `Informe um percentual válido (0% a 100%) para ${vendedor.nome}.` });
+      return;
+    }
+    onSalvarVendedor({
+      ...vendedor,
+      percentualComissao: Number(pct.toFixed(4)),
+      empresaId: vendedor.empresaId || (empresaAtivaId ? (empresaAtivaId || empresaAtual?.id) : undefined),
+    });
+    setConfigFeedback({ tipo: 'success', msg: `Comissão de ${vendedor.nome} atualizada para ${pct.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}%.` });
+  };
+
+  const handleCadastrarNovoVendedor = () => {
+    if (!onSalvarVendedor) return;
+    if (!empresaAtivaId) {
+      setConfigFeedback({ tipo: 'error', msg: 'Selecione uma empresa específica no filtro superior para cadastrar um novo vendedor.' });
+      return;
+    }
+    const nomeLimpo = novoVendedorNome.trim();
+    if (!nomeLimpo) {
+      setConfigFeedback({ tipo: 'error', msg: 'O nome do vendedor é obrigatório.' });
+      return;
+    }
+    const rawPct = novoVendedorPct.replace(',', '.').trim();
+    const pct = rawPct === '' ? 0 : Number(rawPct);
+    if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+      setConfigFeedback({ tipo: 'error', msg: 'O percentual de comissão deve estar entre 0% e 100%.' });
+      return;
+    }
+    const emailLimpo = novoVendedorEmail.trim().toLowerCase();
+    const novoId = `vend_${Date.now()}`;
+    const novo: Vendedor = {
+      id: novoId,
+      nome: nomeLimpo,
+      email: emailLimpo,
+      ativo: true,
+      percentualComissao: Number(pct.toFixed(4)),
+      empresaId: empresaAtivaId,
+    };
+    onSalvarVendedor(novo);
+    setPercentuaisEditados((prev) => ({ ...prev, [novoId]: String(novo.percentualComissao) }));
+    setNovoVendedorNome('');
+    setNovoVendedorEmail('');
+    setNovoVendedorPct('');
+    setConfigFeedback({ tipo: 'success', msg: `Vendedor "${nomeLimpo}" cadastrado com ${pct.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}% de comissão.` });
+  };
 
   const toggleFiltroStatus = (s: string) => {
     if (s === 'Todos') { setFiltroStatus([]); return; }
@@ -1057,9 +1254,9 @@ export const RelatorioComissoes = ({
   // Mapa de vendedores para busca rápida de percentual e nome
   const mapaVendedores = useMemo(() => {
     const map = new Map<string, Vendedor>();
-    vendedores.forEach((v) => map.set(v.id, v));
+    vendedoresDaEmpresa.forEach((v) => map.set(v.id, v));
     return map;
-  }, [vendedores]);
+  }, [vendedoresDaEmpresa]);
 
   // 1. Monta lista de parcelas de comissão de vendedores com previsões de pagamento
   const parcelas = useMemo<ParcelaComissaoLinha[]>(() => {
@@ -1067,15 +1264,13 @@ export const RelatorioComissoes = ({
     const mesInicioChave = dataInicio.substring(0, 7);
     const mesFimChave = dataFim.substring(0, 7);
 
-    vendas.forEach((venda) => {
+    vendasDaEmpresa.forEach((venda) => {
       if (venda.statusCliente === 'Cancelado') return;
 
       // Filtro por vendedor selecionado
       if (vendedorIdFiltro !== 'Todos' && venda.vendedorId !== vendedorIdFiltro) return;
 
       const vendedorObj = venda.vendedorId ? mapaVendedores.get(venda.vendedorId) : null;
-      const pctVendedor = Number(vendedorObj?.percentualComissao ?? venda.percentualComissao ?? 2.0);
-
 
       const todasParcelasVenda = Object.keys(venda.projecaoMensal)
         .filter((m) => { const c = venda.projecaoMensal[m]; return c && c.valorVenda > 0; })
@@ -1103,7 +1298,7 @@ export const RelatorioComissoes = ({
             for (const f of filtroStatus) {
               if (f === 'Cancelada') continue;
               if (f === 'A receber') {
-                if (statusEf === 'A receber' || statusEf === 'A vencer' || statusEf === 'Vencida') { passa = true; break; }
+                if (statusEf === 'A receber') { passa = true; break; }
               } else {
                 if (statusEf === f) { passa = true; break; }
               }
@@ -1121,25 +1316,23 @@ export const RelatorioComissoes = ({
 
         const parcelaIndex = todasParcelasVenda.indexOf(mesChave) + 1;
 
-        const proporcaoVendedor = venda.percentualComissao > 0 ? pctVendedor / venda.percentualComissao : 0;
-        const comissaoVendedorCalculada = Number(((celula.comissaoGerada || 0) * proporcaoVendedor).toFixed(2));
-        if (comissaoVendedorCalculada === 0) {
-          console.log('Zero commission debug:', {
-            cliente: venda.cliente,
-            mesChave,
-            celulaComissaoGerada: celula.comissaoGerada,
-            proporcaoVendedor,
-            pctVendedor,
-            vendaPercentualComissao: venda.percentualComissao,
-            valorVenda: venda.valorVenda
-          });
-        }
+        const calc = calcularComissaoVendedorParcela(
+          venda,
+          celula,
+          mesChave,
+          vendedorObj,
+          regrasMasterBase,
+          regrasFilha,
+          empresas
+        );
+
         // Filtro de busca textual
+        const nomeVendedorBusca = vendedorObj?.nome || venda.vendedorNome || '';
         const termo = busca.toLowerCase();
         if (termo && !(
           venda.cliente.toLowerCase().includes(termo) ||
           (venda.pac || '').toLowerCase().includes(termo) ||
-          (venda.vendedorNome || '').toLowerCase().includes(termo)
+          nomeVendedorBusca.toLowerCase().includes(termo)
         )) return;
 
         // Filtro por número de relatório ADM
@@ -1153,15 +1346,15 @@ export const RelatorioComissoes = ({
           cliente: venda.cliente,
           pac: venda.pac || '',
           vendedorId: venda.vendedorId || '',
-          vendedorNome: vendedorObj?.nome || '—',
+          vendedorNome: vendedorObj?.nome || venda.vendedorNome || '—',
           segmento: venda.segmento || '—',
           tabela: venda.tabela || '—',
           dataVenda: venda.dataVenda || '',
           mesReferencia: mesChave,
           dataVencimento: dtVenc,
           dataPrevisaoPagamento: dtPrev,
-          comissaoVendedor: comissaoVendedorCalculada,
-          percentualVendedor: venda.valorVenda > 0 ? (comissaoVendedorCalculada / venda.valorVenda) * 100 : 0,
+          comissaoVendedor: calc.comissaoVendedor,
+          percentualVendedor: calc.percentualVendedor,
           valorParcela: celula.valorParcela || venda.valorParcela,
           valorVenda: venda.valorVenda,
           status: statusEf,
@@ -1175,7 +1368,7 @@ export const RelatorioComissoes = ({
     });
 
     return lista;
-  }, [vendas, vendedores, mapaVendedores, dataInicio, dataFim, ciclos, busca, vendedorIdFiltro, filtroStatus, filtroStatusComissao, buscaRelatorio]);
+  }, [vendasDaEmpresa, mapaVendedores, regrasMasterBase, regrasFilha, empresas, dataInicio, dataFim, ciclos, busca, vendedorIdFiltro, filtroStatus, filtroStatusComissao, buscaRelatorio]);
 
   // 2. Agrupa por mês de VENCIMENTO da parcela (mesReferencia = YYYY-MM)
   const grupos = useMemo<GrupoPeriodoComissao[]>(() => {
@@ -1274,6 +1467,22 @@ export const RelatorioComissoes = ({
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+          {podeEditarComissao && onSalvarVendedor && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<TuneIcon />}
+              onClick={abrirModalConfigComissoes}
+              sx={{
+                borderRadius: 2,
+                fontWeight: 700,
+                textTransform: 'none',
+                fontSize: '0.82rem',
+              }}
+            >
+              Configurar Comissões
+            </Button>
+          )}
           {podeImportarPdf && podeEditarComissao && onAtualizarVenda && (
             <Button
               variant="contained"
@@ -1447,7 +1656,7 @@ export const RelatorioComissoes = ({
             }
           >
             <MenuItem value="Todos">Todos os Vendedores</MenuItem>
-            {vendedores.map((v) => (
+            {vendedoresDaEmpresa.map((v) => (
               <MenuItem key={v.id} value={v.id}>
                 {v.nome}
               </MenuItem>
@@ -1526,8 +1735,10 @@ export const RelatorioComissoes = ({
               isAtual={grupo.mesPeriodo === mesAtual}
               isPast={grupo.mesPeriodo < mesAtual}
               onAlterarStatusComissao={onAlterarStatusComissao}
+              onAlterarStatusComissaoLote={onAlterarStatusComissaoLote}
               podeEditarComissao={podeEditarComissao}
               podeVerFinanceiro={podeVerFinanceiro}
+              empresaNome={empresaAtual?.nome || 'Gestão CRM'}
             />
           ))}
         </Box>
@@ -1537,10 +1748,206 @@ export const RelatorioComissoes = ({
         <ImportarRelatorioComissaoModal
           open={openImportarPdf}
           onClose={() => setOpenImportarPdf(false)}
-          vendas={vendas}
+          vendas={vendasDaEmpresa}
           onAtualizarVenda={onAtualizarVenda}
         />
       )}
+
+      {/* Modal: Configurar Comissões dos Vendedores da Empresa */}
+      <Dialog
+        open={openConfigComissoes}
+        onClose={() => setOpenConfigComissoes(false)}
+        maxWidth="md"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: 3,
+              backgroundImage: 'none',
+            },
+          },
+        }}
+      >
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: 'Outfit, sans-serif', fontWeight: 700 }}>
+          <Box>
+            <Typography variant="h6" sx={{ fontFamily: 'Outfit, sans-serif', fontWeight: 700, lineHeight: 1.2 }}>
+              Configurar Comissões dos Vendedores
+            </Typography>
+            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+              {empresaAtivaId
+                ? `Empresa: ${empresaAtual?.nome || empresaAtivaId}`
+                : 'Visão consolidada (todas as empresas permitidas)'}
+            </Typography>
+          </Box>
+          <IconButton size="small" onClick={() => setOpenConfigComissoes(false)}>
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2.5}>
+            {configFeedback && (
+              <Alert
+                severity={configFeedback.tipo}
+                onClose={() => setConfigFeedback(null)}
+                sx={{ borderRadius: 2 }}
+              >
+                {configFeedback.msg}
+              </Alert>
+            )}
+
+            {/* Formulário compacto para cadastrar novo vendedor */}
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: isDark ? 'rgba(255,255,255,0.02)' : '#f8fafc' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5, display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                <PersonAddIcon fontSize="small" color="primary" />
+                Cadastrar Novo Vendedor
+              </Typography>
+              {!empresaAtivaId && (
+                <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2 }}>
+                  Selecione uma empresa específica no filtro superior para cadastrar um novo vendedor. A edição do % dos vendedores existentes continua liberada abaixo.
+                </Alert>
+              )}
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1.6fr 1.5fr 0.9fr auto' }, gap: 1.5, alignItems: 'center' }}>
+                <TextField
+                  size="small"
+                  label="Nome do vendedor"
+                  value={novoVendedorNome}
+                  onChange={(e) => setNovoVendedorNome(e.target.value)}
+                  placeholder="Ex: João Silva"
+                  disabled={!empresaAtivaId}
+                />
+                <TextField
+                  size="small"
+                  label="E-mail"
+                  type="email"
+                  value={novoVendedorEmail}
+                  onChange={(e) => setNovoVendedorEmail(e.target.value)}
+                  placeholder="joao@empresa.com"
+                  disabled={!empresaAtivaId}
+                />
+                <TextField
+                  size="small"
+                  label="% Comissão"
+                  type="number"
+                  value={novoVendedorPct}
+                  onChange={(e) => setNovoVendedorPct(e.target.value)}
+                  placeholder="0 a 100"
+                  disabled={!empresaAtivaId}
+                  slotProps={{
+                    htmlInput: { min: 0, max: 100, step: 0.1 },
+                    input: {
+                      endAdornment: <InputAdornment position="end">%</InputAdornment>,
+                    },
+                  }}
+                />
+                <Button
+                  variant="contained"
+                  size="small"
+                  startIcon={<PersonAddIcon />}
+                  onClick={handleCadastrarNovoVendedor}
+                  disabled={!empresaAtivaId}
+                  sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2, height: 40, px: 2, whiteSpace: 'nowrap' }}
+                >
+                  Cadastrar
+                </Button>
+              </Box>
+            </Paper>
+
+            {/* Lista editável de vendedores da empresa */}
+            <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2.5 }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow sx={{ bgcolor: isDark ? 'rgba(255,255,255,0.03)' : '#f8fafc' }}>
+                    <TableCell sx={{ fontWeight: 700 }}>Vendedor</TableCell>
+                    {!empresaAtivaId && <TableCell sx={{ fontWeight: 700 }}>Empresa</TableCell>}
+                    <TableCell sx={{ fontWeight: 700 }}>E-mail</TableCell>
+                    <TableCell align="center" sx={{ fontWeight: 700 }}>Status</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, width: 150 }}>% Comissão</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, width: 110 }}>Ação</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {vendedoresDaEmpresa.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={empresaAtivaId ? 5 : 6} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                        Nenhum vendedor cadastrado nesta empresa ainda.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    vendedoresDaEmpresa.map((v) => {
+                      const valorCampo = percentuaisEditados[v.id] ?? String(v.percentualComissao ?? 0);
+                      const nomeEmpresaVend = empresas.find((e) => e.id === (v.empresaId || 'emp_vertex'))?.nome || v.empresaId || '—';
+                      return (
+                        <TableRow key={v.id} hover>
+                          <TableCell sx={{ fontWeight: 600 }}>{v.nome}</TableCell>
+                          {!empresaAtivaId && (
+                            <TableCell>
+                              <Chip
+                                label={nomeEmpresaVend}
+                                size="small"
+                                variant="outlined"
+                                sx={{ fontSize: '0.68rem', height: 22 }}
+                              />
+                            </TableCell>
+                          )}
+                          <TableCell sx={{ color: 'text.secondary', fontSize: '0.82rem' }}>{v.email || '—'}</TableCell>
+                          <TableCell align="center">
+                            <Chip
+                              label={v.ativo ? 'Ativo' : 'Inativo'}
+                              size="small"
+                              color={v.ativo ? 'success' : 'default'}
+                              variant="outlined"
+                              sx={{ fontWeight: 700, fontSize: '0.68rem', height: 22 }}
+                            />
+                          </TableCell>
+                          <TableCell align="right">
+                            <TextField
+                              size="small"
+                              type="number"
+                              value={valorCampo}
+                              onChange={(e) =>
+                                setPercentuaisEditados((prev) => ({
+                                  ...prev,
+                                  [v.id]: e.target.value,
+                                }))
+                              }
+                              slotProps={{
+                                htmlInput: { min: 0, max: 100, step: 0.1, style: { textAlign: 'right' } },
+                                input: {
+                                  endAdornment: <InputAdornment position="end">%</InputAdornment>,
+                                },
+                              }}
+                              sx={{ width: 125 }}
+                            />
+                          </TableCell>
+                          <TableCell align="right">
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<SaveIcon sx={{ fontSize: 15 }} />}
+                              onClick={() => handleSalvarPercentualVendedor(v)}
+                              sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+                            >
+                              Salvar
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.75 }}>
+          <Button
+            onClick={() => setOpenConfigComissoes(false)}
+            sx={{ textTransform: 'none', fontWeight: 600 }}
+          >
+            Fechar
+          </Button>
+        </DialogActions>
+      </Dialog>
 
     </Box>
   );

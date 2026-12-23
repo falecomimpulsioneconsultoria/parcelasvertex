@@ -52,9 +52,19 @@ interface UsuariosCadastroProps {
   vendedores?: Vendedor[];
   onSalvarVendedor?: (vendedor: Vendedor) => void;
   podeVerFinanceiro?: boolean;
+  podeGerenciarComissaoVendedor?: boolean;
+  empresaAtivaId?: string;
 }
 
-export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogado, vendedores = [], onSalvarVendedor, podeVerFinanceiro = true }) => {
+export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({
+  usuarioLogado,
+  vendedores = [],
+  onSalvarVendedor,
+  podeVerFinanceiro = true,
+  podeGerenciarComissaoVendedor,
+  empresaAtivaId,
+}) => {
+  const exibirComissaoVendedor = Boolean(podeGerenciarComissaoVendedor ?? podeVerFinanceiro);
   const theme = useTheme();
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [openDialog, setOpenDialog] = useState(false);
@@ -208,7 +218,13 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       setNome('');
       setEmail('');
       setSenha('');
-      setEmpresaId(isSuperMaster ? '' : (usuarioLogado?.empresaId || 'emp_vertex'));
+      setEmpresaId(
+        isSuperMaster
+          ? (empresaAtivaId || '')
+          : (empresaAtivaId && idsEmpresasPermitidas.has(empresaAtivaId)
+              ? empresaAtivaId
+              : (usuarioLogado?.empresaId || 'emp_vertex'))
+      );
       setVendedorIdForm('');
       setPercentualComissao('');
       handleRoleChange(rolePreset || (podeCriarQualquerPerfilNaEmpresa ? 'visualizador' : 'vendedor'));
@@ -319,9 +335,21 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       }
     }
 
-    // Perfil Vendedor obrigatoriamente deve ter vínculo com um vendedor
+    // Perfil Vendedor obrigatoriamente deve ter vínculo com um vendedor e empresa definida
     if (role === 'vendedor' && !cadastrarVendedor) {
       tempErrors.vendedor = 'O perfil Vendedor deve estar habilitado como vendedor da consultoria.';
+    }
+
+    if (role === 'vendedor' && isSuperMaster && !empresaId) {
+      tempErrors.empresaId = 'Selecione uma empresa para vincular o vendedor.';
+    }
+
+    // Valida faixa do percentual de comissão (0 a 100)
+    if (role === 'vendedor' && percentualComissao !== '') {
+      const pctNum = Number(percentualComissao);
+      if (Number.isNaN(pctNum) || pctNum < 0 || pctNum > 100) {
+        tempErrors.percentualComissao = 'O percentual de comissão deve estar entre 0% e 100%.';
+      }
     }
 
     setErrors(tempErrors);
@@ -373,9 +401,10 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       };
 
       try {
-        await salvarVendedorSupabase(vendedorSalvar);
         if (onSalvarVendedor) {
-          onSalvarVendedor(vendedorSalvar);
+          await onSalvarVendedor(vendedorSalvar);
+        } else {
+          await salvarVendedorSupabase(vendedorSalvar);
         }
       } catch (e) {
         console.warn('Aviso ao salvar vendedor unificado:', e);
@@ -466,7 +495,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
-          {!isSuperMaster && (
+          {(!isSuperMaster || Boolean(empresaAtivaId)) && (
             <Button
               variant="outlined"
               color="secondary"
@@ -590,7 +619,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
               <TableCell sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                 Perfil / Função
               </TableCell>
-              {podeVerFinanceiro && (
+              {exibirComissaoVendedor && (
                 <TableCell align="right" sx={{ fontWeight: 700, color: 'text.secondary', py: 1.5 }}>
                   Comissão Vendedor (%)
                 </TableCell>
@@ -603,7 +632,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
           <TableBody>
             {usuariosExibidos.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={podeVerFinanceiro ? 6 : 5} align="center" sx={{ py: 6, color: 'text.secondary' }}>
+                <TableCell colSpan={exibirComissaoVendedor ? 6 : 5} align="center" sx={{ py: 6, color: 'text.secondary' }}>
                   Nenhum usuário cadastrado.
                 </TableCell>
               </TableRow>
@@ -620,7 +649,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                         '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.07) }
                       }}
                     >
-                      <TableCell colSpan={podeVerFinanceiro ? 6 : 5} sx={{ fontWeight: 700, py: 1.25, fontSize: '0.9rem' }}>
+                      <TableCell colSpan={exibirComissaoVendedor ? 6 : 5} sx={{ fontWeight: 700, py: 1.25, fontSize: '0.9rem' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                             <BusinessIcon fontSize="small" color="primary" />
@@ -635,7 +664,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     {isExpanded && Object.keys(usuariosAgrupados[empresa]).sort().map(role => (
                     <React.Fragment key={`${empresa}-${role}`}>
                       <TableRow sx={{ bgcolor: alpha(theme.palette.text.primary, 0.015) }}>
-                        <TableCell colSpan={podeVerFinanceiro ? 6 : 5} sx={{ fontWeight: 600, py: 0.85, pl: 4, color: 'text.secondary', fontSize: '0.8rem' }}>
+                        <TableCell colSpan={exibirComissaoVendedor ? 6 : 5} sx={{ fontWeight: 600, py: 0.85, pl: 4, color: 'text.secondary', fontSize: '0.8rem' }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
                             <BadgeIcon sx={{ fontSize: 15 }} />
                             <span>Perfil: {role}</span>
@@ -644,7 +673,11 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                       </TableRow>
                       {usuariosAgrupados[empresa][role].sort((a,b) => a.nome.localeCompare(b.nome)).map(user => {
                         const vend = user.role === 'vendedor'
-                          ? vendedores.find(v => (user.vendedorId && v.id === user.vendedorId) || v.email.toLowerCase() === user.email.toLowerCase())
+                          ? vendedores.find(
+                              (v) =>
+                                (v.empresaId || 'emp_vertex') === (user.empresaId || 'emp_vertex') &&
+                                ((user.vendedorId && v.id === user.vendedorId) || v.email.toLowerCase() === user.email.toLowerCase())
+                            )
                           : undefined;
                         const permitidoGerenciar = podeGerenciarUsuario(user);
                         const protegidoExclusao = user.id === 'u_master' || user.id === 'u_superadmin' || user.role === 'super_master';
@@ -675,7 +708,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                                 sx={{ fontWeight: 600, fontSize: '0.75rem' }}
                               />
                             </TableCell>
-                            {podeVerFinanceiro && (
+                            {exibirComissaoVendedor && (
                               <TableCell align="right" sx={{ fontWeight: 650, color: theme.palette.success.main }}>
                                 {vend ? `${Number(vend.percentualComissao || 0).toFixed(2).replace('.', ',')}%` : '-'}
                               </TableCell>
@@ -771,7 +804,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
               />
             </Grid>
             <Grid size={{ xs: 12 }}>
-              <FormControl fullWidth>
+              <FormControl fullWidth error={!!errors.empresaId}>
                 <InputLabel id="empresa-select-label">Empresa</InputLabel>
                 <Select
                   labelId="empresa-select-label"
@@ -781,6 +814,9 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   onChange={(e) => {
                     setEmpresaId(e.target.value);
                     setVendedorIdForm('');
+                    if (errors.empresaId) {
+                      setErrors((prev) => ({ ...prev, empresaId: '' }));
+                    }
                   }}
                 >
                   {isSuperMaster && <MenuItem value=""><em>Nenhuma (acesso global — somente Super Master)</em></MenuItem>}
@@ -789,6 +825,11 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   ))}
                 </Select>
               </FormControl>
+              {errors.empresaId && (
+                <Typography variant="caption" sx={{ color: 'error.main', display: 'block', pl: 1, mt: 0.5 }}>
+                  {errors.empresaId}
+                </Typography>
+              )}
               {!isSuperMaster && (
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.75, pl: 0.5, color: 'text.secondary' }}>
                   <LockOutlinedIcon sx={{ fontSize: 14 }} />
@@ -863,7 +904,14 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     labelId="vendedor-select-label"
                     value={vendedorIdForm}
                     label="Vincular a Vendedor Existente (opcional)"
-                    onChange={(e) => setVendedorIdForm(e.target.value)}
+                    onChange={(e) => {
+                      const novoId = e.target.value;
+                      setVendedorIdForm(novoId);
+                      const vendSel = vendedoresDaEmpresaSelecionada.find((v) => v.id === novoId);
+                      if (vendSel) {
+                        setPercentualComissao(vendSel.percentualComissao ?? '');
+                      }
+                    }}
                   >
                     <MenuItem value=""><em>Criar novo cadastro automático de Vendedor</em></MenuItem>
                     {vendedoresDaEmpresaSelecionada.map(v => (
@@ -894,7 +942,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
               </Grid>
             )}
 
-            {role === 'vendedor' && podeVerFinanceiro && (
+            {role === 'vendedor' && exibirComissaoVendedor && (
               <Grid size={{ xs: 12 }}>
                 <TextField
                   fullWidth
@@ -903,9 +951,11 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   placeholder="Ex: 1.5"
                   value={percentualComissao}
                   onChange={(e) => {
-                    const val = e.target.value === '' ? '' : Math.max(0, parseFloat(e.target.value));
+                    const val = e.target.value === '' ? '' : parseFloat(e.target.value);
                     setPercentualComissao(val);
                   }}
+                  error={!!errors.percentualComissao}
+                  helperText={errors.percentualComissao}
                   slotProps={{
                     input: {
                       endAdornment: <InputAdornment position="end">%</InputAdornment>

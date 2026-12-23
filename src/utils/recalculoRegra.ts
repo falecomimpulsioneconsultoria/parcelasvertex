@@ -5,6 +5,7 @@ import type {
   RegraFilha,
   RegraMaster,
   TipoTabela,
+  Vendedor,
 } from '../types';
 
 export type EscopoRecalculo = 'parcela' | 'adiante' | 'cota';
@@ -426,6 +427,64 @@ export const obterComissaoEfetivaParcelaParaEmpresa = (
   return {
     comissao: celula.comissaoGerada || 0,
     calculadoPelaTabela: false,
+  };
+};
+
+export interface ComissaoVendedorParcelaInfo {
+  comissaoVendedor: number;
+  comissaoEmpresa: number;
+  percentualVendedor: number;
+  percentualEmpresa: number;
+  origemRegra?: 'master' | 'filha' | 'espelho';
+}
+
+/**
+ * Calcula a comissão do vendedor para uma parcela específica com base na comissão
+ * efetiva da empresa (master ou filha), zerando vendas espelho (diferencial da matriz).
+ */
+export const calcularComissaoVendedorParcela = (
+  venda: LancamentoVenda,
+  celula: MesProjecao,
+  mesKey: string,
+  vendedor: Vendedor | null | undefined,
+  regrasMaster: RegraMaster[] = [],
+  regrasFilha: RegraFilha[] = [],
+  empresas: Empresa[] = []
+): ComissaoVendedorParcelaInfo => {
+  if (venda.isVendaEspelho) {
+    return {
+      comissaoVendedor: 0,
+      comissaoEmpresa: 0,
+      percentualVendedor: 0,
+      percentualEmpresa: 0,
+      origemRegra: 'espelho',
+    };
+  }
+
+  const info = obterComissaoEfetivaParcelaParaEmpresa(
+    venda,
+    celula,
+    mesKey,
+    regrasMaster,
+    regrasFilha,
+    empresas
+  );
+  const percentualEmpresa =
+    info.calculadoPelaTabela && info.percentualEfetivo && info.percentualEfetivo > 0
+      ? info.percentualEfetivo
+      : Number(venda.percentualComissao || 0) > 0
+        ? Number(venda.percentualComissao || 0)
+        : Number(info.percentualEfetivo || 0);
+  const percentualVendedor = Math.max(0, Number(vendedor?.percentualComissao || 0));
+  const proporcao = percentualEmpresa > 0 ? percentualVendedor / percentualEmpresa : 0;
+  const comissaoVendedor = Number((info.comissao * proporcao).toFixed(2));
+
+  return {
+    comissaoVendedor,
+    comissaoEmpresa: info.comissao,
+    percentualVendedor,
+    percentualEmpresa,
+    origemRegra: info.origemRegra,
   };
 };
 

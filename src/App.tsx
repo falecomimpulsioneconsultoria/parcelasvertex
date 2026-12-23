@@ -438,7 +438,9 @@ function App() {
       : (empresaAtivaId || 'emp_vertex');
   const podeVerFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster || isRepresentante;
   const podeVerRecebimentos = podeVerFinanceiro || isEditor;
+  const podeVerComissoesVendedores = podeVerFinanceiro || isEditor;
   const podeEditarFinanceiro = isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster;
+  const podeGerenciarComissoesVendedores = podeEditarFinanceiro || isEditor;
   const podeReceberParcelas = Boolean(
     podeEditarFinanceiro &&
       (isSuperMaster || isMaster || isFinanceiro || isFinanceiroMaster || usuarioLogado?.permissoes?.receberParcelas)
@@ -458,9 +460,7 @@ function App() {
   const podeVerAdministradorasConfig = Boolean(
     isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarRegras)
   );
-  const podeVerAcessosConfig = Boolean(
-    isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarVendedores)
-  );
+  const podeVerAcessosConfig = isSuperMaster || isMaster || isEditor;
   const podeGerenciarIntegracoes = isSuperMaster || isMaster;
   const podeVerConfiguracoes = Boolean(
     isSuperMaster || isMaster || (isEditor && (podeVerRegrasConfig || podeVerAcessosConfig))
@@ -1288,6 +1288,7 @@ function App() {
       role: usuarioLogado?.role,
       podeVerFinanceiro,
       podeVerRecebimentos,
+      podeVerComissoesVendedores,
       podeVerAbaRepasse,
       podeVerConciliacaoPdf,
       podeVerConfiguracoes,
@@ -1297,6 +1298,7 @@ function App() {
       usuarioLogado?.role,
       podeVerFinanceiro,
       podeVerRecebimentos,
+      podeVerComissoesVendedores,
       podeVerAbaRepasse,
       podeVerConciliacaoPdf,
       podeVerConfiguracoes,
@@ -2729,35 +2731,100 @@ function App() {
     excluirVendasEspelhoSupabase(idReal).catch((err) => console.warn('Erro ao excluir espelhos:', err));
   };
 
-  // Alterar status de comissão de uma parcela específica (independente do status da venda)
-  const handleAlterarStatusComissao = (vendaId: string, mesChave: string, novoStatus: StatusComissao) => {
-    setVendas((prev) => {
-      const atualizadas = prev.map((v) => {
-        if (v.id !== vendaId) return v;
-        const celulaAtual = v.projecaoMensal[mesChave];
-        if (!celulaAtual) return v;
-        const projecaoAtualizada = { ...celulaAtual, statusComissao: novoStatus };
-        const vendaAtualizada = {
-          ...v,
-          projecaoMensal: { ...v.projecaoMensal, [mesChave]: projecaoAtualizada },
-        };
-        salvarVendaSupabase(vendaAtualizada).catch((err) => console.error('Erro Supabase StatusComissao:', err));
+  const vendasRef = useRef(vendas);
+  useEffect(() => {
+    vendasRef.current = vendas;
+  }, [vendas]);
+
+  // Alterar status de comissão em lote (agrupando por vendaId e persistindo fora do updater)
+  const handleAlterarStatusComissaoLote = (
+    itens: Array<{ vendaId: string; mesChave: string }>,
+    novoStatus: StatusComissao
+  ) => {
+    if (isVendedor || !podeGerenciarComissoesVendedores || itens.length === 0) return;
+    const vendaPertenceAoEscopo = (venda: LancamentoVenda) => {
+      if (venda.isVendaEspelho) return false;
+      const empVenda = venda.empresaId || 'emp_vertex';
+      if (isSuperMaster) {
+        return empresaFiltroValido ? empVenda === empresaFiltroValido : true;
+      }
+      if (isFinanceiroMaster) {
+        return empresaAtivaId ? empVenda === empresaAtivaId : empresasEscopoFinanceiroMaster.has(empVenda);
+      }
+      return empVenda === (empresaAtivaIdEfetiva || 'emp_vertex');
+    };
+
+    const mapaPorVenda = new Map<string, Set<string>>();
+    itens.forEach(({ vendaId, mesChave }) => {
+      if (!vendaId || !mesChave) return;
+      const set = mapaPorVenda.get(vendaId) ?? new Set<string>();
+      set.add(mesChave);
+      mapaPorVenda.set(vendaId, set);
+    });
+    if (mapaPorVenda.size === 0) return;
+
+    const aplicarAlteracoes = (lista: LancamentoVenda[]) => {
+      const modificadas: LancamentoVenda[] = [];
+      let houveMudanca = false;
+      const proximaLista = lista.map((v) => {
+        const meses = mapaPorVenda.get(v.id);
+        if (!meses || !vendaPertenceAoEscopo(v)) return v;
+        let novaProjecao: LancamentoVenda['projecaoMensal'] | null = null;
+        meses.forEach((mesChave) => {
+          const celulaAtual = v.projecaoMensal[mesChave];
+          if (!celulaAtual || celulaAtual.statusComissao === novoStatus) return;
+          if (!novaProjecao) {
+            novaProjecao = { ...v.projecaoMensal };
+          }
+          novaProjecao[mesChave] = { ...celulaAtual, statusComissao: novoStatus };
+        });
+        if (!novaProjecao) return v;
+        houveMudanca = true;
+        const vendaAtualizada = { ...v, projecaoMensal: novaProjecao };
+        modificadas.push(vendaAtualizada);
         return vendaAtualizada;
       });
-      return atualizadas;
+      return { proximaLista, modificadas, houveMudanca };
+    };
+
+    const { proximaLista, modificadas, houveMudanca } = aplicarAlteracoes(vendasRef.current);
+    if (!houveMudanca) return;
+    vendasRef.current = proximaLista;
+    setVendas((prev) => {
+      const res = aplicarAlteracoes(prev);
+      return res.houveMudanca ? res.proximaLista : prev;
     });
+
+    modificadas.forEach((vendaAtualizada) => {
+      salvarVendaSupabase(vendaAtualizada).catch((err) =>
+        console.error('Erro Supabase StatusComissao:', err)
+      );
+    });
+  };
+
+  // Alterar status de comissão de uma parcela específica (independente do status da venda)
+  const handleAlterarStatusComissao = (vendaId: string, mesChave: string, novoStatus: StatusComissao) => {
+    handleAlterarStatusComissaoLote([{ vendaId, mesChave }], novoStatus);
   };
 
   // Ações de Vendedores
   const handleAdicionarVendedor = (novoVendedor: Vendedor) => {
-    const empId = novoVendedor.empresaId || (
-      canFilterCompany
-        ? (empresaFiltroValido || usuarioLogado?.empresaId || 'emp_vertex')
-        : (usuarioLogado?.empresaId || 'emp_vertex')
-    );
+    if (isVendedor || !podeGerenciarComissoesVendedores) return;
+    const empIdPadrao = empresaFiltroValido || empresaAtivaIdEfetiva || usuarioLogado?.empresaId || 'emp_vertex';
+    let empId = empIdPadrao;
+    if (isSuperMaster) {
+      empId = novoVendedor.empresaId || empIdPadrao;
+    } else if (isMasterComFilhas) {
+      empId =
+        novoVendedor.empresaId && idsEmpresasPermitidasSeletor.has(novoVendedor.empresaId)
+          ? novoVendedor.empresaId
+          : empIdPadrao;
+    } else {
+      empId = usuarioLogado?.empresaId || empresaAtivaIdEfetiva || 'emp_vertex';
+    }
     const vendedorComEmpresa = { ...novoVendedor, empresaId: empId };
     setVendedores((prev) => {
-      const index = prev.findIndex(v => v.id === vendedorComEmpresa.id);
+      const index = prev.findIndex((v) => v.id === vendedorComEmpresa.id);
       if (index >= 0) {
         const cop = [...prev];
         cop[index] = vendedorComEmpresa;
@@ -3012,7 +3079,10 @@ function App() {
                         vendedores={vendedoresFiltrados}
                         dataInicio={dataInicio}
                         dataFim={dataFim}
-                        podeVerFinanceiro={podeVerFinanceiro}
+                        podeVerFinanceiro={podeVerComissoesVendedores}
+                        regrasMasterBase={regras}
+                        regrasFilha={regrasFilha}
+                        empresas={empresas}
                       />
                     )}
                   </Box>
@@ -3182,6 +3252,10 @@ function App() {
                   podeVerComissaoEmpresa={false}
                   podeVerComissaoVendedor={true}
                   vendedorIdTravado={vendedorIdEfetivo}
+                  empresaAtivaId={empresaAtivaIdEfetiva}
+                  regrasMasterBase={regras}
+                  regrasFilha={regrasFilha}
+                  empresas={empresas}
                 />
               )}
 
@@ -3288,7 +3362,7 @@ function App() {
                 />
               )}
 
-              {abaAtiva === 'relatorio_comissoes' && isViewAllowed('relatorio_comissoes', navPermissions) && podeVerFinanceiro && (
+              {abaAtiva === 'relatorio_comissoes' && isViewAllowed('relatorio_comissoes', navPermissions) && podeVerComissoesVendedores && (
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
                     <Tabs
@@ -3308,10 +3382,17 @@ function App() {
                       dataFim={dataFim}
                       ciclos={ciclos}
                       onAlterarStatusComissao={handleAlterarStatusComissao}
+                      onAlterarStatusComissaoLote={handleAlterarStatusComissaoLote}
                       onAtualizarVenda={handleAtualizarVenda}
-                      podeEditarComissao={podeEditarFinanceiro}
-                      podeVerFinanceiro={podeVerFinanceiro}
+                      podeEditarComissao={podeGerenciarComissoesVendedores}
+                      podeVerFinanceiro={podeVerComissoesVendedores}
                       podeImportarPdf={false}
+                      empresaAtivaId={isFinanceiroMaster && !empresaFiltroValido ? undefined : (empresaAtivaId || empresaAtivaIdEfetiva)}
+                      empresaAtual={empresaAtual}
+                      regrasMasterBase={regras}
+                      regrasFilha={regrasFilha}
+                      empresas={empresas}
+                      onSalvarVendedor={podeGerenciarComissoesVendedores ? handleAdicionarVendedor : undefined}
                     />
                   ) : (
                     <ComissoesVendedores
@@ -3319,9 +3400,13 @@ function App() {
                       vendedores={vendedoresFiltrados}
                       dataInicio={dataInicio}
                       dataFim={dataFim}
-                      podeVerFinanceiro={podeVerFinanceiro}
+                      podeVerFinanceiro={podeVerComissoesVendedores}
                       podeVerComissaoEmpresa={podeVerFinanceiro}
-                      podeVerComissaoVendedor={podeVerFinanceiro}
+                      podeVerComissaoVendedor={podeVerComissoesVendedores}
+                      empresaAtivaId={isFinanceiroMaster && !empresaFiltroValido ? undefined : (empresaAtivaId || empresaAtivaIdEfetiva)}
+                      regrasMasterBase={regras}
+                      regrasFilha={regrasFilha}
+                      empresas={empresas}
                     />
                   )}
                 </Box>
@@ -3479,9 +3564,17 @@ function App() {
                   renderAcessos={() => (
                     <UsuariosCadastro
                       usuarioLogado={usuarioLogado}
-                      vendedores={vendedoresFiltrados}
+                      vendedores={
+                        isSuperMaster
+                          ? vendedores
+                          : isMasterComFilhas
+                            ? vendedores.filter((v) => idsEmpresasPermitidasSeletor.has(v.empresaId || 'emp_vertex'))
+                            : vendedoresFiltrados
+                      }
                       onSalvarVendedor={handleAdicionarVendedor}
                       podeVerFinanceiro={podeVerFinanceiro}
+                      podeGerenciarComissaoVendedor={podeGerenciarComissoesVendedores}
+                      empresaAtivaId={isSuperMaster ? (empresaAtivaId || undefined) : empresaAtivaIdEfetiva}
                     />
                   )}
                   renderEmpresas={() => (
