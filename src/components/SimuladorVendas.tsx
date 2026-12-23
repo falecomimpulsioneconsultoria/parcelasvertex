@@ -56,7 +56,8 @@ import {
   type MesProjecao,
   type TipoTabela,
   type Administradora,
-  type StatusPosVenda
+  type StatusPosVenda,
+  type Empresa
 } from '../types';
 import { gerarProjecaoVazia, calcularTotaisLinha, getStatusInicial } from '../data/initialData';
 import { formatarMoeda, formatarChaveMesExibicao, obterStatusEfetivo, normalizarDataISO, validarDataISO } from '../utils/formatters';
@@ -126,6 +127,10 @@ interface SimuladorVendasProps {
   modoSomenteLeitura?: boolean;
   podeImportarPdf?: boolean;
   vendedorIdTravado?: string;
+  onAdicionarCliente?: (cliente: import('../types').Cliente) => void;
+  empresas?: Empresa[];
+  canFilterCompany?: boolean;
+  empresaAtivaId?: string;
 }
 
 
@@ -149,11 +154,15 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
   modoSomenteLeitura = false,
   podeImportarPdf = false,
   vendedorIdTravado,
+  onAdicionarCliente,
+  empresas = [],
+  canFilterCompany = false,
+  empresaAtivaId = '',
 }) => {
   const theme = useTheme();
   const podeVerFinanceiro = !modoVendas && podeVerFinanceiroProp;
   const isMaster = !modoSomenteLeitura && !modoVendas && Boolean(isMasterProp);
-  const podeLancarNovaVenda = Boolean(permissoesProp.editarVendas);
+  const podeLancarNovaVenda = !modoSomenteLeitura && !modoVendas && Boolean(permissoesProp.editarVendas);
   const permitirImportarPdf = !modoSomenteLeitura && !modoVendas && podeVerFinanceiro && podeImportarPdf;
   const permissoes = useMemo<UserPermissions>(
     () => ({
@@ -764,12 +773,19 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
               {modoVendas ? 'Minhas Vendas' : modoSomenteLeitura ? 'Contratos (Consulta)' : 'Vendas & Contratos'}
             </Typography>
             {modoSomenteLeitura && (
-              <Chip label="Consulta / Auditoria · Somente Leitura" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+              <Chip
+                label={modoVendas ? 'Somente Consulta' : 'Consulta / Auditoria · Somente Leitura'}
+                size="small"
+                variant="outlined"
+                sx={{ fontWeight: 600 }}
+              />
             )}
           </Box>
           <Typography variant="body2" sx={{ color: theme.palette.mode === 'dark' ? '#94a3b8' : '#64748b' }}>
             {modoVendas
-              ? 'Lance novas vendas na sua carteira e acompanhe o status das parcelas dos seus contratos.'
+              ? modoSomenteLeitura
+                ? 'Consulte as vendas da sua carteira e acompanhe o status das parcelas e comissões.'
+                : 'Lance novas vendas na sua carteira e acompanhe o status das parcelas dos seus contratos.'
               : modoSomenteLeitura
                 ? 'Consulta corporativa de contratos e acompanhamento mensal para auditoria e conferência.'
                 : 'Lance vendas e acompanhe a projeção mensal de faturamento. Os cálculos de comissões e totais são em tempo real.'}
@@ -2859,6 +2875,10 @@ export const SimuladorVendas: React.FC<SimuladorVendasProps> = ({
           ciclos={ciclos}
           administradoras={administradoras}
           clientes={clientes}
+          onAdicionarCliente={onAdicionarCliente}
+          empresas={empresas}
+          canFilterCompany={canFilterCompany}
+          empresaAtivaId={empresaAtivaId}
           isVendedor={modoVendas}
           vendedorIdTravado={vendedorIdTravado}
           podeVerFinanceiro={podeVerFinanceiro}

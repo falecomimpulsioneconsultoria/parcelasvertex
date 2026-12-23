@@ -198,7 +198,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
       setPercentualComissao(user.role === 'vendedor' ? (vend?.percentualComissao ?? '') : '');
       setPermissoes(user.permissoes || {
         visualizar: true,
-        editarVendas: user.role === 'vendedor' || user.role === 'editor' || user.role === 'master',
+        editarVendas: user.role === 'editor' || user.role === 'master',
         cadastrarVendedores: false,
         cadastrarRegras: false,
         visualizarDashboardVendedores: false
@@ -274,7 +274,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
     } else if (selectedRole === 'vendedor') {
       setPermissoes({
         visualizar: true,
-        editarVendas: true,
+        editarVendas: false,
         cadastrarVendedores: false,
         cadastrarRegras: false,
         receberParcelas: false,
@@ -811,7 +811,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                 >
                   <MenuItem value="visualizador">Visualizador (Consulta somente leitura)</MenuItem>
                   {podeCriarQualquerPerfilNaEmpresa && (
-                    <MenuItem value="editor">ADM / Operacional (Gestão, auditoria e lançamento de vendas)</MenuItem>
+                    <MenuItem value="editor">ADM / Operacional (Lançamento e edição de clientes, vendas e gestão operacional)</MenuItem>
                   )}
                   {podeCriarQualquerPerfilNaEmpresa && (
                     <MenuItem value="representante">Representante (Leitura Financeira somente consulta)</MenuItem>
@@ -822,7 +822,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                   {(isSuperMaster || (isMasterEmpresa && !empresaUsuarioLogado?.empresaMaeId)) && (
                     <MenuItem value="financeiro_master">Financeiro Master (Matriz + Filhas)</MenuItem>
                   )}
-                  <MenuItem value="vendedor">Vendedor (Carteira própria no CRM e vendas)</MenuItem>
+                  <MenuItem value="vendedor">Vendedor (Consulta somente leitura da própria carteira e comissões)</MenuItem>
                   {podeCriarQualquerPerfilNaEmpresa && (
                     <MenuItem value="master">Master (Controle administrativo completo do tenant)</MenuItem>
                   )}
@@ -848,7 +848,7 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                       Perfil Vendedor — Acesso Restrito
                     </Typography>
                     <Typography variant="caption" sx={{ color: 'text.secondary', lineHeight: 1.5 }}>
-                      Este usuário terá acesso <strong>apenas à própria carteira no CRM</strong> (Meu Dia, Pipeline, Clientes, Vendas e Pós-Venda atribuídos a ele nesta empresa). Não verá dados de outros vendedores, financeiro ou configurações.
+                      Este usuário terá acesso <strong>somente consulta à própria carteira</strong> (Clientes, Vendas, Comissões e Pós-Venda atribuídos a ele nesta empresa). Não lança nem edita clientes, vendas, tarefas ou oportunidades, e não vê dados de outros vendedores, financeiro ou configurações.
                     </Typography>
                   </Box>
                 </Box>
@@ -950,10 +950,10 @@ export const UsuariosCadastro: React.FC<UsuariosCadastroProps> = ({ usuarioLogad
                     <Checkbox
                       checked={permissoes.editarVendas}
                       onChange={(e) => handleCheckboxChange('editarVendas', e.target.checked)}
-                      disabled={role !== 'vendedor' && role !== 'editor'}
+                      disabled={role !== 'editor'}
                     />
                   }
-                  label="Permitir lançar vendas (Perfis Vendedor e ADM)"
+                  label="Permitir lançar e editar clientes e vendas (Perfis ADM / Master)"
                 />
                 <FormControlLabel
                   control={

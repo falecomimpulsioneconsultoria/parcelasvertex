@@ -91,8 +91,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   podeUsarMcp,
   onNovaVenda,
   onNovoCliente,
-  onNovaOportunidade,
-  onNovaTarefa,
   onOpenConectarIA,
   onLogout,
 }) => {
@@ -102,6 +100,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const navItem = getNavItem(activeView);
   const isSuperMaster = usuarioLogado?.role === 'super_master';
+  const superMasterSemTenant = isSuperMaster && !empresaFiltroMaster;
   const isFinanceiroMaster = usuarioLogado?.role === 'financeiro_master';
   const isVendedor = usuarioLogado?.role === 'vendedor';
   const permitirMcp = podeUsarMcp ?? !isVendedor;
@@ -131,7 +130,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         </Button>
       );
     }
-    if (activeView === 'clientes' && (podeEditarClientes ?? isVendedor)) {
+    if (activeView === 'clientes' && Boolean(podeEditarClientes)) {
       return (
         <Button
           variant="contained"
@@ -141,35 +140,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
         >
           Novo Cliente
-        </Button>
-      );
-    }
-    if (!isVendedor) {
-      return null;
-    }
-    if (activeView === 'meu_dia') {
-      return (
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<AddIcon />}
-          onClick={() => onNovaTarefa?.()}
-          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
-        >
-          Nova Tarefa
-        </Button>
-      );
-    }
-    if (activeView === 'pipeline') {
-      return (
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<AddIcon />}
-          onClick={() => onNovaOportunidade?.()}
-          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
-        >
-          Nova Oportunidade
         </Button>
       );
     }
@@ -261,7 +231,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             }}
           >
             <Typography variant="body2" noWrap sx={{ color: 'text.secondary', fontSize: '0.82rem' }}>
-              {isSuperMaster ? 'Buscar configuração ou tela...' : 'Buscar cliente, PAC ou tela...'}
+              {superMasterSemTenant ? 'Buscar configuração ou tela...' : 'Buscar cliente, PAC ou tela...'}
             </Typography>
             <Chip
               label="Ctrl+K"

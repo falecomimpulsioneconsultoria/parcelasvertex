@@ -152,6 +152,7 @@ interface ClientesCadastroProps {
   onFeedback?: (msg: string, severity?: 'success' | 'info' | 'warning' | 'error') => void;
   abrirModalNovoSignal?: number;
   isSuperMaster?: boolean;
+  podeExcluir?: boolean;
   isVendedor?: boolean;
   vendedorIdEfetivo?: string;
   empresaAtiva?: string;
@@ -175,6 +176,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
   onFeedback,
   abrirModalNovoSignal = 0,
   isSuperMaster,
+  podeExcluir,
   isVendedor = false,
   vendedorIdEfetivo,
   empresaAtiva,
@@ -248,6 +250,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
   };
 
   const handleSave = () => {
+    if (modoSomenteLeitura) return;
     const tempErrors = validarClienteForm(formValues, { exigirTelefone: !editingId });
 
     if (Object.keys(tempErrors).length > 0) {
@@ -451,12 +454,19 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
               {isVendedor ? 'Meus Clientes' : 'Base de Clientes'}
             </Typography>
             {modoSomenteLeitura && (
-              <Chip label="Consulta / Auditoria · Somente Leitura" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+              <Chip
+                label={isVendedor ? 'Somente Consulta' : 'Consulta / Auditoria · Somente Leitura'}
+                size="small"
+                variant="outlined"
+                sx={{ fontWeight: 600 }}
+              />
             )}
           </Box>
           <Typography variant="caption" sx={{ color: '#94a3b8' }}>
             {modoSomenteLeitura
-              ? 'Consulta corporativa da carteira de clientes e histórico de contratos para auditoria.'
+              ? isVendedor
+                ? 'Consulte os clientes da sua carteira, contratos ativos e status de pós-venda.'
+                : 'Consulta corporativa da carteira de clientes e histórico de contratos para auditoria.'
               : isVendedor
                 ? 'Gerencie os clientes da sua carteira, visualize contratos e acompanhe o pós-venda.'
                 : 'Gerencie sua base de clientes, visualize o histórico de contratos e o LTV gerado.'}
@@ -813,6 +823,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
                   onFeedback={onFeedback}
                   theme={theme}
                   isSuperMaster={isSuperMaster}
+                  podeExcluir={podeExcluir}
                   exibirFinanceiro={exibirFinanceiro}
                   modoSomenteLeitura={modoSomenteLeitura}
                 />
@@ -876,7 +887,7 @@ export const ClientesCadastro: React.FC<ClientesCadastroProps> = ({
   );
 };
 
-const RowCliente = ({ cliente, vendas, empresas, vendedoresPorId, onEdit, onDelete, theme, isSuperMaster, onAtualizarVenda, onAbrirCliente360, onNovaVendaParaCliente, onFeedback, exibirFinanceiro, modoSomenteLeitura }: any) => {
+const RowCliente = ({ cliente, vendas, empresas, vendedoresPorId, onEdit, onDelete, theme, isSuperMaster, podeExcluir, onAtualizarVenda, onAbrirCliente360, onNovaVendaParaCliente, onFeedback, exibirFinanceiro, modoSomenteLeitura }: any) => {
   const [open, setOpen] = useState(false);
   
   // Filtrar as vendas vinculadas a este cliente
@@ -1270,7 +1281,7 @@ const RowCliente = ({ cliente, vendas, empresas, vendedoresPorId, onEdit, onDele
               </Button>
             </Tooltip>
           )}
-          {onNovaVendaParaCliente && (
+          {!modoSomenteLeitura && onNovaVendaParaCliente && (
             <Tooltip title="Nova Venda para este cliente">
               <IconButton size="small" onClick={() => onNovaVendaParaCliente(cliente)} color="success" sx={{ p: 0.5 }}>
                 <AddIcon fontSize="small" />
@@ -1282,7 +1293,7 @@ const RowCliente = ({ cliente, vendas, empresas, vendedoresPorId, onEdit, onDele
               <EditIcon fontSize="small" />
             </IconButton>
           )}
-          {!modoSomenteLeitura && isSuperMaster && (
+          {!modoSomenteLeitura && (podeExcluir ?? Boolean(isSuperMaster)) && (
             <IconButton size="small" onClick={onDelete} color="error" sx={{ p: 0.5, ml: 0.5 }}>
               <DeleteIcon fontSize="small" />
             </IconButton>

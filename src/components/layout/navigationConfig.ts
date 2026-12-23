@@ -141,10 +141,11 @@ export interface NavPermissionContext {
   podeVerConciliacaoPdf: boolean;
   podeVerConfiguracoes: boolean;
   isAdminOuMaster?: boolean;
+  superMasterComTenant?: boolean;
 }
 
 export const isViewAllowed = (view: NavViewId, ctx: NavPermissionContext): boolean => {
-  if (ctx.role === 'super_master') {
+  if (ctx.role === 'super_master' && !ctx.superMasterComTenant) {
     return view === 'configuracoes';
   }
   const isVendedor = ctx.role === 'vendedor';
@@ -184,7 +185,7 @@ export const isViewAllowed = (view: NavViewId, ctx: NavPermissionContext): boole
 
 export const getNavGroupLabelForRole = (groupId: NavGroupId, role?: UserRole | string): string => {
   if (groupId === 'comercial') {
-    return role === 'vendedor' ? 'Comercial (Vendas)' : 'Auditoria & Carteira';
+    return role === 'vendedor' ? 'Minha Carteira (Consulta)' : 'Comercial & Carteira';
   }
   return NAV_GROUPS.find((g) => g.id === groupId)?.label ?? '';
 };
@@ -195,7 +196,7 @@ export const getNavLabelForRole = (item: NavItemConfig, role?: UserRole | string
     return isVendedor ? 'Meus Clientes' : 'Base de Clientes';
   }
   if (item.id === 'vendas') {
-    return isVendedor ? 'Minhas Vendas' : 'Contratos (Consulta)';
+    return isVendedor ? 'Minhas Vendas' : 'Vendas & Contratos';
   }
   if (item.id === 'retencao_ltv') {
     return isVendedor ? 'Pós-Venda da Carteira' : 'Retenção & LTV';
@@ -203,8 +204,8 @@ export const getNavLabelForRole = (item: NavItemConfig, role?: UserRole | string
   return item.label;
 };
 
-export const getDefaultView = (role?: UserRole | string): NavViewId => {
-  if (role === 'super_master') return 'configuracoes';
+export const getDefaultView = (role?: UserRole | string, superMasterComTenant?: boolean): NavViewId => {
+  if (role === 'super_master') return superMasterComTenant ? 'dashboard' : 'configuracoes';
   return role === 'vendedor' ? 'vendas' : 'dashboard';
 };
 

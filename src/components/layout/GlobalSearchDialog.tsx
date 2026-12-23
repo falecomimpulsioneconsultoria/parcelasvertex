@@ -68,7 +68,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
   onNovaTarefa,
 }) => {
   const [query, setQuery] = useState('');
-  const isSuperMaster = permissions.role === 'super_master';
+  const superMasterSemTenant = permissions.role === 'super_master' && !permissions.superMasterComTenant;
   const isVendedor = permissions.role === 'vendedor';
 
   // Atalho global Ctrl+K / Cmd+K
@@ -165,7 +165,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
           fullWidth
           size="small"
           placeholder={
-            isSuperMaster
+            superMasterSemTenant
               ? 'Buscar configuração ou tela...'
               : 'Buscar cliente, CPF, PAC, contrato ou tela...'
           }
@@ -193,7 +193,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
       <DialogContent sx={{ p: 0, maxHeight: 440, overflowY: 'auto' }}>
         <List dense disablePadding>
           {/* Clientes */}
-          {!isSuperMaster && clientesEncontrados.length > 0 && (
+          {!superMasterSemTenant && clientesEncontrados.length > 0 && (
             <>
               <ListSubheader sx={{ bgcolor: 'background.paper', fontWeight: 700, fontSize: '0.72rem' }}>
                 CLIENTES (FICHA 360°)
@@ -222,7 +222,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
           )}
 
           {/* Contratos / PACs */}
-          {!isSuperMaster && contratosEncontrados.length > 0 && (
+          {!superMasterSemTenant && contratosEncontrados.length > 0 && (
             <>
               <ListSubheader sx={{ bgcolor: 'background.paper', fontWeight: 700, fontSize: '0.72rem' }}>
                 CONTRATOS / PACs
@@ -256,8 +256,8 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
             </>
           )}
 
-          {/* Oportunidades (Pipeline) — somente Vendas */}
-          {isVendedor && oportunidadesEncontradas.length > 0 && (
+          {/* Oportunidades (Pipeline) */}
+          {!superMasterSemTenant && oportunidadesEncontradas.length > 0 && (
             <>
               <ListSubheader sx={{ bgcolor: 'background.paper', fontWeight: 700, fontSize: '0.72rem' }}>
                 OPORTUNIDADES (PIPELINE CRM)
@@ -286,9 +286,9 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
 
           {/* Ações Rápidas & Navegação */}
           <ListSubheader sx={{ bgcolor: 'background.paper', fontWeight: 700, fontSize: '0.72rem' }}>
-            {isVendedor ? 'NAVEGAÇÃO & AÇÕES RÁPIDAS' : 'NAVEGAÇÃO'}
+            {podeEditarVendas || podeEditarClientes ? 'AÇÕES RÁPIDAS & NAVEGAÇÃO' : 'NAVEGAÇÃO'}
           </ListSubheader>
-          {isVendedor && onNovaTarefa && (
+          {!isVendedor && onNovaTarefa && (
             <ListItemButton
               onClick={() => {
                 fechar();
@@ -304,7 +304,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
               />
             </ListItemButton>
           )}
-          {isVendedor && onNovaOportunidade && (
+          {!isVendedor && onNovaOportunidade && (
             <ListItemButton
               onClick={() => {
                 fechar();
@@ -336,7 +336,7 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
               />
             </ListItemButton>
           )}
-          {(podeEditarClientes ?? isVendedor) && (
+          {Boolean(podeEditarClientes) && (
             <ListItemButton
               onClick={() => {
                 fechar();
@@ -372,11 +372,11 @@ export const GlobalSearchDialog: React.FC<GlobalSearchDialogProps> = ({
             </ListItemButton>
           ))}
 
-          {(isSuperMaster
+          {(superMasterSemTenant
             ? telasPermitidas.length === 0
             : clientesEncontrados.length === 0 &&
               contratosEncontrados.length === 0 &&
-              (!isVendedor || oportunidadesEncontradas.length === 0) &&
+              oportunidadesEncontradas.length === 0 &&
               telasPermitidas.length === 0) && (
               <Box sx={{ py: 4, textAlign: 'center' }}>
                 <Typography variant="body2" color="text.secondary">

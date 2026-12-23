@@ -82,10 +82,11 @@ interface CrmPipelineProps {
   onSalvarOportunidade: (op: CrmOportunidade) => void;
   onOportunidadeMudouEtapa?: (op: CrmOportunidade, etapaAnteriorId?: string) => void;
   onExcluirOportunidade: (id: string) => void;
-  onAdicionarCliente: (cliente: Cliente) => void;
+  onAdicionarCliente?: (cliente: Cliente) => void;
   onAbrirCliente360: (clienteId: string) => void;
   onConverterEmVenda: (dados: NovaVendaPreFill) => void;
   onFeedback: (msg: string, severity?: 'success' | 'info' | 'warning' | 'error') => void;
+  modoSomenteLeitura?: boolean;
 }
 
 const extrairValorCru = (valorFormatado: string): number => {
@@ -156,6 +157,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   onAbrirCliente360,
   onConverterEmVenda,
   onFeedback,
+  modoSomenteLeitura = false,
 }) => {
   const theme = useTheme();
   const [aba, setAba] = useState<'funil' | 'simulador'>('funil');
@@ -232,6 +234,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   );
 
   const abrirModalNovaOportunidade = (clientePresetId?: string | null) => {
+    if (modoSomenteLeitura) return;
     setEditingOp(null);
     const preset = clientePresetId
       ? clientes.find((c) => c.id === clientePresetId) || null
@@ -259,14 +262,15 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   };
 
   useEffect(() => {
-    if (abrirModalNovaSignal > 0) {
+    if (!modoSomenteLeitura && abrirModalNovaSignal > 0) {
       setAba('funil');
       abrirModalNovaOportunidade(clienteInicialModalId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abrirModalNovaSignal]);
+  }, [abrirModalNovaSignal, modoSomenteLeitura]);
 
   const abrirModalEditar = (op: CrmOportunidade) => {
+    if (modoSomenteLeitura) return;
     setEditingOp(op);
     setClienteOp(clientes.find((c) => c.id === op.clienteId) || null);
     setCriandoClienteInline(false);
@@ -288,6 +292,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   };
 
   const handleCriarClienteInline = () => {
+    if (modoSomenteLeitura || !onAdicionarCliente) return;
     if (!novoCliNome.trim()) {
       setErroOp('Informe o nome do novo cliente.');
       return;
@@ -333,6 +338,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   );
 
   const handleSalvarModal = () => {
+    if (modoSomenteLeitura) return;
     if (!clienteOp) {
       setErroOp('Selecione ou cadastre um cliente para a oportunidade.');
       return;
@@ -409,6 +415,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   };
 
   const moverParaEtapa = (op: CrmOportunidade, novaEtapaId: string) => {
+    if (modoSomenteLeitura) return;
     const etapa = etapasOrdenadas.find((e) => e.id === novaEtapaId);
     if (!etapa) return;
 
@@ -454,7 +461,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   };
 
   const confirmarPerda = () => {
-    if (!opParaPerder) return;
+    if (modoSomenteLeitura || !opParaPerder) return;
     const motivoFinal = motivoPerdaObs.trim()
       ? `${motivoPerdaSelecionado} — ${motivoPerdaObs.trim()}`
       : motivoPerdaSelecionado;
@@ -618,6 +625,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
   };
 
   const handleSalvarSimulacaoNoFunil = () => {
+    if (modoSomenteLeitura) return;
     if (!simCliente) {
       onFeedback('Selecione um cliente na simulação para salvar no pipeline.', 'warning');
       return;
@@ -684,10 +692,15 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
           borderColor: 'divider',
         }}
       >
-        <Tabs value={aba} onChange={(_, val) => setAba(val)}>
-          <Tab value="funil" icon={<ViewKanbanIcon fontSize="small" />} iconPosition="start" label="Funil de Oportunidades" />
-          <Tab value="simulador" icon={<CalculateIcon fontSize="small" />} iconPosition="start" label="Simulador Comercial" />
-        </Tabs>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+          <Tabs value={aba} onChange={(_, val) => setAba(val)}>
+            <Tab value="funil" icon={<ViewKanbanIcon fontSize="small" />} iconPosition="start" label="Funil de Oportunidades" />
+            <Tab value="simulador" icon={<CalculateIcon fontSize="small" />} iconPosition="start" label="Simulador Comercial" />
+          </Tabs>
+          {modoSomenteLeitura && (
+            <Chip label="Somente Leitura" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+          )}
+        </Box>
 
         {aba === 'funil' && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, pb: 1 }}>
@@ -704,14 +717,16 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                 <ViewListIcon fontSize="small" sx={{ mr: 0.5 }} /> Lista
               </ToggleButton>
             </ToggleButtonGroup>
-            <Button
-              variant="contained"
-              size="small"
-              startIcon={<AddIcon />}
-              onClick={() => abrirModalNovaOportunidade()}
-            >
-              Nova Oportunidade
-            </Button>
+            {!modoSomenteLeitura && (
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<AddIcon />}
+                onClick={() => abrirModalNovaOportunidade()}
+              >
+                Nova Oportunidade
+              </Button>
+            )}
           </Box>
         )}
       </Box>
@@ -870,9 +885,11 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                   <Paper
                     key={etapa.id}
                     variant="outlined"
-                    onDragOver={(e) => e.preventDefault()}
+                    onDragOver={(e) => {
+                      if (!modoSomenteLeitura) e.preventDefault();
+                    }}
                     onDrop={() => {
-                      if (!draggedOpId) return;
+                      if (modoSomenteLeitura || !draggedOpId) return;
                       const alvo = oportunidades.find((o) => o.id === draggedOpId);
                       setDraggedOpId(null);
                       if (alvo && alvo.etapaId !== etapa.id) {
@@ -915,7 +932,9 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                     {opsColuna.length === 0 ? (
                       <Box sx={{ py: 4, textAlign: 'center' }}>
                         <Typography variant="caption" color="text.secondary">
-                          Arraste ou crie oportunidades aqui
+                          {modoSomenteLeitura
+                            ? 'Nenhuma oportunidade nesta etapa'
+                            : 'Arraste ou crie oportunidades aqui'}
                         </Typography>
                       </Box>
                     ) : (
@@ -926,13 +945,15 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                             key={op.id}
                             elevation={0}
                             variant="outlined"
-                            draggable={op.status === 'aberta'}
-                            onDragStart={() => setDraggedOpId(op.id)}
+                            draggable={!modoSomenteLeitura && op.status === 'aberta'}
+                            onDragStart={() => {
+                              if (!modoSomenteLeitura) setDraggedOpId(op.id);
+                            }}
                             sx={{
                               p: 1.5,
                               borderRadius: 2,
                               bgcolor: 'background.paper',
-                              cursor: op.status === 'aberta' ? 'grab' : 'default',
+                              cursor: !modoSomenteLeitura && op.status === 'aberta' ? 'grab' : 'default',
                               '&:hover': {
                                 borderColor: 'primary.main',
                               },
@@ -989,18 +1010,27 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
 
                             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.75 }}>
                               {op.status === 'aberta' ? (
-                                <Select
-                                  size="small"
-                                  value={op.etapaId}
-                                  onChange={(e) => moverParaEtapa(op, e.target.value)}
-                                  sx={{ fontSize: '0.72rem', height: 28, flex: 1 }}
-                                >
-                                  {etapasOrdenadas.map((et) => (
-                                    <MenuItem key={et.id} value={et.id} sx={{ fontSize: '0.76rem' }}>
-                                      {et.nome}
-                                    </MenuItem>
-                                  ))}
-                                </Select>
+                                modoSomenteLeitura ? (
+                                  <Chip
+                                    label={etapa.nome}
+                                    size="small"
+                                    variant="outlined"
+                                    sx={{ height: 22, fontWeight: 600, fontSize: '0.7rem' }}
+                                  />
+                                ) : (
+                                  <Select
+                                    size="small"
+                                    value={op.etapaId}
+                                    onChange={(e) => moverParaEtapa(op, e.target.value)}
+                                    sx={{ fontSize: '0.72rem', height: 28, flex: 1 }}
+                                  >
+                                    {etapasOrdenadas.map((et) => (
+                                      <MenuItem key={et.id} value={et.id} sx={{ fontSize: '0.76rem' }}>
+                                        {et.nome}
+                                      </MenuItem>
+                                    ))}
+                                  </Select>
+                                )
                               ) : (
                                 <Chip
                                   label={op.status === 'ganha' ? 'Convertida' : 'Perdida'}
@@ -1010,39 +1040,41 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                                 />
                               )}
 
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-                                {op.status === 'aberta' && podeEditarVendas && (
-                                  <Tooltip title="Converter em Venda">
-                                    <IconButton
-                                      size="small"
-                                      color="success"
-                                      onClick={() => moverParaEtapa(op, etapaGanho?.id || '')}
-                                    >
-                                      <CheckCircleIcon fontSize="small" />
+                              {!modoSomenteLeitura && (
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                                  {op.status === 'aberta' && podeEditarVendas && (
+                                    <Tooltip title="Converter em Venda">
+                                      <IconButton
+                                        size="small"
+                                        color="success"
+                                        onClick={() => moverParaEtapa(op, etapaGanho?.id || '')}
+                                      >
+                                        <CheckCircleIcon fontSize="small" />
+                                      </IconButton>
+                                    </Tooltip>
+                                  )}
+                                  <Tooltip title="Editar oportunidade">
+                                    <IconButton size="small" onClick={() => abrirModalEditar(op)}>
+                                      <EditIcon fontSize="small" />
                                     </IconButton>
                                   </Tooltip>
-                                )}
-                                <Tooltip title="Editar oportunidade">
-                                  <IconButton size="small" onClick={() => abrirModalEditar(op)}>
-                                    <EditIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                                {op.status === 'aberta' && (
-                                  <Tooltip title="Marcar como perdida">
-                                    <IconButton
-                                      size="small"
-                                      color="error"
-                                      onClick={() => {
-                                        setOpParaPerder(op);
-                                        setMotivoPerdaSelecionado(MOTIVOS_PERDA[0]);
-                                        setMotivoPerdaObs('');
-                                      }}
-                                    >
-                                      <CancelIcon fontSize="small" />
-                                    </IconButton>
-                                  </Tooltip>
-                                )}
-                              </Box>
+                                  {op.status === 'aberta' && (
+                                    <Tooltip title="Marcar como perdida">
+                                      <IconButton
+                                        size="small"
+                                        color="error"
+                                        onClick={() => {
+                                          setOpParaPerder(op);
+                                          setMotivoPerdaSelecionado(MOTIVOS_PERDA[0]);
+                                          setMotivoPerdaObs('');
+                                        }}
+                                      >
+                                        <CancelIcon fontSize="small" />
+                                      </IconButton>
+                                    </Tooltip>
+                                  )}
+                                </Box>
+                              )}
                             </Box>
                           </Paper>
                         );
@@ -1065,13 +1097,15 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                     <TableCell sx={{ fontWeight: 700 }} align="right">Crédito Est.</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Corretor</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Previsão</TableCell>
-                    <TableCell sx={{ fontWeight: 700 }} align="center">Ações</TableCell>
+                    {!modoSomenteLeitura && (
+                      <TableCell sx={{ fontWeight: 700 }} align="center">Ações</TableCell>
+                    )}
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {oportunidadesFiltradas.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} align="center" sx={{ py: 5 }}>
+                      <TableCell colSpan={modoSomenteLeitura ? 7 : 8} align="center" sx={{ py: 5 }}>
                         <Typography variant="body2" color="text.secondary">
                           Nenhuma oportunidade encontrada para os filtros selecionados.
                         </Typography>
@@ -1118,25 +1152,27 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                           </TableCell>
                           <TableCell>{op.vendedorNome || '—'}</TableCell>
                           <TableCell>{op.dataPrevisaoFechamento ? formatarData(op.dataPrevisaoFechamento) : '—'}</TableCell>
-                          <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
-                            {op.status === 'aberta' && podeEditarVendas && (
-                              <Tooltip title="Converter em Venda">
-                                <IconButton size="small" color="success" onClick={() => moverParaEtapa(op, etapaGanho?.id || '')}>
-                                  <CheckCircleIcon fontSize="small" />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                            <IconButton size="small" onClick={() => abrirModalEditar(op)}>
-                              <EditIcon fontSize="small" />
-                            </IconButton>
-                            <IconButton
-                              size="small"
-                              color="error"
-                              onClick={() => onExcluirOportunidade(op.id)}
-                            >
-                              <DeleteIcon fontSize="small" />
-                            </IconButton>
-                          </TableCell>
+                          {!modoSomenteLeitura && (
+                            <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
+                              {op.status === 'aberta' && podeEditarVendas && (
+                                <Tooltip title="Converter em Venda">
+                                  <IconButton size="small" color="success" onClick={() => moverParaEtapa(op, etapaGanho?.id || '')}>
+                                    <CheckCircleIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                              )}
+                              <IconButton size="small" onClick={() => abrirModalEditar(op)}>
+                                <EditIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => onExcluirOportunidade(op.id)}
+                              >
+                                <DeleteIcon fontSize="small" />
+                              </IconButton>
+                            </TableCell>
+                          )}
                         </TableRow>
                       );
                     })
@@ -1333,16 +1369,18 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                 >
                   Copiar Proposta p/ WhatsApp
                 </Button>
-                <Button
-                  variant="outlined"
-                  color="primary"
-                  startIcon={<AddIcon />}
-                  onClick={handleSalvarSimulacaoNoFunil}
-                  disabled={simResultado.credito <= 0}
-                >
-                  Salvar no Pipeline (Simulação Enviada)
-                </Button>
-                {podeEditarVendas && (
+                {!modoSomenteLeitura && (
+                  <Button
+                    variant="outlined"
+                    color="primary"
+                    startIcon={<AddIcon />}
+                    onClick={handleSalvarSimulacaoNoFunil}
+                    disabled={simResultado.credito <= 0}
+                  >
+                    Salvar no Pipeline (Simulação Enviada)
+                  </Button>
+                )}
+                {!modoSomenteLeitura && podeEditarVendas && (
                   <Button
                     variant="contained"
                     color="success"
@@ -1370,6 +1408,8 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
       )}
 
       {/* Dialog Nova / Editar Oportunidade */}
+      {!modoSomenteLeitura && (
+      <>
       <Dialog open={openOpDialog} onClose={() => setOpenOpDialog(false)} maxWidth="md" fullWidth>
         <DialogTitle sx={{ fontWeight: 700 }}>
           {editingOp ? 'Editar Oportunidade' : 'Nova Oportunidade no Pipeline'}
@@ -1395,14 +1435,16 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
                 renderInput={(params) => <TextField {...params} label="Cliente *" />}
                 isOptionEqualToValue={(a, b) => a.id === b?.id}
               />
-              <Button
-                size="small"
-                startIcon={<AddIcon />}
-                onClick={() => setCriandoClienteInline((v) => !v)}
-                sx={{ mt: 0.5, fontSize: '0.75rem' }}
-              >
-                {criandoClienteInline ? 'Cancelar novo cliente' : 'Cadastrar novo lead/cliente aqui'}
-              </Button>
+              {!modoSomenteLeitura && onAdicionarCliente && (
+                <Button
+                  size="small"
+                  startIcon={<AddIcon />}
+                  onClick={() => setCriandoClienteInline((v) => !v)}
+                  sx={{ mt: 0.5, fontSize: '0.75rem' }}
+                >
+                  {criandoClienteInline ? 'Cancelar novo cliente' : 'Cadastrar novo lead/cliente aqui'}
+                </Button>
+              )}
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6 }}>
@@ -1416,7 +1458,7 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
               />
             </Grid>
 
-            {criandoClienteInline && (
+            {!modoSomenteLeitura && onAdicionarCliente && criandoClienteInline && (
               <Grid size={{ xs: 12 }}>
                 <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
@@ -1679,6 +1721,8 @@ export const CrmPipeline: React.FC<CrmPipelineProps> = ({
           </Button>
         </DialogActions>
       </Dialog>
+      </>
+      )}
     </Box>
   );
 };

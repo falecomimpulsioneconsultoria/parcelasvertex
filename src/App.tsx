@@ -49,7 +49,6 @@ import {
   type Empresa,
   type Administradora,
   type Cliente,
-  type SegmentoType,
   type CrmEtapaFunil,
   type CrmOportunidade,
   type CrmInteracao,
@@ -440,10 +439,11 @@ function App() {
   const podeVerDashboardVendedores = Boolean(
     isSuperMaster || isMaster || usuarioLogado?.permissoes?.visualizarDashboardVendedores
   );
-  // Lançamento de vendas permitido para perfis Vendedor e ADM (editor / master)
-  const podeEditarVendas = isVendedor || isEditor || isMaster;
-  // Cadastro e edição de clientes permitido para perfis Vendedor e ADM (editor / master)
-  const podeEditarClientes = isVendedor || isEditor || isMaster;
+  const isSuperMasterComTenant = isSuperMaster && Boolean(empresaFiltroValido);
+  const podeAcessarCliente360 = !isSuperMaster || isSuperMasterComTenant;
+  // Lançamento e edição de vendas/clientes permitidos para ADM (editor / master) e Super Master com tenant selecionado
+  const podeEditarVendas = isEditor || isMaster || isSuperMasterComTenant;
+  const podeEditarClientes = isEditor || isMaster || isSuperMasterComTenant;
   const podeUsarMcp = !isVendedor;
   const podeVerRegrasConfig = Boolean(
     isSuperMaster || isMaster || (isEditor && usuarioLogado?.permissoes?.cadastrarRegras)
@@ -592,14 +592,22 @@ function App() {
     return [...regrasMaeEfetivas, ...regrasDaFilha];
   }, [regras, regrasFilha, empresas, empresaAtivaIdEfetiva]);
 
-  // Para o super_master vê tudo (filtro interno); financeiro_master sem filtro vê matriz + suas filhas; master/filial vê regras da empresa ativa
+  // Para o super_master sem tenant vê tudo (filtro interno); com tenant ou master/filial vê regras efetivas da empresa ativa; financeiro_master sem filtro vê matriz + suas filhas
   const regrasParaExibicao = useMemo((): RegraMaster[] => {
-    if (isSuperMaster) return regras;
+    if (isSuperMaster && !isSuperMasterComTenant) return regras;
     if (isFinanceiroMaster && !empresaFiltroValido) {
       return regras.filter((r) => !r.empresaId || empresasEscopoFinanceiroMaster.has(r.empresaId));
     }
     return regrasEfetivasParaEmpresaAtual;
-  }, [isSuperMaster, isFinanceiroMaster, empresaFiltroValido, empresasEscopoFinanceiroMaster, regras, regrasEfetivasParaEmpresaAtual]);
+  }, [
+    isSuperMaster,
+    isSuperMasterComTenant,
+    isFinanceiroMaster,
+    empresaFiltroValido,
+    empresasEscopoFinanceiroMaster,
+    regras,
+    regrasEfetivasParaEmpresaAtual,
+  ]);
 
   // Resolve o vendedor efetivo apenas quando o usuário logado tem perfil 'vendedor'
   const vendedorEfetivo = useMemo(() => {
@@ -1297,17 +1305,25 @@ function App() {
       podeVerAbaRepasse,
       podeVerConciliacaoPdf,
       podeVerConfiguracoes,
+      superMasterComTenant: isSuperMasterComTenant,
     }),
-    [usuarioLogado?.role, podeVerFinanceiro, podeVerAbaRepasse, podeVerConciliacaoPdf, podeVerConfiguracoes]
+    [
+      usuarioLogado?.role,
+      podeVerFinanceiro,
+      podeVerAbaRepasse,
+      podeVerConciliacaoPdf,
+      podeVerConfiguracoes,
+      isSuperMasterComTenant,
+    ]
   );
 
   const navegarPara = useCallback(
     (view: NavViewId, clienteId?: string | null) => {
       const destino = isViewAllowed(view, navPermissions)
         ? view
-        : getDefaultView(usuarioLogado?.role);
+        : getDefaultView(usuarioLogado?.role, isSuperMasterComTenant);
       setAbaAtiva(destino);
-      if (clienteId !== undefined && !isSuperMaster && isViewAllowed('clientes', navPermissions)) {
+      if (clienteId !== undefined && podeAcessarCliente360 && isViewAllowed('clientes', navPermissions)) {
         setCliente360Id(clienteId);
       } else if (destino !== 'clientes') {
         setCliente360Id(null);
@@ -1317,7 +1333,7 @@ function App() {
         window.location.hash = nextHash;
       }
     },
-    [navPermissions, usuarioLogado?.role, isSuperMaster]
+    [navPermissions, usuarioLogado?.role, isSuperMasterComTenant, podeAcessarCliente360]
   );
 
   // Sincroniza hashchange (botão Voltar / deep-link) e garante guarda de permissão ao logar
@@ -1326,10 +1342,10 @@ function App() {
       const parsed = parseHashRoute(window.location.hash);
       const permitida = isViewAllowed(parsed.view, navPermissions)
         ? parsed.view
-        : getDefaultView(usuarioLogado?.role);
+        : getDefaultView(usuarioLogado?.role, isSuperMasterComTenant);
       setAbaAtiva(permitida);
       setCliente360Id(
-        !isSuperMaster && isViewAllowed('clientes', navPermissions)
+        podeAcessarCliente360 && isViewAllowed('clientes', navPermissions)
           ? (parsed.clienteId ?? null)
           : null
       );
@@ -1340,7 +1356,7 @@ function App() {
     }
     window.addEventListener('hashchange', syncFromHash);
     return () => window.removeEventListener('hashchange', syncFromHash);
-  }, [usuarioLogado, navPermissions, isSuperMaster]);
+  }, [usuarioLogado, navPermissions, isSuperMasterComTenant, podeAcessarCliente360]);
 
   // Quando Super Admin entra no sistema (login ou restauração de sessão), direciona para Configurações > Tenants (Empresas)
   const prevSuperMasterUserRef = useRef<string | null>(null);
@@ -1362,6 +1378,7 @@ function App() {
 
   const abrirCliente360PorIdOuNome = useCallback(
     (clienteId?: string, clienteNome?: string) => {
+      if (!podeAcessarCliente360) return;
       let alvo: Cliente | undefined;
       if (clienteId) {
         alvo = clientesFiltrados.find((c) => c.id === clienteId);
@@ -1376,7 +1393,7 @@ function App() {
         mostrarSnackbar('Cliente não localizado na base filtrada desta empresa.', 'warning');
       }
     },
-    [clientesFiltrados, mostrarSnackbar]
+    [podeAcessarCliente360, clientesFiltrados, mostrarSnackbar]
   );
 
   const cliente360Selecionado = useMemo(
@@ -1388,8 +1405,9 @@ function App() {
 
   // Ações de Clientes
   const handleAdicionarCliente = (cliente: Cliente) => {
+    if (!podeEditarClientes) return;
     const empId = canFilterCompany
-      ? (cliente.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+      ? (cliente.empresaId || empresaFiltroValido || usuarioLogado?.empresaId || 'emp_vertex')
       : (usuarioLogado?.empresaId || 'emp_vertex');
     const clienteAjustado: Cliente = {
       ...cliente,
@@ -1404,8 +1422,9 @@ function App() {
   };
 
   const handleAtualizarCliente = (cliente: Cliente) => {
+    if (!podeEditarClientes) return;
     const empId = canFilterCompany
-      ? (cliente.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+      ? (cliente.empresaId || empresaFiltroValido || usuarioLogado?.empresaId || 'emp_vertex')
       : (usuarioLogado?.empresaId || 'emp_vertex');
     const clienteAjustado: Cliente = {
       ...cliente,
@@ -1433,6 +1452,7 @@ function App() {
   };
 
   const handleExcluirCliente = (id: string) => {
+    if (!podeEditarClientes) return;
     setClientes(prev => prev.filter(c => c.id !== id));
     excluirClienteSupabase(id).catch(err => console.error('Erro ao excluir cliente:', err));
   };
@@ -1555,9 +1575,10 @@ function App() {
   // Ações CRM (Oportunidades e Interações)
   const handleSalvarOportunidade = useCallback(
     (op: CrmOportunidade) => {
+      if (isVendedor || !podeEditarClientes) return;
       const agora = new Date().toISOString();
       const empId = canFilterCompany
-        ? (op.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+        ? (op.empresaId || empresaFiltroValido || usuarioLogado?.empresaId || 'emp_vertex')
         : (usuarioLogado?.empresaId || 'emp_vertex');
       const ehVendedor = usuarioLogado?.role === 'vendedor';
       const opComTimestamp: CrmOportunidade = {
@@ -1582,39 +1603,54 @@ function App() {
         console.error('Erro ao salvar oportunidade CRM:', err)
       );
     },
-    [canFilterCompany, empresaFiltroMaster, usuarioLogado?.empresaId, usuarioLogado?.role, vendedorIdEfetivo, vendedorNomeEfetivo]
+    [
+      isVendedor,
+      podeEditarClientes,
+      canFilterCompany,
+      empresaFiltroValido,
+      usuarioLogado?.empresaId,
+      usuarioLogado?.role,
+      vendedorIdEfetivo,
+      vendedorNomeEfetivo,
+    ]
   );
 
   const handleExcluirOportunidade = useCallback(
     (id: string) => {
+      if (isVendedor || !podeEditarClientes) return;
       setOportunidadesCrm((prev) => prev.filter((o) => o.id !== id));
       excluirOportunidadeCrm(id).catch((err) =>
         console.error('Erro ao excluir oportunidade CRM:', err)
       );
       mostrarSnackbar('Oportunidade removida do pipeline.', 'info');
     },
-    [mostrarSnackbar]
+    [isVendedor, podeEditarClientes, mostrarSnackbar]
   );
 
-  const handleAdicionarInteracao = useCallback((interacao: CrmInteracao) => {
-    const agora = new Date().toISOString();
-    const registro: CrmInteracao = {
-      ...interacao,
-      ocorridoEm: interacao.ocorridoEm || agora,
-      createdAt: interacao.createdAt || agora,
-    };
-    setInteracoesCrm((prev) => [registro, ...prev]);
-    salvarInteracaoCrm(registro).catch((err) =>
-      console.error('Erro ao salvar interação CRM:', err)
-    );
-  }, []);
+  const handleAdicionarInteracao = useCallback(
+    (interacao: CrmInteracao) => {
+      if (isVendedor || (!podeEditarClientes && !podeEditarFinanceiro)) return;
+      const agora = new Date().toISOString();
+      const registro: CrmInteracao = {
+        ...interacao,
+        ocorridoEm: interacao.ocorridoEm || agora,
+        createdAt: interacao.createdAt || agora,
+      };
+      setInteracoesCrm((prev) => [registro, ...prev]);
+      salvarInteracaoCrm(registro).catch((err) =>
+        console.error('Erro ao salvar interação CRM:', err)
+      );
+    },
+    [isVendedor, podeEditarClientes, podeEditarFinanceiro]
+  );
 
   // Ações Fase 3 (Tarefas / Meu Dia e Régua Pós-Venda)
   const handleSalvarTarefa = useCallback(
     (tarefa: CrmTarefa) => {
+      if (isVendedor || (!podeEditarClientes && !podeEditarFinanceiro)) return;
       const agora = new Date().toISOString();
       const empId = canFilterCompany
-        ? (tarefa.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+        ? (tarefa.empresaId || empresaFiltroValido || usuarioLogado?.empresaId || 'emp_vertex')
         : (usuarioLogado?.empresaId || 'emp_vertex');
       const ehVendedor = usuarioLogado?.role === 'vendedor';
       const registro: CrmTarefa = {
@@ -1652,11 +1688,23 @@ function App() {
         console.error('Erro ao salvar tarefa CRM:', err)
       );
     },
-    [canFilterCompany, empresaFiltroMaster, usuarioLogado?.empresaId, usuarioLogado?.role, usuarioLogado?.id, vendedorIdEfetivo, vendedorNomeEfetivo]
+    [
+      isVendedor,
+      podeEditarClientes,
+      podeEditarFinanceiro,
+      canFilterCompany,
+      empresaFiltroValido,
+      usuarioLogado?.empresaId,
+      usuarioLogado?.role,
+      usuarioLogado?.id,
+      vendedorIdEfetivo,
+      vendedorNomeEfetivo,
+    ]
   );
 
   const handleConcluirTarefa = useCallback(
     (tarefa: CrmTarefa) => {
+      if (isVendedor || !podeEditarClientes) return;
       const vaiConcluir = tarefa.status !== 'concluida';
       const agora = new Date().toISOString();
       const atualizada: CrmTarefa = {
@@ -1691,15 +1739,19 @@ function App() {
         vaiConcluir ? 'success' : 'info'
       );
     },
-    [handleAdicionarInteracao, mostrarSnackbar, usuarioLogado?.id, usuarioLogado?.nome]
+    [isVendedor, podeEditarClientes, handleAdicionarInteracao, mostrarSnackbar, usuarioLogado?.id, usuarioLogado?.nome]
   );
 
-  const handleExcluirTarefa = useCallback((id: string) => {
-    setTarefasCrm((prev) => prev.filter((t) => t.id !== id));
-    excluirTarefaCrm(id).catch((err) =>
-      console.error('Erro ao excluir tarefa CRM:', err)
-    );
-  }, []);
+  const handleExcluirTarefa = useCallback(
+    (id: string) => {
+      if (isVendedor || !podeEditarClientes) return;
+      setTarefasCrm((prev) => prev.filter((t) => t.id !== id));
+      excluirTarefaCrm(id).catch((err) =>
+        console.error('Erro ao excluir tarefa CRM:', err)
+      );
+    },
+    [isVendedor, podeEditarClientes]
+  );
 
   const handleSalvarRegraRegua = useCallback((regra: CrmRegraAutomacao) => {
     const agora = new Date().toISOString();
@@ -1726,19 +1778,24 @@ function App() {
     mostrarSnackbar('Regra de automação excluída.', 'info');
   }, [mostrarSnackbar]);
 
-  const handleRegistrarDisparoRegua = useCallback((disparo: CrmReguaDisparo) => {
-    setDisparosRegua((prev) => [disparo, ...prev].slice(0, 200));
-    salvarDisparoReguaCrm(disparo).catch((err) =>
-      console.error('Erro ao salvar disparo da régua:', err)
-    );
-  }, []);
+  const handleRegistrarDisparoRegua = useCallback(
+    (disparo: CrmReguaDisparo) => {
+      if (isVendedor || !podeEditarClientes) return;
+      setDisparosRegua((prev) => [disparo, ...prev].slice(0, 200));
+      salvarDisparoReguaCrm(disparo).catch((err) =>
+        console.error('Erro ao salvar disparo da régua:', err)
+      );
+    },
+    [isVendedor, podeEditarClientes]
+  );
 
   // Ações Fase 2 & 3 (Agendamentos, Integração AtendeCon e Automação do Funil)
   const handleSalvarAgendamento = useCallback(
     (ag: CrmAgendamento) => {
+      if (isVendedor || !podeEditarClientes) return;
       const agora = new Date().toISOString();
       const empId = canFilterCompany
-        ? (empresaFiltroMaster || ag.empresaId || usuarioLogado?.empresaId || 'emp_vertex')
+        ? (empresaFiltroValido || ag.empresaId || usuarioLogado?.empresaId || 'emp_vertex')
         : (usuarioLogado?.empresaId || 'emp_vertex');
       const ehVendedor = usuarioLogado?.role === 'vendedor';
       const registro: CrmAgendamento = {
@@ -1763,8 +1820,10 @@ function App() {
       );
     },
     [
+      isVendedor,
+      podeEditarClientes,
       canFilterCompany,
-      empresaFiltroMaster,
+      empresaFiltroValido,
       usuarioLogado?.empresaId,
       usuarioLogado?.role,
       vendedorIdEfetivo,
@@ -1772,12 +1831,16 @@ function App() {
     ]
   );
 
-  const handleExcluirAgendamento = useCallback((id: string) => {
-    setAgendamentosCrm((prev) => prev.filter((a) => a.id !== id));
-    excluirAgendamentoCrm(id).catch((err) =>
-      console.error('Erro ao excluir agendamento CRM:', err)
-    );
-  }, []);
+  const handleExcluirAgendamento = useCallback(
+    (id: string) => {
+      if (isVendedor || !podeEditarClientes) return;
+      setAgendamentosCrm((prev) => prev.filter((a) => a.id !== id));
+      excluirAgendamentoCrm(id).catch((err) =>
+        console.error('Erro ao excluir agendamento CRM:', err)
+      );
+    },
+    [isVendedor, podeEditarClientes]
+  );
 
   const handleSalvarIntegracaoAtendeCon = useCallback(
     (config: CrmIntegracaoAtendeCon) => {
@@ -1996,75 +2059,9 @@ function App() {
     [dispararAutomacaoEntradaEtapa]
   );
 
-  const handleCriarOportunidadeRapida = useCallback(
-    (dados: { cliente: Cliente; segmento: SegmentoType; valorCreditoEstimado: number }) => {
-      const { cliente, segmento, valorCreditoEstimado } = dados;
-      const agora = new Date().toISOString();
-      const empId = canFilterCompany
-        ? (cliente.empresaId || empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
-        : (usuarioLogado?.empresaId || 'emp_vertex');
-
-      const etapasEmpresa = etapasFunil
-        .filter((e) => e.empresaId === empId && e.tipo === 'aberto')
-        .sort((a, b) => a.ordem - b.ordem);
-      const primeiraEtapa =
-        etapasEmpresa[0] ||
-        etapasFunil
-          .filter((e) => e.tipo === 'aberto')
-          .sort((a, b) => a.ordem - b.ordem)[0] ||
-        etapasFunil[0];
-
-      const ehVendedor = usuarioLogado?.role === 'vendedor';
-      const vendId = ehVendedor ? (vendedorIdEfetivo || cliente.vendedorId) : cliente.vendedorId;
-      const vendObj = vendId ? vendedores.find((v) => v.id === vendId) : undefined;
-      const vendNome = ehVendedor
-        ? (vendedorNomeEfetivo || vendObj?.nome)
-        : vendObj?.nome;
-
-      const novaOp: CrmOportunidade = {
-        id: `opp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        empresaId: empId,
-        clienteId: cliente.id,
-        clienteNome: cliente.nome,
-        vendedorId: vendId,
-        vendedorNome: vendNome,
-        etapaId: primeiraEtapa?.id || `etp_${empId}_1`,
-        titulo: `${segmento} — ${cliente.nome}`,
-        segmento,
-        valorCreditoEstimado: valorCreditoEstimado || 0,
-        probabilidade: 15,
-        temperatura: cliente.temperatura || 'morno',
-        origem: cliente.origem || 'Manual',
-        status: 'aberta',
-        etapaAlteradaEm: agora,
-        createdAt: agora,
-        updatedAt: agora,
-      };
-
-      handleSalvarOportunidade(novaOp);
-      mostrarSnackbar(
-        `Oportunidade aberta em "${primeiraEtapa?.nome || 'Novo Lead'}" para ${cliente.nome}!`,
-        'success'
-      );
-      void dispararAutomacaoEntradaEtapa(novaOp, undefined, cliente);
-    },
-    [
-      canFilterCompany,
-      empresaFiltroMaster,
-      usuarioLogado?.empresaId,
-      usuarioLogado?.role,
-      etapasFunil,
-      vendedorIdEfetivo,
-      vendedorNomeEfetivo,
-      vendedores,
-      handleSalvarOportunidade,
-      mostrarSnackbar,
-      dispararAutomacaoEntradaEtapa,
-    ]
-  );
-
   const handleRegistrarComparecimento = useCallback(
     (ag: CrmAgendamento) => {
+      if (isVendedor || !podeEditarClientes) return;
       const agora = ag.realizadoEm || new Date().toISOString();
       if (ag.clienteId) {
         handleAdicionarInteracao({
@@ -2090,6 +2087,8 @@ function App() {
       );
     },
     [
+      isVendedor,
+      podeEditarClientes,
       handleAdicionarInteracao,
       empresaAtivaIdEfetiva,
       usuarioLogado?.id,
@@ -2100,6 +2099,7 @@ function App() {
 
   const handleRegistrarNaoComparecimento = useCallback(
     (ag: CrmAgendamento) => {
+      if (isVendedor || !podeEditarClientes) return;
       const agora = new Date().toISOString();
       const empId = ag.empresaId || empresaAtivaIdEfetiva;
       if (ag.clienteId) {
@@ -2174,6 +2174,8 @@ function App() {
       }
     },
     [
+      isVendedor,
+      podeEditarClientes,
       empresaAtivaIdEfetiva,
       empresaAtivaObj?.ativo,
       empresas,
@@ -2192,6 +2194,7 @@ function App() {
 
   const handleAprovarEnviarFila = useCallback(
     async (item: CrmAutomacaoFilaItem) => {
+      if (isVendedor || !podeEditarClientes) return;
       const empresaItemObj = empresas.find((e) => e.id === (item.empresaId || empresaAtivaIdEfetiva));
       if (empresaAtivaObj?.ativo === false || empresaItemObj?.ativo === false) {
         mostrarSnackbar('Disparo bloqueado: a empresa selecionada está desativada.', 'warning');
@@ -2334,6 +2337,8 @@ function App() {
       );
     },
     [
+      isVendedor,
+      podeEditarClientes,
       empresaAtivaIdEfetiva,
       empresaAtivaObj?.ativo,
       empresas,
@@ -2346,18 +2351,23 @@ function App() {
     ]
   );
 
-  const handleDescartarItemFila = useCallback((id: string) => {
-    setFilaAutomacaoCrm((prev) => prev.filter((f) => f.id !== id));
-    excluirItemFilaAutomacaoCrm(id).catch((err) =>
-      console.error('Erro ao descartar item da fila de automação:', err)
-    );
-  }, []);
+  const handleDescartarItemFila = useCallback(
+    (id: string) => {
+      if (isVendedor || !podeEditarClientes) return;
+      setFilaAutomacaoCrm((prev) => prev.filter((f) => f.id !== id));
+      excluirItemFilaAutomacaoCrm(id).catch((err) =>
+        console.error('Erro ao descartar item da fila de automação:', err)
+      );
+    },
+    [isVendedor, podeEditarClientes]
+  );
 
   // Ações de Vendas
   const handleAdicionarVenda = (novaVenda: LancamentoVenda) => {
+    if (!podeEditarVendas) return;
     // Injeta a empresa: super_master e financeiro_master usam a do filtro ou a selecionada no modal; masters de empresa usam a sua empresa
     const empId = canFilterCompany
-      ? (empresaFiltroMaster || novaVenda.empresaId || usuarioLogado?.empresaId || 'emp_vertex')
+      ? (empresaFiltroValido || novaVenda.empresaId || usuarioLogado?.empresaId || 'emp_vertex')
       : (usuarioLogado?.empresaId || 'emp_vertex');
     const ehVendedor = usuarioLogado?.role === 'vendedor';
     const vendaComEmpresa: LancamentoVenda = {
@@ -2526,6 +2536,7 @@ function App() {
   };
 
   const handleAtualizarVenda = (vendaAtualizada: LancamentoVenda) => {
+    if (isVendedor || (!podeEditarVendas && !podeEditarFinanceiro)) return;
     const vendaAnterior = vendas.find((v) => v.id === vendaAtualizada.id);
     if (
       vendaAnterior &&
@@ -2660,6 +2671,7 @@ function App() {
   };
 
   const handleExcluirVenda = (vendaId: string) => {
+    if (!podeEditarVendas) return;
     // Determinar o ID real (caso a exclusão parta de uma visualização de espelho)
     const vendaAlvo = vendas.find((v) => v.id === vendaId);
     const idReal = vendaAlvo?.isVendaEspelho && vendaAlvo.vendaOrigemId ? vendaAlvo.vendaOrigemId : vendaId;
@@ -2694,7 +2706,7 @@ function App() {
   const handleAdicionarVendedor = (novoVendedor: Vendedor) => {
     const empId = novoVendedor.empresaId || (
       canFilterCompany
-        ? (empresaFiltroMaster || usuarioLogado?.empresaId || 'emp_vertex')
+        ? (empresaFiltroValido || usuarioLogado?.empresaId || 'emp_vertex')
         : (usuarioLogado?.empresaId || 'emp_vertex')
     );
     const vendedorComEmpresa = { ...novoVendedor, empresaId: empId };
@@ -2809,7 +2821,26 @@ function App() {
             empresas={empresasParaSeletor}
             empresaAtual={empresaAtual}
             empresaFiltroMaster={isSuperMaster || isFinanceiroMaster ? empresaAtivaId : empresaAtivaIdEfetiva}
-            onChangeEmpresaFiltro={(id) => setEmpresaFiltroMaster(id)}
+            onChangeEmpresaFiltro={(id) => {
+              setEmpresaFiltroMaster(id);
+              setCliente360Id(null);
+              if (isSuperMaster) {
+                if (!id) {
+                  setSubAbaAtiva('empresas');
+                  setAbaAtiva('configuracoes');
+                  const targetHash = buildHashRoute('configuracoes');
+                  if (window.location.hash !== targetHash) {
+                    window.history.pushState(null, '', targetHash);
+                  }
+                } else if (abaAtiva === 'configuracoes' && subAbaAtiva === 'empresas') {
+                  setAbaAtiva('dashboard');
+                  const targetHash = buildHashRoute('dashboard');
+                  if (window.location.hash !== targetHash) {
+                    window.history.pushState(null, '', targetHash);
+                  }
+                }
+              }
+            }}
             statusSincronizacao={statusSincronizacao}
             podeEditarVendas={podeEditarVendas}
             podeEditarClientes={podeEditarClientes}
@@ -2826,13 +2857,13 @@ function App() {
               setAbrirModalNovoClienteSignal((s) => s + 1);
             }}
             onNovaOportunidade={() => {
-              if (!isVendedor) return;
+              if (isVendedor || !podeEditarClientes) return;
               setClienteNovaOpId(null);
               navegarPara('pipeline');
               setAbrirNovaOpSignal((s) => s + 1);
             }}
             onNovaTarefa={() => {
-              if (!isVendedor) return;
+              if (isVendedor || !podeEditarClientes) return;
               setClienteNovaTarefaId(null);
               setAbaInicialMeuDia('agenda');
               navegarPara('meu_dia');
@@ -2924,7 +2955,7 @@ function App() {
                         onNavegarPara={navegarPara}
                         mostrarAtalhosOperacionais={false}
                         onAbrirCliente360={(cid) => {
-                          setCliente360Id(cid);
+                          if (podeAcessarCliente360) setCliente360Id(cid);
                         }}
                       />
                     )}
@@ -2954,6 +2985,7 @@ function App() {
                   empresaAtivaId={empresaAtivaIdEfetiva}
                   usuarioLogado={usuarioLogado}
                   podeConfigurarRegua={false}
+                  modoSomenteLeitura={isVendedor}
                   vendedorIdEfetivo={vendedorIdEfetivo}
                   usandoArmazenamentoLocal={reguaModoLocal}
                   abaInicial={abaInicialMeuDia}
@@ -2992,16 +3024,21 @@ function App() {
                   vendedorIdEfetivo={vendedorIdEfetivo}
                   podeVerFinanceiro={false}
                   podeEditarVendas={podeEditarVendas}
+                  modoSomenteLeitura={isVendedor}
                   usandoArmazenamentoLocal={crmModoLocal}
                   abrirModalNovaSignal={abrirNovaOpSignal}
                   clienteInicialModalId={clienteNovaOpId}
                   onSalvarOportunidade={handleSalvarOportunidade}
                   onOportunidadeMudouEtapa={handleOportunidadeMudouEtapa}
                   onExcluirOportunidade={handleExcluirOportunidade}
-                  onAdicionarCliente={(cli) => {
-                    handleAdicionarCliente(cli);
-                    mostrarSnackbar(`Cliente "${cli.nome}" cadastrado!`, 'success');
-                  }}
+                  onAdicionarCliente={
+                    podeEditarClientes
+                      ? (cli) => {
+                          handleAdicionarCliente(cli);
+                          mostrarSnackbar(`Cliente "${cli.nome}" cadastrado!`, 'success');
+                        }
+                      : undefined
+                  }
                   onAbrirCliente360={(cliId) => setCliente360Id(cliId)}
                   onConverterEmVenda={(dados) => {
                     if (!podeEditarVendas) return;
@@ -3032,7 +3069,7 @@ function App() {
                         }
                       : undefined
                   }
-                  onCriarOportunidadeRapida={isVendedor ? handleCriarOportunidadeRapida : undefined}
+                  onCriarOportunidadeRapida={undefined}
                   onFeedback={mostrarSnackbar}
                   abrirModalNovoSignal={podeEditarClientes ? abrirModalNovoClienteSignal : 0}
                   isSuperMaster={isSuperMaster}
@@ -3042,6 +3079,7 @@ function App() {
                   podeVerFinanceiro={podeVerFinanceiro}
                   modoSomenteLeitura={!podeEditarClientes}
                   podeEditarVendas={podeEditarVendas}
+                  podeExcluir={podeEditarClientes}
                 />
               )}
 
@@ -3055,22 +3093,33 @@ function App() {
                     onAdicionarVenda={handleAdicionarVenda}
                     onAtualizarVenda={handleAtualizarVenda}
                     onExcluirVenda={handleExcluirVenda}
+                    onAdicionarCliente={
+                      podeEditarClientes
+                        ? (novoCliente) => {
+                            handleAdicionarCliente(novoCliente);
+                            mostrarSnackbar(`Cliente "${novoCliente.nome}" cadastrado!`, 'success');
+                          }
+                        : undefined
+                    }
+                    empresas={empresas}
+                    canFilterCompany={canFilterCompany}
+                    empresaAtivaId={empresaAtivaId}
                     permissoes={{
                       visualizar: true,
                       editarVendas: podeEditarVendas,
                       cadastrarVendedores: false,
                       cadastrarRegras: false,
-                      receberParcelas: false,
-                      editarParcelas: false,
+                      receberParcelas: podeReceberParcelas,
+                      editarParcelas: podeEditarFinanceiro,
                     }}
                     dataInicio={dataInicio}
                     dataFim={dataFim}
                     ciclos={ciclos}
                     administradoras={administradorasFiltradas}
-                    isMaster={false}
+                    isMaster={podeEditarVendas}
                     podeVerFinanceiro={podeVerFinanceiro}
                     modoVendas={isVendedor}
-                    modoSomenteLeitura={!isVendedor}
+                    modoSomenteLeitura={!podeEditarVendas}
                     podeImportarPdf={false}
                     vendedorIdTravado={isVendedor ? vendedorIdEfetivo : undefined}
                   />
@@ -3098,32 +3147,9 @@ function App() {
                   dataInicio={dataInicio}
                   dataFim={dataFim}
                   podeVerFinanceiro={podeVerFinanceiro}
-                  mostrarAcoesComerciais={isVendedor}
+                  mostrarAcoesComerciais={false}
                   onAbrirCliente360={abrirCliente360PorIdOuNome}
-                  onAgendarFollowUp={
-                    isVendedor
-                      ? (dados) => {
-                          const hoje = new Date();
-                          const hojeISO = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
-                          handleSalvarTarefa({
-                            id: `tsk_ret_${Date.now()}`,
-                            empresaId: empresaAtivaId || 'emp_vertex',
-                            clienteId: dados.clienteId,
-                            clienteNome: dados.clienteNome,
-                            vendaId: dados.vendaId,
-                            responsavelId: usuarioLogado?.vendedorId || usuarioLogado?.id,
-                            responsavelNome: usuarioLogado?.nome,
-                            tipo: 'cobranca',
-                            titulo: `Follow-up Retenção: ${dados.clienteNome}${dados.pac ? ` (PAC ${dados.pac})` : ''}`,
-                            descricao: dados.motivo,
-                            prioridade: 'alta',
-                            status: 'pendente',
-                            dataVencimento: hojeISO,
-                          });
-                          mostrarSnackbar(`Follow-up de ${dados.clienteNome} agendado no Meu Dia!`, 'success');
-                        }
-                      : undefined
-                  }
+                  onAgendarFollowUp={undefined}
                 />
               )}
 
@@ -3168,28 +3194,42 @@ function App() {
                   asPage={true}
                   onClose={() => navegarPara('dashboard')}
                   vendas={
-                    isSuperMaster
-                      ? vendas
-                      : (isFinanceiroMaster ||
-                            ((usuarioLogado?.role === 'master' || usuarioLogado?.role === 'financeiro') &&
-                              !empresaAtualEhFilha))
-                        ? vendas.filter((v) => {
-                            const empId = v.empresaId || 'emp_vertex';
-                            return (
-                              empId === usuarioLogado?.empresaId ||
-                              empresas.some((e) => e.id === empId && e.empresaMaeId === usuarioLogado?.empresaId)
-                            );
-                          })
-                        : vendasFiltradas
+                    isSuperMasterComTenant
+                      ? vendas.filter((v) => {
+                          const empId = v.empresaId || 'emp_vertex';
+                          return (
+                            empId === empresaAtivaId ||
+                            empresas.some((e) => e.id === empId && e.empresaMaeId === empresaAtivaId)
+                          );
+                        })
+                      : isSuperMaster
+                        ? vendas
+                        : (isFinanceiroMaster ||
+                              ((usuarioLogado?.role === 'master' || usuarioLogado?.role === 'financeiro') &&
+                                !empresaAtualEhFilha))
+                          ? vendas.filter((v) => {
+                              const empId = v.empresaId || 'emp_vertex';
+                              return (
+                                empId === usuarioLogado?.empresaId ||
+                                empresas.some((e) => e.id === empId && e.empresaMaeId === usuarioLogado?.empresaId)
+                              );
+                            })
+                          : vendasFiltradas
                   }
                   empresas={
-                    isSuperMaster
-                      ? empresas
-                      : empresas.filter(
+                    isSuperMasterComTenant
+                      ? empresas.filter(
                           (e) =>
-                            e.id === usuarioLogado?.empresaId ||
-                            e.empresaMaeId === usuarioLogado?.empresaId
+                            e.id === empresaAtivaId ||
+                            e.empresaMaeId === empresaAtivaId
                         )
+                      : isSuperMaster
+                        ? empresas
+                        : empresas.filter(
+                            (e) =>
+                              e.id === usuarioLogado?.empresaId ||
+                              e.empresaMaeId === usuarioLogado?.empresaId
+                          )
                   }
                   administradoras={administradorasFiltradas}
                   usuarioLogado={usuarioLogado}
@@ -3241,24 +3281,44 @@ function App() {
               {abaAtiva === 'repasse_empresas' && isViewAllowed('repasse_empresas', navPermissions) && podeVerFinanceiro && podeVerAbaRepasse && (
                 <RepasseEmpresas
                   vendas={
-                    isSuperMaster
-                      ? vendas
-                      : vendas.filter((v) => {
+                    isSuperMasterComTenant
+                      ? vendas.filter((v) => {
                           const empId = v.empresaId || 'emp_vertex';
+                          if (empresaAtivaEhFilha) {
+                            return (
+                              empId === empresaAtivaId ||
+                              (v.isVendaEspelho && v.empresaFilhaOrigemId === empresaAtivaId)
+                            );
+                          }
                           return (
-                            empId === usuarioLogado?.empresaId ||
-                            empresas.some((e) => e.id === empId && e.empresaMaeId === usuarioLogado?.empresaId)
+                            empId === empresaAtivaId ||
+                            empresas.some((e) => e.id === empId && e.empresaMaeId === empresaAtivaId)
                           );
                         })
+                      : isSuperMaster
+                        ? vendas
+                        : vendas.filter((v) => {
+                            const empId = v.empresaId || 'emp_vertex';
+                            return (
+                              empId === usuarioLogado?.empresaId ||
+                              empresas.some((e) => e.id === empId && e.empresaMaeId === usuarioLogado?.empresaId)
+                            );
+                          })
                   }
                   empresas={
-                    isSuperMaster
-                      ? empresas
-                      : empresas.filter(
-                          (e) =>
-                            e.id === usuarioLogado?.empresaId ||
-                            e.empresaMaeId === usuarioLogado?.empresaId
+                    isSuperMasterComTenant
+                      ? empresas.filter((e) =>
+                          empresaAtivaEhFilha
+                            ? e.id === empresaAtivaId || e.id === empresaAtivaObj?.empresaMaeId
+                            : e.id === empresaAtivaId || e.empresaMaeId === empresaAtivaId
                         )
+                      : isSuperMaster
+                        ? empresas
+                        : empresas.filter(
+                            (e) =>
+                              e.id === usuarioLogado?.empresaId ||
+                              e.empresaMaeId === usuarioLogado?.empresaId
+                          )
                   }
                   dataInicio={dataInicio}
                   dataFim={dataFim}
@@ -3322,7 +3382,7 @@ function App() {
                   onFeedback={mostrarSnackbar}
                   renderRegras={() => (
                     <RegrasMaster
-                      regras={regrasParaExibicao}
+                      regras={isSuperMaster ? regras : regrasParaExibicao}
                       onAdicionarRegra={handleAdicionarRegra}
                       onEditarRegra={handleEditarRegra}
                       onExcluirRegra={handleExcluirRegra}
@@ -3387,9 +3447,13 @@ function App() {
                         isSuperMaster
                           ? (id) => {
                               setEmpresaFiltroMaster(id);
-                              setSubAbaAtiva('sistema');
+                              setAbaAtiva('dashboard');
+                              const targetHash = buildHashRoute('dashboard');
+                              if (window.location.hash !== targetHash) {
+                                window.history.pushState(null, '', targetHash);
+                              }
                               mostrarSnackbar(
-                                'Contexto de configurações alterado para o tenant selecionado.',
+                                'Contexto alterado para o tenant selecionado.',
                                 'info'
                               );
                             }
@@ -3405,7 +3469,7 @@ function App() {
       </Box>
 
       {/* Ficha 360° do Cliente */}
-      {!isSuperMaster && (
+      {podeAcessarCliente360 && (
         <Cliente360Drawer
           open={Boolean(cliente360Selecionado)}
           cliente={cliente360Selecionado}
@@ -3418,7 +3482,7 @@ function App() {
           usuarioLogado={usuarioLogado}
           podeVerFinanceiro={podeVerFinanceiro}
           podeEditarVendas={podeEditarVendas}
-          modoSomenteLeitura={!isVendedor}
+          modoSomenteLeitura={!podeEditarClientes}
           onClose={() => setCliente360Id(null)}
           onNovaVendaParaCliente={(cli) => {
             if (!podeEditarVendas) return;
@@ -3426,16 +3490,7 @@ function App() {
             setClientePreSelecionadoVenda(cli.id);
             setModalNovaVendaGlobal(true);
           }}
-          onNovaOportunidadeParaCliente={
-            isVendedor
-              ? (cli) => {
-                  setClienteNovaOpId(cli.id);
-                  setCliente360Id(null);
-                  navegarPara('pipeline');
-                  setAbrirNovaOpSignal((s) => s + 1);
-                }
-              : undefined
-          }
+          onNovaOportunidadeParaCliente={undefined}
           onConverterOportunidade={
             podeEditarVendas
               ? (op) => {
@@ -3470,13 +3525,13 @@ function App() {
         onOpenChange={setGlobalSearchOpen}
         clientes={clientesFiltrados}
         vendas={vendasFiltradas}
-        oportunidades={isVendedor ? oportunidadesFiltradas : []}
+        oportunidades={isVendedor || podeEditarClientes ? oportunidadesFiltradas : []}
         permissions={navPermissions}
         podeEditarVendas={podeEditarVendas}
         podeEditarClientes={podeEditarClientes}
         onSelectView={(view) => navegarPara(view)}
         onAbrirCliente360={(cliId) => {
-          if (!isSuperMaster) setCliente360Id(cliId);
+          if (podeAcessarCliente360) setCliente360Id(cliId);
         }}
         onNovaVenda={() => {
           if (!podeEditarVendas) return;
@@ -3489,25 +3544,8 @@ function App() {
           navegarPara('clientes');
           setAbrirModalNovoClienteSignal((s) => s + 1);
         }}
-        onNovaOportunidade={
-          isVendedor
-            ? () => {
-                setClienteNovaOpId(null);
-                navegarPara('pipeline');
-                setAbrirNovaOpSignal((s) => s + 1);
-              }
-            : undefined
-        }
-        onNovaTarefa={
-          isVendedor
-            ? () => {
-                setClienteNovaTarefaId(null);
-                setAbaInicialMeuDia('agenda');
-                navegarPara('meu_dia');
-                setAbrirNovaTarefaSignal((s) => s + 1);
-              }
-            : undefined
-        }
+        onNovaOportunidade={undefined}
+        onNovaTarefa={undefined}
       />
 
       {/* Dialog Global de Nova Venda */}
@@ -3533,10 +3571,14 @@ function App() {
           clientes={clientesFiltrados}
           clientePreSelecionadoId={clientePreSelecionadoVenda}
           dadosPrePreenchidos={dadosPrePreenchidosVenda}
-          onAdicionarCliente={(novoCliente) => {
-            handleAdicionarCliente(novoCliente);
-            mostrarSnackbar(`Cliente "${novoCliente.nome}" cadastrado!`, 'success');
-          }}
+          onAdicionarCliente={
+            podeEditarClientes
+              ? (novoCliente) => {
+                  handleAdicionarCliente(novoCliente);
+                  mostrarSnackbar(`Cliente "${novoCliente.nome}" cadastrado!`, 'success');
+                }
+              : undefined
+          }
           empresas={empresas}
           canFilterCompany={canFilterCompany}
           empresaAtivaId={empresaAtivaId}

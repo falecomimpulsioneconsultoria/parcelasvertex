@@ -314,12 +314,14 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
     : '';
 
   const handleAlterarPosVenda = (venda: LancamentoVenda, novoStatus: StatusPosVenda) => {
+    if (modoSomenteLeitura) return;
     onAtualizarVenda({ ...venda, statusPosVenda: novoStatus });
     onFeedback?.(`Pós-venda atualizado para "${novoStatus}".`, 'success');
   };
 
   const handleSalvarDados = (e: React.FormEvent) => {
     e.preventDefault();
+    if (modoSomenteLeitura) return;
     const errs = validarClienteForm(formValues, { exigirTelefone: false });
     if (Object.keys(errs).length > 0) {
       setFormErrors(errs);
@@ -338,6 +340,7 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
 
   const handleRegistrarInteracao = (e: React.FormEvent) => {
     e.preventDefault();
+    if (modoSomenteLeitura) return;
     if (!intResumo.trim()) {
       onFeedback?.('Informe um resumo do atendimento ou anotação.', 'warning');
       return;
@@ -362,6 +365,7 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
 
   const handleAgendarTarefaRapida = (e: React.FormEvent) => {
     e.preventDefault();
+    if (modoSomenteLeitura) return;
     if (!tskTitulo.trim()) {
       onFeedback?.('Informe o assunto do follow-up.', 'warning');
       return;
@@ -449,6 +453,14 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
                   color={resumo.saude.color}
                   sx={{ fontWeight: 700, height: 22 }}
                 />
+                {modoSomenteLeitura && (
+                  <Chip
+                    label="Somente Consulta"
+                    size="small"
+                    variant="outlined"
+                    sx={{ fontWeight: 600, height: 22 }}
+                  />
+                )}
               </Box>
               <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.25 }}>
                 {[cliente.cpfCnpj, cliente.telefone, cliente.email].filter(Boolean).join(' · ') ||
@@ -529,13 +541,13 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
               Oportunidade
             </Button>
           )}
-          {podeEditarVendas && (
+          {!modoSomenteLeitura && podeEditarVendas && (
             <Button
               size="small"
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => onNovaVendaParaCliente(cliente)}
-              sx={{ ml: !modoSomenteLeitura && onNovaOportunidadeParaCliente ? undefined : 'auto' }}
+              sx={{ ml: onNovaOportunidadeParaCliente ? undefined : 'auto' }}
             >
               Nova Venda
             </Button>
@@ -1113,7 +1125,7 @@ export const Cliente360Drawer: React.FC<Cliente360DrawerProps> = ({
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {modoSomenteLeitura
-                    ? 'Visualização somente leitura dos dados cadastrais do cliente.'
+                    ? 'Visualização somente consulta dos dados cadastrais do cliente.'
                     : 'Dados completos sincronizados entre cadastro de clientes e pipeline comercial.'}
                 </Typography>
               </Box>

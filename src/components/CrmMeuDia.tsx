@@ -115,6 +115,7 @@ export interface CrmMeuDiaProps {
   onAprovarEnviarFila?: (item: CrmAutomacaoFilaItem) => void;
   onDescartarItemFila?: (id: string) => void;
   onAbrirConfiguracoesAtendeCon?: () => void;
+  modoSomenteLeitura?: boolean;
 }
 
 type AbaInterna = 'agendamentos' | 'tarefas';
@@ -209,6 +210,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   onAprovarEnviarFila,
   onDescartarItemFila,
   onAbrirConfiguracoesAtendeCon,
+  modoSomenteLeitura = false,
 }) => {
   const theme = useTheme();
   const hojeISO = getHojeISO();
@@ -247,6 +249,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   const [formResponsavelId, setFormResponsavelId] = useState('');
 
   const abrirModalNovaTarefa = (clienteIdPre?: string | null) => {
+    if (modoSomenteLeitura) return;
     setTarefaEditando(null);
     setFormTitulo('');
     setFormDescricao('');
@@ -262,6 +265,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   };
 
   const abrirModalEditarTarefa = (t: CrmTarefa) => {
+    if (modoSomenteLeitura) return;
     setTarefaEditando(t);
     setFormTitulo(t.titulo);
     setFormDescricao(t.descricao || '');
@@ -277,12 +281,12 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   };
 
   useEffect(() => {
-    if (abrirModalNovaSignal > 0) {
+    if (!modoSomenteLeitura && abrirModalNovaSignal > 0) {
       setAba('tarefas');
       abrirModalNovaTarefa(clienteInicialModalId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abrirModalNovaSignal]);
+  }, [abrirModalNovaSignal, modoSomenteLeitura]);
 
   // Agendamentos de hoje (para badge da Aba 1)
   const qtdAgendamentosHoje = useMemo(() => {
@@ -402,6 +406,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
 
   const handleSubmitTarefa = (e: React.FormEvent) => {
     e.preventDefault();
+    if (modoSomenteLeitura) return;
     if (!formTitulo.trim()) {
       onFeedback?.('Informe o título da tarefa.', 'warning');
       return;
@@ -445,6 +450,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   };
 
   const handleGerarTarefasDaCarteira = () => {
+    if (modoSomenteLeitura) return;
     const elegiveis = filaRegua.filter(
       (item) =>
         !item.jaTemTarefaAberta &&
@@ -536,6 +542,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   };
 
   const handleDispararN8nItem = async (item: ItemFilaRegua) => {
+    if (modoSomenteLeitura) return;
     const webhookUrl = item.regra.webhookN8nUrl?.trim();
     if (!webhookUrl) {
       onFeedback?.('Configure a URL do Webhook n8n nesta regra antes de disparar.', 'warning');
@@ -609,6 +616,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   };
 
   const handleCriarTarefaItemRegua = (item: ItemFilaRegua) => {
+    if (modoSomenteLeitura) return;
     const cliNome = item.cliente?.nome || item.venda.cliente;
     onSalvarTarefa({
       id: `tsk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -634,6 +642,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
   };
 
   const handleAprovarItemFilaAtendeCon = (item: CrmAutomacaoFilaItem) => {
+    if (modoSomenteLeitura) return;
     if (onAprovarEnviarFila) {
       onAprovarEnviarFila(item);
       return;
@@ -673,15 +682,20 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
-          <Tooltip title={concluida ? 'Reabrir tarefa' : 'Marcar como concluída'}>
-            <IconButton
-              size="small"
-              color={concluida ? 'success' : atrasada ? 'error' : 'primary'}
-              onClick={() => onConcluirTarefa(t)}
-              sx={{ mt: -0.25 }}
-            >
-              {concluida ? <TaskAltIcon /> : <RadioButtonUncheckedIcon />}
-            </IconButton>
+          <Tooltip title={modoSomenteLeitura ? (concluida ? 'Tarefa concluída' : 'Tarefa pendente') : (concluida ? 'Reabrir tarefa' : 'Marcar como concluída')}>
+            <span>
+              <IconButton
+                size="small"
+                color={concluida ? 'success' : atrasada ? 'error' : 'primary'}
+                disabled={modoSomenteLeitura}
+                onClick={() => {
+                  if (!modoSomenteLeitura) onConcluirTarefa(t);
+                }}
+                sx={{ mt: -0.25 }}
+              >
+                {concluida ? <TaskAltIcon /> : <RadioButtonUncheckedIcon />}
+              </IconButton>
+            </span>
           </Tooltip>
 
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -778,23 +792,27 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
                 </IconButton>
               </Tooltip>
             )}
-            <Tooltip title="Editar tarefa">
-              <IconButton size="small" onClick={() => abrirModalEditarTarefa(t)}>
-                <EditIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Excluir tarefa">
-              <IconButton
-                size="small"
-                color="error"
-                onClick={() => {
-                  onExcluirTarefa(t.id);
-                  onFeedback?.('Tarefa excluída.', 'info');
-                }}
-              >
-                <DeleteIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            {!modoSomenteLeitura && (
+              <>
+                <Tooltip title="Editar tarefa">
+                  <IconButton size="small" onClick={() => abrirModalEditarTarefa(t)}>
+                    <EditIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="Excluir tarefa">
+                  <IconButton
+                    size="small"
+                    color="error"
+                    onClick={() => {
+                      onExcluirTarefa(t.id);
+                      onFeedback?.('Tarefa excluída.', 'info');
+                    }}
+                  >
+                    <DeleteIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              </>
+            )}
           </Box>
         </Box>
       </Paper>
@@ -871,25 +889,30 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
           borderColor: 'divider',
         }}
       >
-        <Tabs value={aba} onChange={(_, val) => setAba(val)}>
-          <Tab
-            value="agendamentos"
-            icon={<CalendarMonthIcon fontSize="small" />}
-            iconPosition="start"
-            label={`Agendamentos (${qtdAgendamentosHoje} hoje)`}
-            sx={{ textTransform: 'none', fontWeight: 700 }}
-          />
-          <Tab
-            value="tarefas"
-            icon={<TaskAltIcon fontSize="small" />}
-            iconPosition="start"
-            label={`Tarefas & Follow-ups (${badgeTarefasFollowups})`}
-            sx={{ textTransform: 'none', fontWeight: 700 }}
-          />
-        </Tabs>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+          <Tabs value={aba} onChange={(_, val) => setAba(val)}>
+            <Tab
+              value="agendamentos"
+              icon={<CalendarMonthIcon fontSize="small" />}
+              iconPosition="start"
+              label={`Agendamentos (${qtdAgendamentosHoje} hoje)`}
+              sx={{ textTransform: 'none', fontWeight: 700 }}
+            />
+            <Tab
+              value="tarefas"
+              icon={<TaskAltIcon fontSize="small" />}
+              iconPosition="start"
+              label={`Tarefas & Follow-ups (${badgeTarefasFollowups})`}
+              sx={{ textTransform: 'none', fontWeight: 700 }}
+            />
+          </Tabs>
+          {modoSomenteLeitura && (
+            <Chip label="Somente Leitura" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
+          )}
+        </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: { xs: 1, sm: 0.5 } }}>
-          {podeConfigurarRegua && onAbrirConfiguracoesAtendeCon && (
+          {!modoSomenteLeitura && podeConfigurarRegua && onAbrirConfiguracoesAtendeCon && (
             <Button
               size="small"
               variant="text"
@@ -908,7 +931,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
               Configurar AtendeCon & Regras
             </Button>
           )}
-          {aba === 'tarefas' && (
+          {!modoSomenteLeitura && aba === 'tarefas' && (
             <>
               <Button
                 size="small"
@@ -943,10 +966,11 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
           empresaAtivaId={empresaAtivaId}
           usuarioLogado={usuarioLogado}
           vendedorIdEfetivo={vendedorIdEfetivo}
-          onSalvarAgendamento={onSalvarAgendamento}
-          onExcluirAgendamento={onExcluirAgendamento}
-          onRegistrarComparecimento={onRegistrarComparecimento}
-          onRegistrarNaoComparecimento={onRegistrarNaoComparecimento}
+          modoSomenteLeitura={modoSomenteLeitura}
+          onSalvarAgendamento={modoSomenteLeitura ? undefined : onSalvarAgendamento}
+          onExcluirAgendamento={modoSomenteLeitura ? undefined : onExcluirAgendamento}
+          onRegistrarComparecimento={modoSomenteLeitura ? undefined : onRegistrarComparecimento}
+          onRegistrarNaoComparecimento={modoSomenteLeitura ? undefined : onRegistrarNaoComparecimento}
           onAbrirCliente360={onAbrirCliente360}
           onFeedback={onFeedback}
         />
@@ -1176,40 +1200,44 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
                           <ContentCopyIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
-                      <Button
-                        size="small"
-                        variant="contained"
-                        color="success"
-                        startIcon={<SendIcon sx={{ fontSize: '15px !important' }} />}
-                        onClick={() => handleAprovarItemFilaAtendeCon(item)}
-                        sx={{
-                          borderRadius: '6px',
-                          fontWeight: 700,
-                          fontSize: '0.76rem',
-                          textTransform: 'none',
-                        }}
-                      >
-                        Aprovar & Enviar
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="inherit"
-                        startIcon={<CloseIcon sx={{ fontSize: '15px !important' }} />}
-                        onClick={() => {
-                          onDescartarItemFila?.(item.id);
-                          onFeedback?.('Item descartado da fila.', 'info');
-                        }}
-                        sx={{
-                          borderRadius: '6px',
-                          borderColor: 'divider',
-                          fontWeight: 600,
-                          fontSize: '0.76rem',
-                          textTransform: 'none',
-                        }}
-                      >
-                        Descartar
-                      </Button>
+                      {!modoSomenteLeitura && (
+                        <>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="success"
+                            startIcon={<SendIcon sx={{ fontSize: '15px !important' }} />}
+                            onClick={() => handleAprovarItemFilaAtendeCon(item)}
+                            sx={{
+                              borderRadius: '6px',
+                              fontWeight: 700,
+                              fontSize: '0.76rem',
+                              textTransform: 'none',
+                            }}
+                          >
+                            Aprovar & Enviar
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            startIcon={<CloseIcon sx={{ fontSize: '15px !important' }} />}
+                            onClick={() => {
+                              onDescartarItemFila?.(item.id);
+                              onFeedback?.('Item descartado da fila.', 'info');
+                            }}
+                            sx={{
+                              borderRadius: '6px',
+                              borderColor: 'divider',
+                              fontWeight: 600,
+                              fontSize: '0.76rem',
+                              textTransform: 'none',
+                            }}
+                          >
+                            Descartar
+                          </Button>
+                        </>
+                      )}
                     </Box>
                   </Paper>
                 ))}
@@ -1297,18 +1325,21 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
               <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                 Nenhuma tarefa para este filtro
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2 }}>
-                Crie um follow-up manual ou clique em &ldquo;Gerar Tarefas da Carteira&rdquo; para
-                puxar cobranças e alertas de pós-venda automaticamente.
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: modoSomenteLeitura ? 0 : 2 }}>
+                {modoSomenteLeitura
+                  ? 'Nenhuma tarefa registrada para os filtros selecionados.'
+                  : 'Crie um follow-up manual ou clique em “Gerar Tarefas da Carteira” para puxar cobranças e alertas de pós-venda automaticamente.'}
               </Typography>
-              <Button
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={() => abrirModalNovaTarefa(null)}
-                sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
-              >
-                Agendar Primeira Tarefa
-              </Button>
+              {!modoSomenteLeitura && (
+                <Button
+                  variant="contained"
+                  startIcon={<AddIcon />}
+                  onClick={() => abrirModalNovaTarefa(null)}
+                  sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
+                >
+                  Agendar Primeira Tarefa
+                </Button>
+              )}
             </Paper>
           ) : filtroStatus === 'abertas' ? (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
@@ -1487,28 +1518,30 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
                             </TableCell>
                             <TableCell align="right">
                               <Box sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center' }}>
-                                <Tooltip
-                                  title={
-                                    item.whatsappUrl
-                                      ? 'Abrir WhatsApp Web com mensagem pronta e registrar'
-                                      : 'Cadastre um telefone no cliente para abrir o WhatsApp'
-                                  }
-                                >
-                                  <span>
-                                    <IconButton
-                                      size="small"
-                                      color="success"
-                                      disabled={!item.whatsappUrl}
-                                      component="a"
-                                      href={item.whatsappUrl || undefined}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={() => registrarEnvioManualWhatsApp(item)}
-                                    >
-                                      <WhatsAppIcon fontSize="small" />
-                                    </IconButton>
-                                  </span>
-                                </Tooltip>
+                                {!modoSomenteLeitura && (
+                                  <Tooltip
+                                    title={
+                                      item.whatsappUrl
+                                        ? 'Abrir WhatsApp Web com mensagem pronta e registrar'
+                                        : 'Cadastre um telefone no cliente para abrir o WhatsApp'
+                                    }
+                                  >
+                                    <span>
+                                      <IconButton
+                                        size="small"
+                                        color="success"
+                                        disabled={!item.whatsappUrl}
+                                        component="a"
+                                        href={item.whatsappUrl || undefined}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={() => registrarEnvioManualWhatsApp(item)}
+                                      >
+                                        <WhatsAppIcon fontSize="small" />
+                                      </IconButton>
+                                    </span>
+                                  </Tooltip>
+                                )}
                                 <Tooltip title="Copiar mensagem pronta">
                                   <IconButton
                                     size="small"
@@ -1520,7 +1553,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
                                     <ContentCopyIcon fontSize="small" />
                                   </IconButton>
                                 </Tooltip>
-                                {item.regra.webhookN8nUrl && (
+                                {!modoSomenteLeitura && item.regra.webhookN8nUrl && (
                                   <Tooltip title="Disparar automação via Webhook n8n">
                                     <span>
                                       <IconButton
@@ -1534,17 +1567,19 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
                                     </span>
                                   </Tooltip>
                                 )}
-                                <Tooltip title={item.jaTemTarefaAberta ? 'Tarefa já aberta na agenda' : 'Criar tarefa no Meu Dia'}>
-                                  <span>
-                                    <IconButton
-                                      size="small"
-                                      disabled={item.jaTemTarefaAberta}
-                                      onClick={() => handleCriarTarefaItemRegua(item)}
-                                    >
-                                      <AddIcon fontSize="small" />
-                                    </IconButton>
-                                  </span>
-                                </Tooltip>
+                                {!modoSomenteLeitura && (
+                                  <Tooltip title={item.jaTemTarefaAberta ? 'Tarefa já aberta na agenda' : 'Criar tarefa no Meu Dia'}>
+                                    <span>
+                                      <IconButton
+                                        size="small"
+                                        disabled={item.jaTemTarefaAberta}
+                                        onClick={() => handleCriarTarefaItemRegua(item)}
+                                      >
+                                        <AddIcon fontSize="small" />
+                                      </IconButton>
+                                    </span>
+                                  </Tooltip>
+                                )}
                               </Box>
                             </TableCell>
                           </TableRow>
@@ -1643,6 +1678,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
       )}
 
       {/* Dialog Criar / Editar Tarefa */}
+      {!modoSomenteLeitura && (
       <Dialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -1832,6 +1868,7 @@ export const CrmMeuDia: React.FC<CrmMeuDiaProps> = ({
           </DialogActions>
         </Box>
       </Dialog>
+      )}
     </Box>
   );
 };

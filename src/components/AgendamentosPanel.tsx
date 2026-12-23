@@ -79,6 +79,7 @@ export interface AgendamentosPanelProps {
   onRegistrarNaoComparecimento?: (ag: CrmAgendamento) => void;
   onAbrirCliente360?: (clienteId?: string, clienteNome?: string) => void;
   onFeedback?: (msg: string, severity?: 'success' | 'info' | 'warning' | 'error') => void;
+  modoSomenteLeitura?: boolean;
 }
 
 const DURACOES_OPCOES = [
@@ -190,6 +191,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   onRegistrarNaoComparecimento,
   onAbrirCliente360,
   onFeedback,
+  modoSomenteLeitura = false,
 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -238,6 +240,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   };
 
   const abrirModalNovo = (dataPre?: string, clienteIdPre?: string | null) => {
+    if (modoSomenteLeitura) return;
     const cliPre = clienteIdPre ? clientes.find((c) => c.id === clienteIdPre) ?? null : null;
     const isPrimeiro = cliPre ? !clienteJaTeveAgendamento(cliPre.id) : true;
     const vendedorInicial =
@@ -265,6 +268,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   };
 
   const abrirModalEditar = (ag: CrmAgendamento) => {
+    if (modoSomenteLeitura) return;
     const cli = ag.clienteId ? clientes.find((c) => c.id === ag.clienteId) ?? null : null;
     setAgendamentoEditando(ag);
     setFormCliente(cli);
@@ -283,11 +287,11 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   };
 
   useEffect(() => {
-    if (abrirModalNovoSignal > 0) {
+    if (!modoSomenteLeitura && abrirModalNovoSignal > 0) {
       abrirModalNovo(hojeISO, clienteInicialModalId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abrirModalNovoSignal]);
+  }, [abrirModalNovoSignal, modoSomenteLeitura]);
 
   const handleSelecionarCliente = (cli: Cliente | null) => {
     setFormCliente(cli);
@@ -385,6 +389,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
 
   const handleSubmitAgendamento = (e: React.FormEvent) => {
     e.preventDefault();
+    if (modoSomenteLeitura) return;
     if (!formCliente && !formTitulo.trim()) {
       onFeedback?.('Selecione um cliente/lead ou informe o título do agendamento.', 'warning');
       return;
@@ -439,6 +444,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   };
 
   const handleMarcarCompareceu = (ag: CrmAgendamento) => {
+    if (modoSomenteLeitura) return;
     const atualizado: CrmAgendamento = {
       ...ag,
       status: 'compareceu',
@@ -452,6 +458,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   };
 
   const handleMarcarNaoCompareceu = (ag: CrmAgendamento) => {
+    if (modoSomenteLeitura) return;
     const atualizado: CrmAgendamento = {
       ...ag,
       status: 'nao_compareceu',
@@ -467,6 +474,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
   };
 
   const abrirDialogRemarcar = (ag: CrmAgendamento) => {
+    if (modoSomenteLeitura) return;
     setRemarcarAlvo(ag);
     const dataAtualAg = extrairDataLocalISO(ag.inicioEm) || hojeISO;
     setRemarcarData(adicionarDiasISO(dataAtualAg >= hojeISO ? dataAtualAg : hojeISO, 1));
@@ -476,7 +484,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
 
   const handleConfirmarRemarcacao = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!remarcarAlvo) return;
+    if (modoSomenteLeitura || !remarcarAlvo) return;
 
     const { inicioEm, fimEm } = construirIsoInicioFim(remarcarData, remarcarHora, remarcarDuracao);
     const anteriorAtualizado: CrmAgendamento = {
@@ -709,7 +717,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
               flexShrink: 0,
             }}
           >
-            {!concluidoOuCancelado && (
+            {!modoSomenteLeitura && !concluidoOuCancelado && (
               <>
                 <Button
                   size="small"
@@ -752,7 +760,7 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
               </>
             )}
 
-            {ag.status !== 'cancelado' && ag.status !== 'remarcado' && (
+            {!modoSomenteLeitura && ag.status !== 'cancelado' && ag.status !== 'remarcado' && (
               <Button
                 size="small"
                 variant="outlined"
@@ -823,13 +831,15 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
               </Button>
             </Tooltip>
 
-            <Tooltip title="Editar agendamento">
-              <IconButton size="small" onClick={() => abrirModalEditar(ag)}>
-                <EditOutlinedIcon sx={{ fontSize: 17 }} />
-              </IconButton>
-            </Tooltip>
+            {!modoSomenteLeitura && (
+              <Tooltip title="Editar agendamento">
+                <IconButton size="small" onClick={() => abrirModalEditar(ag)}>
+                  <EditOutlinedIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+            )}
 
-            {onExcluirAgendamento && (
+            {!modoSomenteLeitura && onExcluirAgendamento && (
               <Tooltip title="Excluir agendamento">
                 <IconButton
                   size="small"
@@ -1035,21 +1045,23 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
             </FormControl>
           )}
 
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => abrirModalNovo(dataReferencia)}
-            sx={{
-              borderRadius: '8px',
-              fontWeight: 700,
-              px: 1.75,
-              height: 34,
-              textTransform: 'none',
-            }}
-          >
-            Novo Agendamento
-          </Button>
+          {!modoSomenteLeitura && (
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => abrirModalNovo(dataReferencia)}
+              sx={{
+                borderRadius: '8px',
+                fontWeight: 700,
+                px: 1.75,
+                height: 34,
+                textTransform: 'none',
+              }}
+            >
+              Novo Agendamento
+            </Button>
+          )}
         </Box>
       </Paper>
 
@@ -1083,18 +1095,22 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
                 Nenhum agendamento para {formatarData(dataReferencia)}
               </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, mb: 2 }}>
-                Agende um atendimento presencial ou online em 4 campos rápidos e envie para o Google Agenda.
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, mb: modoSomenteLeitura ? 0 : 2 }}>
+                {modoSomenteLeitura
+                  ? 'Não há atendimentos registrados para esta data.'
+                  : 'Agende um atendimento presencial ou online em 4 campos rápidos e envie para o Google Agenda.'}
               </Typography>
-              <Button
-                size="small"
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={() => abrirModalNovo(dataReferencia)}
-                sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
-              >
-                + Novo Agendamento
-              </Button>
+              {!modoSomenteLeitura && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<AddIcon />}
+                  onClick={() => abrirModalNovo(dataReferencia)}
+                  sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }}
+                >
+                  + Novo Agendamento
+                </Button>
+              )}
             </Paper>
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
@@ -1196,11 +1212,13 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
                         color={listaDia.length > 0 ? 'primary' : 'default'}
                         sx={{ height: 19, fontSize: '0.67rem', fontWeight: 700, borderRadius: '6px' }}
                       />
-                      <Tooltip title={`Agendar em ${formatarData(diaISO)}`}>
-                        <IconButton size="small" onClick={() => abrirModalNovo(diaISO)}>
-                          <AddIcon sx={{ fontSize: 16 }} />
-                        </IconButton>
-                      </Tooltip>
+                      {!modoSomenteLeitura && (
+                        <Tooltip title={`Agendar em ${formatarData(diaISO)}`}>
+                          <IconButton size="small" onClick={() => abrirModalNovo(diaISO)}>
+                            <AddIcon sx={{ fontSize: 16 }} />
+                          </IconButton>
+                        </Tooltip>
+                      )}
                     </Box>
                   </Box>
 
@@ -1231,6 +1249,8 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
       )}
 
       {/* MODAL DE CRIAÇÃO RÁPIDA (4 CAMPOS ESSENCIAIS) */}
+      {!modoSomenteLeitura && (
+      <>
       <Dialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -1566,6 +1586,8 @@ export const AgendamentosPanel: React.FC<AgendamentosPanelProps> = ({
           </DialogActions>
         </Box>
       </Dialog>
+      </>
+      )}
     </Box>
   );
 };
