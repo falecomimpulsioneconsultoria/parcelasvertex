@@ -69,6 +69,23 @@ export type StatusCliente = 'Ativo' | 'Cancelado';
 
 export type StatusPosVenda = 'Em Dias' | 'Vai Pagar' | 'Vai Atrasar' | 'Vai Cancelar';
 
+export interface BaixaParcialParcela {
+  id: string;
+  parentId: string; // formato `${vendaId}::${mesChave}`
+  vendaId: string;
+  mesChave: string;
+  empresaId?: string;
+  valor: number;
+  dataPagamento: string; // YYYY-MM-DD
+  efetivado: boolean; // default true
+  status?: 'Paga' | 'Efetivada' | 'Pendente' | 'Estornada' | 'Cancelada';
+  numeroRelatorio?: string;
+  notaFiscal?: string;
+  observacao?: string;
+  origem?: 'pdf_import' | 'manual';
+  createdAt?: string;
+}
+
 export interface MesProjecao {
   valorVenda: number; // Valor do crédito
   valorParcela: number; // Valor da parcela
@@ -85,6 +102,7 @@ export interface MesProjecao {
   dataRelatorioRecebimento?: string; // Data do relatório da administradora referente ao recebimento da comissão (YYYY-MM-DD)
   notaFiscalRecebimento?: string; // Nº ou código da Nota Fiscal relativa ao recebimento da comissão
   dataCancelamento?: string; // Data de cancelamento da parcela (YYYY-MM-DD)
+  baixasParciais?: BaixaParcialParcela[]; // Histórico de baixas parciais (espelho da tabela filha parcela_baixas_parciais)
   // Controle de repasse da empresa mãe (InvestCon Master) para a empresa filha
   repasseEmpresaPago?: boolean; // Indica se a comissão desta parcela já foi repassada/paga para a empresa filha
   dataRepasseEmpresa?: string; // Data em que o repasse foi pago para a empresa filha (YYYY-MM-DD)

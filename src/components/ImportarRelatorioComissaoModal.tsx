@@ -76,6 +76,7 @@ import type {
   Empresa,
   Administradora,
   Usuario,
+  BaixaParcialParcela,
   RelatorioComissaoPdfRegistro,
   RelatorioComissaoPdfResumo,
   AjustesPendentesRelatorioPDF,
@@ -92,6 +93,8 @@ import {
   obterRelatoriosPdfSupabase,
   salvarRelatorioPdfSupabase,
   excluirRelatorioPdfSupabase,
+  obterBaixasParciaisSupabase,
+  salvarBaixasParciaisLoteSupabase,
 } from '../utils/supabase';
 import {
   extrairDadosRelatorioPDF,
@@ -99,6 +102,22 @@ import {
   type DadosRelatorioPDF,
   type ItemRelatorioPDF,
 } from '../utils/pdfParser';
+import {
+  conciliarItensPdfComVendas,
+  validarSelecaoConfirmacao,
+  criarBaixaParcialDoItem,
+  criarParentId,
+  round2,
+  type AcaoConciliacao,
+  type ClassificacaoCruzamento,
+  type RegistroPaiCandidato,
+  type SnapshotTabelaFilha,
+} from '../utils/pdfReconciliation';
+import {
+  PdfPreviewFilhasCell,
+  PdfClassificacaoBadge,
+  PdfAcaoConfirmacaoLabel,
+} from './PdfPreviewFilhasCell';
 
 // ──────────────────────────────────────────────────────────
 // Helpers utilitários
@@ -142,14 +161,6 @@ const normalizarTextoBusca = (texto?: string): string => {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
-};
-
-const calcularDiferencaDias = (isoA?: string, isoB?: string): number => {
-  if (!isoA || !isoB) return 9999;
-  const tA = new Date(`${isoA}T12:00:00`).getTime();
-  const tB = new Date(`${isoB}T12:00:00`).getTime();
-  if (isNaN(tA) || isNaN(tB)) return 9999;
-  return Math.abs(Math.round((tA - tB) / (1000 * 60 * 60 * 24)));
 };
 
 const obterMesAtualYM = (): string => new Date().toISOString().slice(0, 7);
@@ -206,6 +217,17 @@ export interface ItemConciliacao {
   statusConciliacao: 'OK' | 'DIVERGENTE' | 'NAO_ENCONTRADO' | 'JA_RECEBIDO';
   badgeStatus: BadgeStatusConciliacao;
   podeMarcarRecebido: boolean;
+  // Campos da tabela filha e motor de cruzamento determinístico
+  parentId: string | null;
+  classificacao: ClassificacaoCruzamento;
+  acaoRecomendada: AcaoConciliacao;
+  snapshotFilha: SnapshotTabelaFilha | null;
+  duplicidadeFilha: boolean;
+  baixaDuplicada: BaixaParcialParcela | null;
+  parcelasExistentes: string[];
+  parcelaLabel: string;
+  motivoCruzamento: string;
+  preSelecionar: boolean;
 }
 
 export interface ImportarRelatorioComissaoModalProps {
@@ -282,6 +304,9 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   const [vendasAtualizadasSessao, setVendasAtualizadasSessao] = useState<
     Record<string, LancamentoVenda>
   >({});
+  // Tabela filha (baixas parciais) sincronizada ao vivo
+  const [baixasParciais, setBaixasParciais] = useState<BaixaParcialParcela[]>([]);
+  const [avisoColisaoParentId, setAvisoColisaoParentId] = useState<string>('');
 
   // Metadados compactos do lote
   const [administradoraIdInput, setAdministradoraIdInput] = useState<string>('');
@@ -438,44 +463,12 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     (rel: RelatorioComissaoPdfRegistro) => {
       const itensRel: ItemRelatorioPDF[] = rel.dadosPdf?.itens || [];
       const vinculosRel = rel.vinculosManuais || {};
-      let recebidosCount = 0;
-
-      for (const it of itensRel) {
-        const codNorm = normalizarCodigoContrato(it.contrato);
-        const idMan = vinculosRel[it.id];
-        let vendaMatch: LancamentoVenda | undefined;
-        if (idMan) {
-          vendaMatch = vendasPrincipais.find((v) => v.id === idMan);
-        } else {
-          const candidatas = vendasPrincipais.filter(
-            (v) =>
-              normalizarCodigoContrato(v.pac) === codNorm ||
-              (v.pac && v.pac.trim().toLowerCase() === it.contrato.trim().toLowerCase())
-          );
-          if (candidatas.length === 1) {
-            vendaMatch = candidatas[0];
-          } else if (candidatas.length > 1) {
-            vendaMatch = [...candidatas].sort((a, b) => {
-              const sA =
-                (Math.abs((a.valorVenda || 0) - it.valorBase) < 1 ? 100 : 0) +
-                (a.dataVenda === it.dataVendaISO ? 50 : 0);
-              const sB =
-                (Math.abs((b.valorVenda || 0) - it.valorBase) < 1 ? 100 : 0) +
-                (b.dataVenda === it.dataVendaISO ? 50 : 0);
-              return sB - sA;
-            })[0];
-          }
-        }
-        if (vendaMatch) {
-          const mesesAtivos = Object.keys(vendaMatch.projecaoMensal || {})
-            .filter((m) => (vendaMatch!.projecaoMensal[m]?.valorVenda || 0) > 0)
-            .sort();
-          const mesChave = mesesAtivos[it.parcela - 1];
-          if (mesChave && vendaMatch.projecaoMensal[mesChave]?.recebida) {
-            recebidosCount += 1;
-          }
-        }
-      }
+      const resultadoRel = conciliarItensPdfComVendas(itensRel, vendasPrincipais, {
+        baixasParciaisExternas: baixasParciais,
+        vinculosManuais: vinculosRel,
+        vendasEspelhoPorOrigemId,
+      });
+      const recebidosCount = resultadoRel.resumo.jaLiquidado;
 
       const todosRecebidos = itensRel.length > 0 && recebidosCount === itensRel.length;
       const statusRaw = String(rel.statusConciliacao || '').toLowerCase();
@@ -491,70 +484,50 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         totalItens: itensRel.length,
       };
     },
-    [vendasPrincipais]
+    [vendasPrincipais, baixasParciais, vendasEspelhoPorOrigemId]
   );
 
   const calcularSelecaoInicial = useCallback(
-    (dados: DadosRelatorioPDF, mapaVinculos: Record<string, string> = {}): string[] => {
-      const idsParaSelecionar: string[] = [];
-      dados.itens.forEach((item) => {
-        const codNorm = normalizarCodigoContrato(item.contrato);
-        const idManual = mapaVinculos[item.id];
-        let venda: LancamentoVenda | undefined;
-        if (idManual) {
-          venda = vendasPrincipais.find((v) => v.id === idManual);
-        } else {
-          const candidatas = vendasPrincipais.filter(
-            (v) =>
-              normalizarCodigoContrato(v.pac) === codNorm ||
-              (v.pac && v.pac.trim().toLowerCase() === item.contrato.trim().toLowerCase())
-          );
-          if (candidatas.length === 1) {
-            venda = candidatas[0];
-          } else if (candidatas.length > 1) {
-            venda = [...candidatas].sort((a, b) => {
-              const sA =
-                (Math.abs((a.valorVenda || 0) - item.valorBase) < 1 ? 100 : 0) +
-                (a.dataVenda === item.dataVendaISO ? 50 : 0);
-              const sB =
-                (Math.abs((b.valorVenda || 0) - item.valorBase) < 1 ? 100 : 0) +
-                (b.dataVenda === item.dataVendaISO ? 50 : 0);
-              return sB - sA;
-            })[0];
-          }
-        }
-        if (!venda || venda.statusCliente === 'Cancelado') return;
-        const mesesAtivos = Object.keys(venda.projecaoMensal || {})
-          .filter((m) => (venda!.projecaoMensal[m]?.valorVenda || 0) > 0)
-          .sort();
-        const mesChave = mesesAtivos[item.parcela - 1];
-        if (!mesChave) return;
-        const cel = venda.projecaoMensal[mesChave];
-        if (cel && !cel.recebida && cel.status !== 'Cancelada' && cel.status !== 'Estornada') {
-          idsParaSelecionar.push(item.id);
-        }
+    (
+      dados: DadosRelatorioPDF,
+      mapaVinculos: Record<string, string> = {},
+      baixasOverride?: BaixaParcialParcela[]
+    ): string[] => {
+      const resultado = conciliarItensPdfComVendas(dados.itens, vendasPrincipais, {
+        baixasParciaisExternas: baixasOverride ?? baixasParciais,
+        vinculosManuais: mapaVinculos,
+        vendasEspelhoPorOrigemId,
+        evitarColisaoNaSelecaoPadrao: true,
       });
-      return idsParaSelecionar;
+      return resultado.selecaoPadraoIds;
     },
-    [vendasPrincipais]
+    [vendasPrincipais, baixasParciais, vendasEspelhoPorOrigemId]
   );
 
-  // Carrega relatórios arquivados ao abrir
+  // Carrega relatórios arquivados e baixas parciais da tabela filha ao abrir
   useEffect(() => {
     if (!open) return;
     setMensagemSucessoLocal('');
+    setAvisoColisaoParentId('');
     const locais = obterRelatoriosPdfLocais();
     setRelatoriosSalvos(locais);
     obterRelatoriosPdfSupabase().then((remotos) => {
       setRelatoriosSalvos(remotos);
     });
+    obterBaixasParciaisSupabase()
+      .then((baixas) => {
+        setBaixasParciais(baixas);
+      })
+      .catch(() => {
+        // Fallback silencioso caso offline
+      });
   }, [open]);
 
-  // Recalcula seleção quando vendas ou vínculos mudam
+  // Recalcula seleção padrão quando PDF ou vínculos mudam (apenas BAIXA_TOTAL e BAIXA_PARCIAL)
   useEffect(() => {
     if (!dadosPdf) return;
     setItensSelecionados(calcularSelecaoInicial(dadosPdf, vinculosManuais));
-  }, [dadosPdf, vendasPrincipais, vinculosManuais, calcularSelecaoInicial]);
+  }, [dadosPdf, vendasPrincipais, baixasParciais, vinculosManuais, calcularSelecaoInicial]);
 
   const relatorioAtivoObj = useMemo(
     () => relatoriosSalvos.find((r) => r.id === relatorioAtivoId) || null,
@@ -586,13 +559,23 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       setRelatorioAtivoId(rel.id);
       setDadosPdf(rel.dadosPdf);
       setNomeArquivo(rel.nomeArquivo);
-      const dataRec =
+      const rawDataRec =
         rel.dataRecebimentoInput ||
         rel.dadosPdf.itens?.[0]?.dataRelatorioISO ||
         rel.dataGeracaoISO ||
-        new Date().toISOString().split('T')[0];
+        '';
+      const dataRec = /^\d{4}-\d{2}-\d{2}$/.test(rawDataRec)
+        ? rawDataRec
+        : new Date().toISOString().split('T')[0];
       setNumeroRelatorioInput(
-        rel.numeroDocumento || rel.dadosPdf.numeroDocumento || rel.dadosPdf.itens?.[0]?.numDoc || ''
+        (
+          rel.numeroDocumento ||
+          rel.dadosPdf.numeroDocumento ||
+          rel.dadosPdf.itens?.[0]?.numDoc ||
+          ''
+        ).trim() ||
+          rel.nomeArquivo?.replace(/\.pdf$/i, '') ||
+          'S/N'
       );
       setDataRelatorioInput(dataRec);
       setCompetenciaInput(rel.competencia || dataRec.slice(0, 7) || obterMesAtualYM());
@@ -654,85 +637,50 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   };
 
   // ──────────────────────────────────────────────────────────
-  // Motor de Conciliação (Regra: data divergente é aviso visual NÃO bloqueante)
+  // Motor de Conciliação (Tabela filha + Regra rígida 2/4 vs 3/4 + Atribuição 1-para-1)
   // ──────────────────────────────────────────────────────────
 
+  const resultadoReconciliacao = useMemo(() => {
+    if (!dadosPdf) return null;
+    return conciliarItensPdfComVendas(dadosPdf.itens, vendasPrincipais, {
+      baixasParciaisExternas: baixasParciais,
+      vinculosManuais,
+      vendasEspelhoPorOrigemId,
+      evitarColisaoNaSelecaoPadrao: true,
+    });
+  }, [dadosPdf, vendasPrincipais, baixasParciais, vinculosManuais, vendasEspelhoPorOrigemId]);
+
+  const candidatosRegistroPai = useMemo<RegistroPaiCandidato[]>(() => {
+    return resultadoReconciliacao?.candidatos || [];
+  }, [resultadoReconciliacao]);
+
   const itensConciliados = useMemo<ItemConciliacao[]>(() => {
-    if (!dadosPdf) return [];
+    if (!dadosPdf || !resultadoReconciliacao) return [];
 
-    const pacsNoPdf = new Set(
-      dadosPdf.itens.map((it) => normalizarCodigoContrato(it.contrato)).filter(Boolean)
-    );
-
-    return dadosPdf.itens.map((item) => {
-      const codPdfNorm = normalizarCodigoContrato(item.contrato);
-      const idManual = vinculosManuais[item.id];
-
-      let vendaEncontrada: LancamentoVenda | null = null;
-      let vinculoManual = false;
-
-      if (idManual) {
-        vendaEncontrada = vendasPrincipais.find((v) => v.id === idManual) || null;
-        vinculoManual = !!vendaEncontrada;
-      } else if (codPdfNorm) {
-        const candidatasPac = vendasPrincipais.filter(
-          (v) =>
-            normalizarCodigoContrato(v.pac) === codPdfNorm ||
-            (v.pac && v.pac.trim().toLowerCase() === item.contrato.trim().toLowerCase())
-        );
-
-        if (candidatasPac.length === 1) {
-          vendaEncontrada = candidatasPac[0];
-        } else if (candidatasPac.length > 1) {
-          const pontuar = (v: LancamentoVenda) => {
-            let score = 0;
-            if (Math.abs((v.valorVenda || 0) - item.valorBase) < 1) score += 100;
-            if (v.dataVenda === item.dataVendaISO) score += 50;
-            const diffDias = calcularDiferencaDias(v.dataVenda, item.dataVendaISO);
-            if (diffDias <= 7) score += Math.max(0, 20 - diffDias);
-            return score;
-          };
-          vendaEncontrada = [...candidatasPac].sort((a, b) => pontuar(b) - pontuar(a))[0];
-        }
-      }
-
-      // Sugestão inteligente quando PAC não é localizado
-      let vendaSugerida: LancamentoVenda | null = null;
-      if (!vendaEncontrada) {
-        const candidatasSugestao = vendasPrincipais
-          .filter((v) => {
-            const pacNorm = normalizarCodigoContrato(v.pac);
-            if (pacNorm && pacsNoPdf.has(pacNorm)) return false;
-            return Math.abs((v.valorVenda || 0) - item.valorBase) < 1;
-          })
-          .map((v) => {
-            const diffDias = calcularDiferencaDias(v.dataVenda, item.dataVendaISO);
-            const pacNorm = normalizarCodigoContrato(v.pac);
-            const prefixoComum =
-              pacNorm && codPdfNorm && pacNorm.slice(0, 7) === codPdfNorm.slice(0, 7);
-            let score = 0;
-            if (diffDias === 0) score += 100;
-            else if (diffDias <= 15) score += 70 - diffDias * 3;
-            if (prefixoComum) score += 40;
-            if (!v.pac) score += 25;
-            return { venda: v, score };
-          })
-          .filter((c) => c.score > 0)
-          .sort((a, b) => b.score - a.score);
-
-        vendaSugerida = candidatasSugestao[0]?.venda || null;
-      }
+    return resultadoReconciliacao.itens.map((res) => {
+      const item = res.itemPdf as ItemRelatorioPDF;
+      const vendaEncontrada = res.vendaEncontrada;
+      const vendaSugerida = res.vendaSugerida;
+      const vinculoManual = res.vinculoManual;
+      const mesChaveParcela = res.mesChave;
+      const parcelaLabelFinal =
+        res.parcelaLabel ||
+        (item.installmentCurrent && item.installmentTotal
+          ? `${item.installmentCurrent}/${item.installmentTotal}`
+          : vendaEncontrada
+            ? `${item.parcela}/${vendaEncontrada.qtdParcelas}`
+            : `Parcela ${item.parcela}`);
 
       const divergencias: DivergenciaDetalhe[] = [];
 
-      if (!vendaEncontrada) {
+      if (res.classificacao === 'SEM_VINCULO' || !vendaEncontrada) {
         divergencias.push({
           tipo: 'CONTRATO_NAO_ENCONTRADO',
           severidade: 'error',
           titulo: 'Contrato não encontrado',
           descricao: vendaSugerida
             ? `PAC ${item.contrato} não localizado. Sugestão: ${vendaSugerida.cliente} (${obterNomeEmpresa(vendaSugerida.empresaId)} · ${formatarMoeda(vendaSugerida.valorVenda)}).`
-            : `Nenhum contrato com PAC "${item.contrato}" localizado no sistema. Vincule manualmente.`,
+            : res.motivo || `Nenhum registro pai compatível para "${item.contrato}". Vincule manualmente.`,
           valorPdf: item.contrato,
           valorSistema: 'Não cadastrado',
         });
@@ -747,28 +695,32 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           statusConciliacao: 'NAO_ENCONTRADO',
           badgeStatus: 'NAO_ENCONTRADA',
           podeMarcarRecebido: false,
+          parentId: null,
+          classificacao: res.classificacao,
+          acaoRecomendada: res.acaoRecomendada,
+          snapshotFilha: null,
+          duplicidadeFilha: false,
+          baixaDuplicada: null,
+          parcelasExistentes: res.parcelasExistentes,
+          parcelaLabel: parcelaLabelFinal,
+          motivoCruzamento: res.motivo,
+          preSelecionar: false,
         };
       }
 
-      // Localiza a N-ésima parcela ativa
-      const mesesAtivos = Object.keys(vendaEncontrada.projecaoMensal || {})
-        .filter((m) => {
-          const cel = vendaEncontrada!.projecaoMensal[m];
-          return cel && cel.valorVenda > 0;
-        })
-        .sort();
-
-      const mesChaveParcela = mesesAtivos[item.parcela - 1] || null;
-      const celula = mesChaveParcela ? vendaEncontrada.projecaoMensal[mesChaveParcela] : null;
-
-      if (!mesChaveParcela || !celula) {
+      if (res.classificacao === 'CONFLITO_PARCELA' || !mesChaveParcela) {
         divergencias.push({
           tipo: 'PARCELA_NAO_ENCONTRADA',
-          severidade: 'error',
-          titulo: `Parcela ${item.parcela} inexistente`,
-          descricao: `O PDF aponta parcela ${item.parcela}, mas o contrato de ${vendaEncontrada.cliente} possui ${mesesAtivos.length} parcela(s) ativa(s).`,
-          valorPdf: `Parcela ${item.parcela}`,
-          valorSistema: `Máx: ${mesesAtivos.length}`,
+          severidade: 'warning',
+          titulo: `Conflito de parcela (${parcelaLabelFinal})`,
+          descricao:
+            res.motivo ||
+            `Contrato localizado, mas ${parcelaLabelFinal} não existe no banco. Parcelas existentes: ${res.parcelasExistentes.join(', ')}.`,
+          valorPdf: parcelaLabelFinal,
+          valorSistema:
+            res.parcelasExistentes.length > 0
+              ? res.parcelasExistentes.join(', ')
+              : 'Não encontrada',
         });
 
         return {
@@ -781,39 +733,52 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           statusConciliacao: 'DIVERGENTE',
           badgeStatus: 'DIVERGENTE',
           podeMarcarRecebido: false,
+          parentId: null,
+          classificacao: 'CONFLITO_PARCELA',
+          acaoRecomendada: 'NENHUMA',
+          snapshotFilha: null,
+          duplicidadeFilha: false,
+          baixaDuplicada: null,
+          parcelasExistentes: res.parcelasExistentes,
+          parcelaLabel: parcelaLabelFinal,
+          motivoCruzamento: res.motivo,
+          preSelecionar: false,
         };
       }
 
+      const celula = vendaEncontrada.projecaoMensal?.[mesChaveParcela];
       const statusEfetivo = obterStatusEfetivo(
-        celula.status,
-        celula.dataVencimento || `${mesChaveParcela}-15`
+        celula?.status || 'A vencer',
+        celula?.dataVencimento || `${mesChaveParcela}-15`
       );
       const espelhosVinculados = vendasEspelhoPorOrigemId.get(vendaEncontrada.id) || [];
-      const comissaoFilhaSistema = Number((celula.comissaoGerada || 0).toFixed(2));
-      const comissaoEspelhoSistema = Number(
-        espelhosVinculados
-          .reduce(
+      const comissaoFilhaSistema =
+        res.candidato?.comissaoFilhaSistema ?? round2(celula?.comissaoGerada || 0);
+      const comissaoEspelhoSistema =
+        res.candidato?.comissaoEspelhoSistema ??
+        round2(
+          espelhosVinculados.reduce(
             (acc, esp) => acc + (esp.projecaoMensal?.[mesChaveParcela]?.comissaoGerada || 0),
             0
           )
-          .toFixed(2)
-      );
-      const empresaMaeEspelhoId = espelhosVinculados[0]?.empresaId;
-      const temEspelhoMae = espelhosVinculados.length > 0 && comissaoEspelhoSistema > 0;
+        );
+      const empresaMaeEspelhoId =
+        res.candidato?.empresaMaeEspelhoId || espelhosVinculados[0]?.empresaId;
+      const temEspelhoMae =
+        res.candidato?.temEspelhoMae ??
+        (espelhosVinculados.length > 0 && comissaoEspelhoSistema > 0);
 
-      const comissaoSistemaOriginal = Number(
-        (comissaoFilhaSistema + comissaoEspelhoSistema).toFixed(2)
-      );
-      const valorBaseSistemaOriginal = Number((vendaEncontrada.valorVenda || 0).toFixed(2));
+      const comissaoSistemaOriginal = round2(comissaoFilhaSistema + comissaoEspelhoSistema);
+      const valorBaseSistemaOriginal = round2(vendaEncontrada.valorVenda || 0);
       const dataVendaSistemaOriginal = vendaEncontrada.dataVenda || '';
-      const jaRecebida = !!celula.recebida;
+      const jaLiquidado = res.classificacao === 'JA_LIQUIDADO';
 
       const dataAjustadaISO = corrigirDatasDivergentesAutomaticamente
         ? item.dataVendaISO
         : ajustesPendentes.datasAjustadas?.[item.id];
       const dataVendaSistema = dataAjustadaISO || dataVendaSistemaOriginal;
       const dataAjustadaPendente =
-        !jaRecebida && !!dataAjustadaISO && dataAjustadaISO !== dataVendaSistemaOriginal;
+        !jaLiquidado && !!dataAjustadaISO && dataAjustadaISO !== dataVendaSistemaOriginal;
 
       const comissaoAjustadaVal = atualizarComissaoParaValorPdf
         ? item.valorComissao
@@ -821,7 +786,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       const comissaoSistema =
         comissaoAjustadaVal !== undefined ? comissaoAjustadaVal : comissaoSistemaOriginal;
       const comissaoAjustadaPendente =
-        !jaRecebida &&
+        !jaLiquidado &&
         comissaoAjustadaVal !== undefined &&
         Math.abs(comissaoAjustadaVal - comissaoSistemaOriginal) > 0.05;
 
@@ -829,20 +794,24 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       const valorBaseSistema =
         baseAjustadaVal !== undefined ? baseAjustadaVal : valorBaseSistemaOriginal;
       const baseAjustadaPendente =
-        !jaRecebida &&
+        !jaLiquidado &&
         baseAjustadaVal !== undefined &&
         Math.abs(baseAjustadaVal - valorBaseSistemaOriginal) > 0.05;
 
-      if (jaRecebida) {
+      if (jaLiquidado) {
         divergencias.push({
           tipo: 'PARCELA_JA_RECEBIDA',
           severidade: 'info',
-          titulo: 'Parcela já recebida',
-          descricao: `Recebida anteriormente${celula.numeroRelatorioRecebimento ? ` no Relatório nº ${celula.numeroRelatorioRecebimento}` : ''}${celula.dataRelatorioRecebimento ? ` em ${formatarData(celula.dataRelatorioRecebimento)}` : ''}.`,
-          valorPdf: `Doc ${item.numDoc}`,
-          valorSistema: celula.numeroRelatorioRecebimento
-            ? `Doc ${celula.numeroRelatorioRecebimento}`
-            : 'Recebida',
+          titulo: res.duplicidadeFilha
+            ? 'Duplicidade detectada na tabela filha'
+            : 'Parcela já liquidada',
+          descricao: res.motivo,
+          valorPdf: formatarMoeda(res.valorPdf),
+          valorSistema: res.baixaDuplicada
+            ? `${formatarMoeda(res.baixaDuplicada.valor)} (${formatarData(res.baixaDuplicada.dataPagamento)})`
+            : celula?.numeroRelatorioRecebimento
+              ? `Doc ${celula.numeroRelatorioRecebimento}`
+              : 'Liquidada',
         });
 
         return {
@@ -867,31 +836,23 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           statusConciliacao: 'JA_RECEBIDO',
           badgeStatus: 'IDENTIFICADA',
           podeMarcarRecebido: false,
+          parentId: res.parentId,
+          classificacao: res.classificacao,
+          acaoRecomendada: res.acaoRecomendada,
+          snapshotFilha: res.snapshot,
+          duplicidadeFilha: res.duplicidadeFilha,
+          baixaDuplicada: res.baixaDuplicada,
+          parcelasExistentes: res.parcelasExistentes,
+          parcelaLabel: parcelaLabelFinal,
+          motivoCruzamento: res.motivo,
+          preSelecionar: false,
         };
       }
 
-      // 1. Divergência de Valor da Comissão (bloqueante até "Usar valor PDF" ou "Manter sistema")
-      const difComissao = Number((item.valorComissao - comissaoSistema).toFixed(2));
-      const comissaoAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_COMISSAO`];
-      if (Math.abs(difComissao) > 0.05 && !comissaoAceita) {
-        const detalheComposicao = temEspelhoMae
-          ? ` (${obterNomeEmpresa(vendaEncontrada.empresaId)}: ${formatarMoeda(comissaoFilhaSistema)} + Dif. ${obterNomeEmpresa(empresaMaeEspelhoId)}: ${formatarMoeda(comissaoEspelhoSistema)})`
-          : '';
-        divergencias.push({
-          tipo: 'VALOR_COMISSAO_DIVERGENTE',
-          severidade: 'warning',
-          titulo: 'Valor de comissão divergente',
-          descricao: `PDF: ${formatarMoeda(item.valorComissao)} vs Sistema: ${formatarMoeda(comissaoSistemaOriginal)}${detalheComposicao} (${difComissao > 0 ? '+' : ''}${formatarMoeda(difComissao)}).`,
-          valorPdf: formatarMoeda(item.valorComissao),
-          valorSistema: formatarMoeda(comissaoSistemaOriginal),
-          diferencaValor: difComissao,
-        });
-      }
-
-      // 2. Divergência de Valor Base (Crédito)
-      const difBase = Number((item.valorBase - valorBaseSistema).toFixed(2));
+      // 1. Divergência de Valor Base (Crédito) — apenas informativo/bloqueante quando diferente
+      const difBase = round2(item.valorBase - valorBaseSistema);
       const baseAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_BASE`];
-      if (Math.abs(difBase) > 0.05 && !baseAceita) {
+      if (item.valorBase > 0 && valorBaseSistema > 0 && Math.abs(difBase) > 0.05 && !baseAceita) {
         divergencias.push({
           tipo: 'VALOR_BASE_DIVERGENTE',
           severidade: 'warning',
@@ -903,7 +864,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         });
       }
 
-      // 3. Diferença de Data da Venda — APENAS AVISO VISUAL NÃO BLOQUEANTE
+      // 2. Diferença de Data da Venda — APENAS AVISO VISUAL NÃO BLOQUEANTE
       const dataAceita = !!ajustesPendentes.divergenciasAceitas?.[`${item.id}_DATA`];
       const avisoDataDivergente = Boolean(
         dataVendaSistema &&
@@ -922,7 +883,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         });
       }
 
-      // 4. Contrato ou parcela cancelada/estornada
+      // 3. Contrato ou parcela cancelada/estornada
       const isCancelado =
         vendaEncontrada.statusCliente === 'Cancelado' ||
         statusEfetivo === 'Cancelada' ||
@@ -939,13 +900,17 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         });
       }
 
-      // Apenas divergências de valor ou cancelamento bloqueiam (data é NÃO bloqueante)
+      // Nota: BAIXA_PARCIAL não é tratada como divergência bloqueante — ela cria linha na tabela filha.
       const temDivergenciaBloqueante = divergencias.some(
         (d) =>
-          d.tipo === 'VALOR_COMISSAO_DIVERGENTE' ||
           d.tipo === 'VALOR_BASE_DIVERGENTE' ||
           d.tipo === 'CONTRATO_CANCELADO'
       );
+
+      const elegivelConfirmacao =
+        (res.classificacao === 'BAIXA_TOTAL' || res.classificacao === 'BAIXA_PARCIAL') &&
+        Boolean(res.parentId) &&
+        (!isCancelado || canceladoAceito);
 
       return {
         itemPdf: item,
@@ -972,19 +937,36 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         divergencias,
         statusConciliacao: temDivergenciaBloqueante ? 'DIVERGENTE' : 'OK',
         badgeStatus: temDivergenciaBloqueante ? 'DIVERGENTE' : 'IDENTIFICADA',
-        podeMarcarRecebido: !isCancelado || canceladoAceito,
+        podeMarcarRecebido: elegivelConfirmacao,
+        parentId: res.parentId,
+        classificacao: res.classificacao,
+        acaoRecomendada: res.acaoRecomendada,
+        snapshotFilha: res.snapshot,
+        duplicidadeFilha: res.duplicidadeFilha,
+        baixaDuplicada: res.baixaDuplicada,
+        parcelasExistentes: res.parcelasExistentes,
+        parcelaLabel: parcelaLabelFinal,
+        motivoCruzamento: res.motivo,
+        preSelecionar: res.preSelecionar,
       };
     });
   }, [
     dadosPdf,
-    vendasPrincipais,
+    resultadoReconciliacao,
     vendasEspelhoPorOrigemId,
-    vinculosManuais,
     ajustesPendentes,
     corrigirDatasDivergentesAutomaticamente,
     atualizarComissaoParaValorPdf,
     obterNomeEmpresa,
   ]);
+
+  // Validação de colisão de parentId no mesmo clique
+  const validacaoSelecao = useMemo(() => {
+    const selecionadosAtuais = itensConciliados.filter((i) =>
+      itensSelecionados.includes(i.itemPdf.id)
+    );
+    return validarSelecaoConfirmacao(selecionadosAtuais);
+  }, [itensConciliados, itensSelecionados]);
 
   // ──────────────────────────────────────────────────────────
   // Resumo consolidado (Empresa + Vendedor + Pendências)
@@ -1385,11 +1367,19 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       storagePath?: string;
     }
   ) => {
-    const numDoc = dados.numeroDocumento || dados.itens[0]?.numDoc || 'S/N';
-    const dataRec =
+    const numDoc =
+      (dados.numeroDocumento || dados.itens[0]?.numDoc || '').trim() ||
+      (origemNome && origemNome !== 'Texto Colado Manualmente'
+        ? origemNome.replace(/\.pdf$/i, '').trim()
+        : '') ||
+      'S/N';
+    const rawDataRec =
       dados.itens[0]?.dataRelatorioISO ||
       dados.dataGeracaoISO ||
-      new Date().toISOString().split('T')[0];
+      '';
+    const dataRec = /^\d{4}-\d{2}-\d{2}$/.test(rawDataRec)
+      ? rawDataRec
+      : new Date().toISOString().split('T')[0];
     const compDetectada = dataRec.slice(0, 7) || obterMesAtualYM();
 
     const existente = relatoriosSalvos.find(
@@ -1572,6 +1562,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     const itemAtual = itensConciliados.find((i) => i.itemPdf.id === itemId);
     if (itemAtual?.jaRecebidaSistema) return;
 
+    setAvisoColisaoParentId('');
     setVinculosManuais((prev) => {
       const copia = { ...prev };
       if (venda) copia[itemId] = venda.id;
@@ -1579,22 +1570,20 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       atualizarCadastroRelatorioAtivo({ vinculosManuais: copia });
       return copia;
     });
+  };
 
-    if (venda) {
-      const itemPdf = dadosPdf?.itens.find((it) => it.id === itemId);
-      const mesesAtivos = Object.keys(venda.projecaoMensal || {})
-        .filter((m) => (venda.projecaoMensal[m]?.valorVenda || 0) > 0)
-        .sort();
-      const mesChave = itemPdf ? mesesAtivos[itemPdf.parcela - 1] : undefined;
-      const jaRec = mesChave ? !!venda.projecaoMensal[mesChave]?.recebida : false;
-      if (!jaRec) {
-        setItensSelecionados((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
-      } else {
-        setItensSelecionados((prev) => prev.filter((id) => id !== itemId));
-      }
-    } else {
-      setItensSelecionados((prev) => prev.filter((id) => id !== itemId));
-    }
+  const handleVincularRegistroPaiManual = (
+    itemId: string,
+    candidato: RegistroPaiCandidato | null
+  ) => {
+    setAvisoColisaoParentId('');
+    setVinculosManuais((prev) => {
+      const copia = { ...prev };
+      if (candidato) copia[itemId] = candidato.parentId;
+      else delete copia[itemId];
+      atualizarCadastroRelatorioAtivo({ vinculosManuais: copia });
+      return copia;
+    });
   };
 
   const handleUsarValorPdfItem = (ic: ItemConciliacao) => {
@@ -1719,9 +1708,32 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   const handleToggleItem = (id: string) => {
     const item = itensConciliados.find((i) => i.itemPdf.id === id);
     if (!item || !item.podeMarcarRecebido || item.jaRecebidaSistema) return;
-    setItensSelecionados((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+
+    setItensSelecionados((prev) => {
+      if (prev.includes(id)) {
+        setAvisoColisaoParentId('');
+        return prev.filter((x) => x !== id);
+      }
+
+      // Bloqueia marcar duas linhas apontando para o mesmo parentId no mesmo clique
+      if (item.parentId) {
+        const conflito = itensConciliados.find(
+          (outro) =>
+            outro.itemPdf.id !== id &&
+            prev.includes(outro.itemPdf.id) &&
+            outro.parentId === item.parentId
+        );
+        if (conflito) {
+          setAvisoColisaoParentId(
+            `Conflito de parent_id (${item.parentId}): não é permitido confirmar duas linhas da mesma parcela no mesmo clique. Confirme uma por vez para recalcular o saldo da tabela filha.`
+          );
+          return prev;
+        }
+      }
+
+      setAvisoColisaoParentId('');
+      return [...prev, id];
+    });
   };
 
   const handleToggleTodosGrupo = (itensGrupo: ItemConciliacao[], marcar: boolean) => {
@@ -1729,36 +1741,76 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       .filter((i) => i.podeMarcarRecebido && !i.jaRecebidaSistema)
       .map((i) => i.itemPdf.id);
     if (marcar) {
-      setItensSelecionados((prev) => Array.from(new Set([...prev, ...idsValidos])));
+      setItensSelecionados((prev) => {
+        const proxima = [...prev];
+        const parentIdsUsados = new Set<string>(
+          itensConciliados
+            .filter((i) => prev.includes(i.itemPdf.id) && i.parentId)
+            .map((i) => i.parentId!)
+        );
+        let ignorouColisao = false;
+        for (const ic of itensGrupo) {
+          if (!ic.podeMarcarRecebido || ic.jaRecebidaSistema) continue;
+          if (proxima.includes(ic.itemPdf.id)) continue;
+          if (ic.parentId && parentIdsUsados.has(ic.parentId)) {
+            ignorouColisao = true;
+            continue;
+          }
+          if (ic.parentId) parentIdsUsados.add(ic.parentId);
+          proxima.push(ic.itemPdf.id);
+        }
+        if (ignorouColisao) {
+          setAvisoColisaoParentId(
+            'Algumas linhas apontando para o mesmo parent_id não foram marcadas juntas. Confirme uma linha por parcela de cada vez.'
+          );
+        } else {
+          setAvisoColisaoParentId('');
+        }
+        return proxima;
+      });
     } else {
+      setAvisoColisaoParentId('');
       setItensSelecionados((prev) => prev.filter((id) => !idsValidos.includes(id)));
     }
   };
 
   // ──────────────────────────────────────────────────────────
-  // Confirmação de Baixa em Lote + Atualização da Venda Espelho da Mãe + Arquivamento
+  // Confirmação de Baixa em Lote (Tabela Filha + Quitação + Espelho Mãe-Filha + Arquivamento)
   // ──────────────────────────────────────────────────────────
 
   const handleConfirmarBaixaEmLote = async () => {
-    // Regra 100% vinculação: bloqueado enquanto houver contratos não encontrados ou divergentes
-    if (resumo.totalPendencias > 0) return;
-
     const selecionados = itensConciliados.filter(
       (i) =>
         itensSelecionados.includes(i.itemPdf.id) &&
         i.podeMarcarRecebido &&
         !i.jaRecebidaSistema &&
         i.vendaEncontrada &&
-        i.mesChaveParcela
+        i.mesChaveParcela &&
+        i.parentId
     );
 
     if (selecionados.length === 0) return;
 
+    // Bloqueia confirmação simultânea de duas linhas apontando para o mesmo parentId no mesmo clique
+    const validacao = validarSelecaoConfirmacao(selecionados);
+    if (!validacao.valido) {
+      const msgColisao =
+        validacao.mensagemErro ||
+        'Conflito de parent_id: duas linhas selecionadas apontam para a mesma parcela.';
+      setAvisoColisaoParentId(msgColisao);
+      setErroLeitura(msgColisao);
+      return;
+    }
+
     setSalvando(true);
     setErroLeitura('');
+    setAvisoColisaoParentId('');
     try {
       const mapaPrincipais = new Map<string, LancamentoVenda>();
       const mapaEspelhos = new Map<string, LancamentoVenda>();
+      const novasBaixasFilhas: BaixaParcialParcela[] = [];
+      let qtdBaixasTotais = 0;
+      let qtdBaixasParciais = 0;
 
       const numRelatorioFinal =
         numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento || 'S/N';
@@ -1767,20 +1819,34 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         dadosPdf?.itens?.[0]?.dataRelatorioISO ||
         new Date().toISOString().split('T')[0];
 
+      const anexarBaixaNaLista = (
+        existentes: BaixaParcialParcela[] | undefined,
+        nova: BaixaParcialParcela
+      ): BaixaParcialParcela[] => {
+        const porId = new Map<string, BaixaParcialParcela>();
+        for (const b of existentes || []) {
+          if (b && b.id) porId.set(b.id, b);
+        }
+        porId.set(nova.id, nova);
+        return Array.from(porId.values());
+      };
+
       for (const itemConc of selecionados) {
         const vendaBase =
           mapaPrincipais.get(itemConc.vendaEncontrada!.id) || itemConc.vendaEncontrada!;
 
         const mesChave = itemConc.mesChaveParcela!;
+        const parentId = itemConc.parentId || criarParentId(vendaBase.id, mesChave);
         const celulaAtual = vendaBase.projecaoMensal[mesChave];
         if (!celulaAtual || celulaAtual.recebida) continue;
 
         const idItem = itemConc.itemPdf.id;
-        const novoStatusParcela: StatusParcela =
-          marcarParcelaPagaAutomaticamente &&
-          (celulaAtual.status === 'A vencer' || celulaAtual.status === 'Vencida')
-            ? 'Paga'
-            : celulaAtual.status;
+        const ehBaixaParcial = itemConc.classificacao === 'BAIXA_PARCIAL';
+        const valorItemPdf = round2(itemConc.itemPdf.amount ?? itemConc.itemPdf.valorComissao ?? 0);
+        const dataPagamentoItem =
+          itemConc.itemPdf.paymentDate ||
+          itemConc.itemPdf.dataRelatorioISO ||
+          dataRelatorioFinal;
 
         const comissaoAjustadaItem = ajustesPendentes.comissoesAjustadas?.[idItem];
         const difEspelhoItem =
@@ -1794,28 +1860,92 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             ? itemConc.itemPdf.valorComissao
             : undefined;
         const novaComissao =
-          valorAlvoTotal !== undefined
-            ? Number(Math.max(0, valorAlvoTotal - difEspelhoItem).toFixed(2))
+          !ehBaixaParcial && valorAlvoTotal !== undefined
+            ? round2(Math.max(0, valorAlvoTotal - difEspelhoItem))
             : celulaAtual.comissaoGerada;
 
         const baseAjustadaItem = ajustesPendentes.valoresBaseAjustados?.[idItem];
         const novoValorVenda =
           baseAjustadaItem !== undefined ? baseAjustadaItem : vendaBase.valorVenda;
 
-        const novaCelula = {
-          ...celulaAtual,
-          valorVenda: novoValorVenda,
-          status: novoStatusParcela,
-          recebida: true,
-          dataRecebimento: dataRelatorioFinal,
-          comissaoGerada: novaComissao,
-          numeroRelatorioRecebimento: numRelatorioFinal,
-          dataRelatorioRecebimento: dataRelatorioFinal,
-          notaFiscalRecebimento: notaFiscalInput.trim() || celulaAtual.notaFiscalRecebimento,
-          dataPagamentoCliente:
-            celulaAtual.dataPagamentoCliente ||
-            (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
-        };
+        const saldoAntes = itemConc.snapshotFilha?.saldoRestante ?? round2(celulaAtual.comissaoGerada + difEspelhoItem);
+        let baixasDaCelula = celulaAtual.baixasParciais || [];
+
+        if (ehBaixaParcial) {
+          // BAIXA_PARCIAL: cria linha na tabela filha e mantém parcela pai em aberto (recebida: false)
+          const novaBaixaParcial = criarBaixaParcialDoItem({
+            parentId,
+            vendaId: vendaBase.id,
+            mesChave,
+            empresaId: vendaBase.empresaId,
+            valor: valorItemPdf,
+            dataPagamento: dataPagamentoItem,
+            numeroRelatorio: numRelatorioFinal,
+            notaFiscal: notaFiscalInput.trim() || undefined,
+            observacao: `Baixa parcial via importação PDF (Rel. ${numRelatorioFinal})`,
+            origem: 'pdf_import',
+          });
+          novasBaixasFilhas.push(novaBaixaParcial);
+          baixasDaCelula = anexarBaixaNaLista(baixasDaCelula, novaBaixaParcial);
+          qtdBaixasParciais += 1;
+        } else {
+          // BAIXA_TOTAL: se já havia baixas parciais ou saldo restante quitado, registra a baixa final na tabela filha
+          const tinhaParciais = (itemConc.snapshotFilha?.qtdBaixasFilhas || 0) > 0;
+          const valorBaixaFinal = tinhaParciais
+            ? round2(Math.min(valorItemPdf > 0 ? valorItemPdf : saldoAntes, saldoAntes > 0 ? saldoAntes : valorItemPdf))
+            : round2(valorItemPdf > 0 ? valorItemPdf : saldoAntes);
+
+          if ((tinhaParciais || saldoAntes > 0.05) && valorBaixaFinal > 0) {
+            const baixaFinal = criarBaixaParcialDoItem({
+              parentId,
+              vendaId: vendaBase.id,
+              mesChave,
+              empresaId: vendaBase.empresaId,
+              valor: valorBaixaFinal,
+              dataPagamento: dataPagamentoItem,
+              numeroRelatorio: numRelatorioFinal,
+              notaFiscal: notaFiscalInput.trim() || undefined,
+              observacao: tinhaParciais
+                ? `Baixa final (quitação) via importação PDF (Rel. ${numRelatorioFinal})`
+                : `Quitação integral via importação PDF (Rel. ${numRelatorioFinal})`,
+              origem: 'pdf_import',
+            });
+            novasBaixasFilhas.push(baixaFinal);
+            baixasDaCelula = anexarBaixaNaLista(baixasDaCelula, baixaFinal);
+          }
+          qtdBaixasTotais += 1;
+        }
+
+        const novoStatusParcela: StatusParcela =
+          !ehBaixaParcial &&
+          marcarParcelaPagaAutomaticamente &&
+          (celulaAtual.status === 'A vencer' || celulaAtual.status === 'Vencida')
+            ? 'Paga'
+            : celulaAtual.status;
+
+        const novaCelula = ehBaixaParcial
+          ? {
+              ...celulaAtual,
+              valorVenda: novoValorVenda,
+              recebida: false,
+              baixasParciais: baixasDaCelula,
+              notaFiscalRecebimento: notaFiscalInput.trim() || celulaAtual.notaFiscalRecebimento,
+            }
+          : {
+              ...celulaAtual,
+              valorVenda: novoValorVenda,
+              status: novoStatusParcela,
+              recebida: true,
+              dataRecebimento: dataRelatorioFinal,
+              comissaoGerada: novaComissao,
+              numeroRelatorioRecebimento: numRelatorioFinal,
+              dataRelatorioRecebimento: dataRelatorioFinal,
+              notaFiscalRecebimento: notaFiscalInput.trim() || celulaAtual.notaFiscalRecebimento,
+              dataPagamentoCliente:
+                celulaAtual.dataPagamentoCliente ||
+                (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
+              baixasParciais: baixasDaCelula,
+            };
 
         const novaProjecao = {
           ...vendaBase.projecaoMensal,
@@ -1825,7 +1955,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         let totalComissoes = vendaBase.totalComissoes;
         let totalVendas = novoValorVenda;
         const teveAjusteComissao =
-          comissaoAjustadaItem !== undefined || atualizarComissaoParaValorPdf;
+          !ehBaixaParcial && (comissaoAjustadaItem !== undefined || atualizarComissaoParaValorPdf);
 
         if (teveAjusteComissao) {
           totalComissoes = Number(
@@ -1877,41 +2007,54 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
 
         mapaPrincipais.set(vendaAtualizada.id, vendaAtualizada);
 
-        // CORREÇÃO DE BUG CRÍTICO: atualizar TAMBÉM a parcela correspondente na venda espelho da empresa mãe
-        const espelhosDaVenda = vendasEspelhoPorOrigemId.get(vendaBase.id) || [];
-        for (const espelhoOriginal of espelhosDaVenda) {
-          const espelhoBase = mapaEspelhos.get(espelhoOriginal.id) || espelhoOriginal;
-          const celEspAtual = espelhoBase.projecaoMensal?.[mesChave];
-          if (!celEspAtual || celEspAtual.recebida) continue;
+        // Atualiza espelho da empresa mãe apenas na quitação total (não marca recebida em baixa parcial)
+        if (!ehBaixaParcial) {
+          const espelhosDaVenda = vendasEspelhoPorOrigemId.get(vendaBase.id) || [];
+          for (const espelhoOriginal of espelhosDaVenda) {
+            const espelhoBase = mapaEspelhos.get(espelhoOriginal.id) || espelhoOriginal;
+            const celEspAtual = espelhoBase.projecaoMensal?.[mesChave];
+            if (!celEspAtual || celEspAtual.recebida) continue;
 
-          const novaCelulaEspelho = {
-            ...celEspAtual,
-            status: novoStatusParcela,
-            recebida: true,
-            dataRecebimento: dataRelatorioFinal,
-            numeroRelatorioRecebimento: numRelatorioFinal,
-            dataRelatorioRecebimento: dataRelatorioFinal,
-            notaFiscalRecebimento: notaFiscalInput.trim() || celEspAtual.notaFiscalRecebimento,
-            dataPagamentoCliente:
-              celEspAtual.dataPagamentoCliente ||
-              (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
-          };
+            const novaCelulaEspelho = {
+              ...celEspAtual,
+              status: novoStatusParcela,
+              recebida: true,
+              dataRecebimento: dataRelatorioFinal,
+              numeroRelatorioRecebimento: numRelatorioFinal,
+              dataRelatorioRecebimento: dataRelatorioFinal,
+              notaFiscalRecebimento: notaFiscalInput.trim() || celEspAtual.notaFiscalRecebimento,
+              dataPagamentoCliente:
+                celEspAtual.dataPagamentoCliente ||
+                (novoStatusParcela === 'Paga' ? dataRelatorioFinal : undefined),
+            };
 
-          const espelhoAtualizado: LancamentoVenda = {
-            ...espelhoBase,
-            pac: novoPac,
-            dataVenda: novaDataVenda,
-            valorVenda: novoValorVenda,
-            numeroRelatorio: numRelatorioFinal,
-            dataRelatorio: dataRelatorioFinal,
-            projecaoMensal: {
-              ...espelhoBase.projecaoMensal,
-              [mesChave]: novaCelulaEspelho,
-            },
-          };
+            const espelhoAtualizado: LancamentoVenda = {
+              ...espelhoBase,
+              pac: novoPac,
+              dataVenda: novaDataVenda,
+              valorVenda: novoValorVenda,
+              numeroRelatorio: numRelatorioFinal,
+              dataRelatorio: dataRelatorioFinal,
+              projecaoMensal: {
+                ...espelhoBase.projecaoMensal,
+                [mesChave]: novaCelulaEspelho,
+              },
+            };
 
-          mapaEspelhos.set(espelhoAtualizado.id, espelhoAtualizado);
+            mapaEspelhos.set(espelhoAtualizado.id, espelhoAtualizado);
+          }
         }
+      }
+
+      // Persiste tabela filha em lote e atualiza estado ao vivo
+      if (novasBaixasFilhas.length > 0) {
+        await salvarBaixasParciaisLoteSupabase(novasBaixasFilhas);
+        setBaixasParciais((prev) => {
+          const porId = new Map<string, BaixaParcialParcela>();
+          for (const b of prev) if (b?.id) porId.set(b.id, b);
+          for (const b of novasBaixasFilhas) if (b?.id) porId.set(b.id, b);
+          return Array.from(porId.values());
+        });
       }
 
       // Persiste vendas principais e, em seguida, as vendas espelho correspondentes
@@ -1934,14 +2077,55 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       setVendasAtualizadasSessao((prev) => ({ ...prev, ...novoMapaSessao }));
       setItensSelecionados([]);
 
+      const idsQuitadosAgora = new Set(
+        selecionados
+          .filter((s) => s.classificacao === 'BAIXA_TOTAL')
+          .map((s) => s.itemPdf.id)
+      );
+      const idsBaixaParcialAgora = new Set(
+        selecionados
+          .filter((s) => s.classificacao === 'BAIXA_PARCIAL')
+          .map((s) => s.itemPdf.id)
+      );
+
+      const conciliadosCount = itensConciliados.filter(
+        (ic) => ic.jaRecebidaSistema || idsQuitadosAgora.has(ic.itemPdf.id)
+      ).length;
+      const pendentesRestantes = itensConciliados.filter(
+        (ic) => !ic.jaRecebidaSistema && !idsQuitadosAgora.has(ic.itemPdf.id)
+      ).length;
+      const divergentesRestantes = resumo.totalPendencias;
+      const valorConciliadoReal = round2(
+        itensConciliados
+          .filter(
+            (ic) =>
+              ic.jaRecebidaSistema ||
+              idsQuitadosAgora.has(ic.itemPdf.id) ||
+              idsBaixaParcialAgora.has(ic.itemPdf.id)
+          )
+          .reduce((acc, ic) => acc + ic.itemPdf.valorComissao, 0)
+      );
+      const valorDivergenteReal = round2(
+        itensConciliados
+          .filter(
+            (ic) => ic.badgeStatus === 'DIVERGENTE' || ic.badgeStatus === 'NAO_ENCONTRADA'
+          )
+          .reduce((acc, ic) => acc + ic.itemPdf.valorComissao, 0)
+      );
+      const tudoLiquidado =
+        itensConciliados.length > 0 &&
+        pendentesRestantes === 0 &&
+        divergentesRestantes === 0 &&
+        qtdBaixasParciais === 0;
+
       // Monta resumo estruturado (por empresa e por vendedor) e arquiva no Supabase
       const resumoConciliacaoPayload: RelatorioComissaoPdfResumo = {
         totalItens: resumo.totalItens,
-        conciliados: resumo.totalItens,
-        pendentes: 0,
-        divergentes: 0,
-        valorConciliado: Number(resumo.totalValorPdf.toFixed(2)),
-        valorDivergente: 0,
+        conciliados: conciliadosCount,
+        pendentes: pendentesRestantes,
+        divergentes: divergentesRestantes,
+        valorConciliado: valorConciliadoReal,
+        valorDivergente: valorDivergenteReal,
         porEmpresa: resumo.porEmpresa.map((e) => ({
           id: e.id,
           nome: e.nome,
@@ -1984,7 +2168,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         notaFiscalInput: notaFiscalInput.trim(),
         vinculosManuais,
         ajustesPendentes,
-        processado: true,
+        processado: tudoLiquidado,
         dataProcessamento: new Date().toISOString(),
         empresaId: empresaAtivaId || usuarioLogado?.empresaId || relatorioAtivoObj?.empresaId,
         administradoraId: administradoraIdInput || undefined,
@@ -1999,7 +2183,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         storagePath: storageUpload.path || relatorioAtivoObj?.storagePath,
         arquivoHash: storageUpload.hash || relatorioAtivoObj?.arquivoHash,
         arquivoTamanhoBytes: storageUpload.tamanhoBytes ?? relatorioAtivoObj?.arquivoTamanhoBytes,
-        statusConciliacao: 'conciliado',
+        statusConciliacao: tudoLiquidado ? 'conciliado' : 'parcial',
         resumoConciliacao: resumoConciliacaoPayload,
         updatedAt: new Date().toISOString(),
       };
@@ -2012,7 +2196,16 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         espelhosLista.length > 0
           ? ` (+ ${espelhosLista.length} espelho(s) da empresa mãe sincronizado(s))`
           : '';
-      const msg = `Relatório nº ${numRelatorioFinal} concluído! ${selecionados.length} parcela(s) baixada(s) em ${principaisLista.length} contrato(s)${sufixoEspelhos}.`;
+      const detalhesBaixa = [
+        qtdBaixasTotais > 0 ? `${qtdBaixasTotais} quitada(s)` : '',
+        qtdBaixasParciais > 0 ? `${qtdBaixasParciais} baixa(s) parcial(is) na tabela filha` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const sufixoParcial = !tudoLiquidado
+        ? ` Salvo como parcial (${pendentesRestantes} restante(s) no relatório).`
+        : '';
+      const msg = `Relatório nº ${numRelatorioFinal} ${tudoLiquidado ? 'concluído' : 'confirmado parcialmente'}! ${detalhesBaixa || `${selecionados.length} parcela(s)`} em ${principaisLista.length} contrato(s)${sufixoEspelhos}.${sufixoParcial}`;
       setMensagemSucessoLocal(msg);
       onSucesso?.(msg);
     } catch (err: any) {
@@ -2187,74 +2380,31 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   };
 
   const renderBadgeStatus = (ic: ItemConciliacao) => {
-    if (ic.badgeStatus === 'IDENTIFICADA') {
-      return (
-        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          <Chip
-            size="small"
-            icon={<CheckCircleIcon sx={{ fontSize: '14px !important' }} />}
-            label="Identificada"
-            sx={{
-              borderRadius: '6px',
-              fontWeight: 700,
-              fontSize: '0.72rem',
-              bgcolor: alpha(theme.palette.success.main, 0.14),
-              color: theme.palette.success.main,
-              border: `1px solid ${alpha(theme.palette.success.main, 0.35)}`,
-            }}
-          />
-          {ic.jaRecebidaSistema && (
-            <Tooltip title="Parcela já marcada como recebida anteriormente">
-              <Chip
-                size="small"
-                icon={<LockIcon sx={{ fontSize: '12px !important' }} />}
-                label="Já recebida"
-                variant="outlined"
-                sx={{
-                  borderRadius: '6px',
-                  height: 22,
-                  fontSize: '0.66rem',
-                  fontWeight: 600,
-                  color: 'text.secondary',
-                  borderColor: theme.palette.divider,
-                }}
-              />
-            </Tooltip>
-          )}
-        </Stack>
-      );
-    }
+    const temDivBase = ic.divergencias.some((d) => d.tipo === 'VALOR_BASE_DIVERGENTE');
+    const temCancelado = ic.divergencias.some((d) => d.tipo === 'CONTRATO_CANCELADO');
 
-    if (ic.badgeStatus === 'DIVERGENTE') {
-      const temDivValor = ic.divergencias.some(
-        (d) => d.tipo === 'VALOR_COMISSAO_DIVERGENTE' || d.tipo === 'VALOR_BASE_DIVERGENTE'
-      );
-      const temCancelado = ic.divergencias.some((d) => d.tipo === 'CONTRATO_CANCELADO');
-      const descricaoTooltip = ic.divergencias
-        .filter((d) => d.tipo !== 'DATA_VENDA_DIVERGENTE')
-        .map((d) => `${d.titulo}: ${d.descricao}`)
-        .join(' | ');
+    return (
+      <Stack spacing={0.55} sx={{ alignItems: 'flex-start' }}>
+        <PdfClassificacaoBadge
+          classificacao={ic.classificacao}
+          duplicidadeFilha={ic.duplicidadeFilha}
+          baixaDuplicada={ic.baixaDuplicada}
+          parcelasExistentes={ic.parcelasExistentes}
+          motivo={ic.motivoCruzamento}
+        />
 
-      return (
-        <Stack spacing={0.6} sx={{ alignItems: 'flex-start' }}>
-          <Tooltip title={descricaoTooltip} arrow placement="left">
-            <Chip
-              size="small"
-              icon={<WarningAmberIcon sx={{ fontSize: '14px !important' }} />}
-              label="Divergente"
-              sx={{
-                borderRadius: '6px',
-                fontWeight: 700,
-                fontSize: '0.72rem',
-                bgcolor: alpha(theme.palette.warning.main, 0.16),
-                color: theme.palette.warning.dark,
-                border: `1px solid ${alpha(theme.palette.warning.main, 0.4)}`,
-              }}
-            />
-          </Tooltip>
-          {!ic.jaRecebidaSistema && !resumo.isRelatorioProcessado && (
-            <Stack direction="row" spacing={0.6} sx={{ flexWrap: 'wrap' }}>
-              {temDivValor && (
+        <PdfAcaoConfirmacaoLabel
+          acaoRecomendada={ic.acaoRecomendada}
+          classificacao={ic.classificacao}
+          duplicidadeFilha={ic.duplicidadeFilha}
+        />
+
+        {ic.badgeStatus === 'DIVERGENTE' &&
+          ic.classificacao !== 'CONFLITO_PARCELA' &&
+          !ic.jaRecebidaSistema &&
+          !resumo.isRelatorioProcessado && (
+            <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap' }}>
+              {temDivBase && (
                 <Button
                   size="small"
                   variant="contained"
@@ -2264,8 +2414,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     borderRadius: '6px',
                     py: 0.2,
                     px: 1,
-                    minHeight: 24,
-                    fontSize: '0.68rem',
+                    minHeight: 22,
+                    fontSize: '0.66rem',
                     fontWeight: 700,
                     textTransform: 'none',
                   }}
@@ -2273,7 +2423,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                   Usar valor PDF
                 </Button>
               )}
-              {(temDivValor || temCancelado) && (
+              {(temDivBase || temCancelado) && (
                 <Button
                   size="small"
                   variant="outlined"
@@ -2283,8 +2433,8 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     borderRadius: '6px',
                     py: 0.2,
                     px: 1,
-                    minHeight: 24,
-                    fontSize: '0.68rem',
+                    minHeight: 22,
+                    fontSize: '0.66rem',
                     fontWeight: 600,
                     textTransform: 'none',
                     borderColor: theme.palette.divider,
@@ -2295,46 +2445,29 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
               )}
             </Stack>
           )}
-        </Stack>
-      );
-    }
 
-    // NAO_ENCONTRADA
-    return (
-      <Stack spacing={0.6} sx={{ alignItems: 'flex-start' }}>
-        <Chip
-          size="small"
-          icon={<CancelIcon sx={{ fontSize: '14px !important' }} />}
-          label="Não encontrada"
-          sx={{
-            borderRadius: '6px',
-            fontWeight: 700,
-            fontSize: '0.72rem',
-            bgcolor: alpha(theme.palette.error.main, 0.14),
-            color: theme.palette.error.main,
-            border: `1px solid ${alpha(theme.palette.error.main, 0.35)}`,
-          }}
-        />
-        {ic.vendaSugerida && !resumo.isRelatorioProcessado && (
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            startIcon={<LinkIcon sx={{ fontSize: '14px !important' }} />}
-            onClick={() => handleVincularContratoManual(ic.itemPdf.id, ic.vendaSugerida)}
-            sx={{
-              borderRadius: '6px',
-              py: 0.25,
-              px: 1,
-              minHeight: 24,
-              fontSize: '0.68rem',
-              fontWeight: 700,
-              textTransform: 'none',
-            }}
-          >
-            Vincular contrato
-          </Button>
-        )}
+        {ic.classificacao === 'SEM_VINCULO' &&
+          ic.vendaSugerida &&
+          !resumo.isRelatorioProcessado && (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<LinkIcon sx={{ fontSize: '13px !important' }} />}
+              onClick={() => handleVincularContratoManual(ic.itemPdf.id, ic.vendaSugerida)}
+              sx={{
+                borderRadius: '6px',
+                py: 0.2,
+                px: 1,
+                minHeight: 22,
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                textTransform: 'none',
+              }}
+            >
+              Vincular sugestão
+            </Button>
+          )}
       </Stack>
     );
   };
@@ -2426,16 +2559,17 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                 Comissão PDF
               </TableCell>
               <TableCell
-                align="right"
+                align="left"
                 sx={{
                   bgcolor: alpha(theme.palette.action.hover, 0.45),
                   fontWeight: 700,
                   fontSize: '0.7rem',
                   textTransform: 'uppercase',
                   color: 'text.secondary',
+                  minWidth: 235,
                 }}
               >
-                Sistema (Filha + Mãe)
+                Tabela Filha (Previsto / Realizado / Saldo)
               </TableCell>
               <TableCell
                 sx={{
@@ -2456,12 +2590,6 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
               const { itemPdf, vendaEncontrada, vendaSugerida } = ic;
               const isChecked = itensSelecionados.includes(itemPdf.id);
               const destacado = itemDestacadoId === itemPdf.id;
-              const difComissao =
-                ic.comissaoSistema !== undefined
-                  ? Number((itemPdf.valorComissao - ic.comissaoSistema).toFixed(2))
-                  : 0;
-              const temDifValor =
-                ic.badgeStatus === 'DIVERGENTE' && Math.abs(difComissao) > 0.05;
               const temDifBase = ic.divergencias.some((d) => d.tipo === 'VALOR_BASE_DIVERGENTE');
 
               const bgRow = destacado
@@ -2546,55 +2674,89 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     </TableCell>
                   )}
 
-                  {/* Cliente no Sistema */}
-                  <TableCell sx={{ minWidth: 230 }}>
-                    {vendaEncontrada && (ic.jaRecebidaSistema || !ic.vinculoManual) ? (
-                      <Box>
-                        <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.8rem' }}>
-                          {vendaEncontrada.cliente}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {vendaEncontrada.tabela} · Crédito {formatarMoeda(ic.valorBaseSistema ?? vendaEncontrada.valorVenda)}
-                        </Typography>
-                        {temDifBase && (
-                          <Typography
-                            variant="caption"
-                            sx={{ display: 'block', color: 'warning.main', fontWeight: 700 }}
-                          >
-                            Crédito PDF: {formatarMoeda(itemPdf.valorBase)}
+                  {/* Registro Pai (Venda + Parcela) com Autocomplete manual */}
+                  <TableCell sx={{ minWidth: 255 }}>
+                    <Stack spacing={0.5}>
+                      {vendaEncontrada && (
+                        <Box>
+                          <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.8rem' }}>
+                            {vendaEncontrada.cliente}
                           </Typography>
-                        )}
-                      </Box>
-                    ) : (
-                      <Stack spacing={0.5}>
-                        <Autocomplete
+                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                            {vendaEncontrada.tabela} · Crédito{' '}
+                            {formatarMoeda(ic.valorBaseSistema ?? vendaEncontrada.valorVenda)}
+                            {ic.parentId ? ` · Comp. ${formatarCompetencia(ic.mesChaveParcela || '')}` : ''}
+                          </Typography>
+                          {ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0 && (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ display: 'block', fontSize: '0.65rem' }}
+                            >
+                              Filha {formatarMoeda(ic.comissaoFilhaSistema || 0)} + Dif. Mãe{' '}
+                              {formatarMoeda(ic.comissaoEspelhoSistema || 0)}
+                            </Typography>
+                          )}
+                          {temDifBase && (
+                            <Typography
+                              variant="caption"
+                              sx={{ display: 'block', color: 'warning.main', fontWeight: 700 }}
+                            >
+                              Crédito PDF: {formatarMoeda(itemPdf.valorBase)}
+                            </Typography>
+                          )}
+                        </Box>
+                      )}
+
+                      {!ic.jaRecebidaSistema && !resumo.isRelatorioProcessado && (
+                        <Autocomplete<RegistroPaiCandidato, false, false, false>
                           size="small"
-                          disabled={!!ic.jaRecebidaSistema || resumo.isRelatorioProcessado}
-                          options={vendasPrincipais}
-                          value={vendaEncontrada}
-                          getOptionLabel={(opt) =>
-                            `[${obterNomeEmpresa(opt.empresaId)}] ${opt.cliente} ${opt.pac ? `(PAC ${opt.pac})` : '(Sem PAC)'} · ${formatarMoeda(opt.valorVenda)}`
+                          options={candidatosRegistroPai}
+                          value={
+                            ic.parentId
+                              ? candidatosRegistroPai.find((c) => c.parentId === ic.parentId) || null
+                              : null
                           }
-                          onChange={(_, novaVenda) =>
-                            handleVincularContratoManual(itemPdf.id, novaVenda)
+                          isOptionEqualToValue={(opt, val) => opt.parentId === val.parentId}
+                          getOptionLabel={(opt) => {
+                            const parcTxt = opt.parcelaTotal
+                              ? `Parcela ${opt.parcelaAtual}/${opt.parcelaTotal}`
+                              : opt.parcelaAtual
+                                ? `Parcela ${opt.parcelaAtual}`
+                                : formatarCompetencia(opt.mesChave);
+                            return `[${obterNomeEmpresa(opt.empresaId)}] ${opt.cliente}${opt.contratoRef ? ` (PAC ${opt.contratoRef})` : ''} · ${parcTxt} · ${formatarMoeda(opt.valorPrevisto)}`;
+                          }}
+                          onChange={(_, novoCandidato) =>
+                            handleVincularRegistroPaiManual(itemPdf.id, novoCandidato)
                           }
                           renderInput={(params) => (
                             <TextField
                               {...params}
-                              placeholder="Selecionar contrato no sistema..."
+                              placeholder={
+                                vendaEncontrada
+                                  ? 'Trocar registro pai (venda + parcela)...'
+                                  : 'Selecionar registro pai (venda + parcela)...'
+                              }
                               size="small"
-                              sx={{ '& .MuiInputBase-root': { fontSize: '0.75rem', borderRadius: '6px' } }}
+                              sx={{
+                                '& .MuiInputBase-root': {
+                                  fontSize: '0.7rem',
+                                  borderRadius: '6px',
+                                  py: '1px !important',
+                                },
+                              }}
                             />
                           )}
                         />
-                        {!vendaEncontrada && vendaSugerida && (
-                          <Typography variant="caption" color="primary.main" sx={{ fontWeight: 600 }}>
-                            Sugestão: {vendaSugerida.cliente} ({obterNomeEmpresa(vendaSugerida.empresaId)} ·{' '}
-                            {formatarMoeda(vendaSugerida.valorVenda)})
-                          </Typography>
-                        )}
-                      </Stack>
-                    )}
+                      )}
+
+                      {!vendaEncontrada && vendaSugerida && (
+                        <Typography variant="caption" color="primary.main" sx={{ fontWeight: 600 }}>
+                          Sugestão: {vendaSugerida.cliente} ({obterNomeEmpresa(vendaSugerida.empresaId)} ·{' '}
+                          {formatarMoeda(vendaSugerida.valorVenda)})
+                        </Typography>
+                      )}
+                    </Stack>
                   </TableCell>
 
                   {/* Parcela & Aviso visual não bloqueante de Data */}
@@ -2602,15 +2764,15 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     <Chip
                       size="small"
                       label={
-                        vendaEncontrada
-                          ? `${itemPdf.parcela}/${vendaEncontrada.qtdParcelas}`
-                          : `${itemPdf.parcela}ª`
+                        ic.parcelaLabel.startsWith('Parcela')
+                          ? ic.parcelaLabel
+                          : `Parcela ${ic.parcelaLabel}`
                       }
                       sx={{
                         borderRadius: '6px',
                         height: 22,
                         fontWeight: 700,
-                        fontSize: '0.72rem',
+                        fontSize: '0.7rem',
                         bgcolor: alpha(theme.palette.primary.main, 0.12),
                         color: theme.palette.primary.main,
                       }}
@@ -2620,7 +2782,9 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                       color="text.secondary"
                       sx={{ display: 'block', mt: 0.25 }}
                     >
-                      {itemPdf.dataVendaBr}
+                      {formatarData(itemPdf.paymentDate || itemPdf.dataRelatorioISO) !== '—'
+                        ? formatarData(itemPdf.paymentDate || itemPdf.dataRelatorioISO)
+                        : itemPdf.dataVendaBr}
                     </Typography>
                     {ic.avisoDataDivergente && (
                       <Tooltip
@@ -2661,59 +2825,24 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                     <Typography
                       variant="body2"
-                      sx={{ fontWeight: 800, fontSize: '0.82rem', color: 'primary.main' }}
+                      sx={{ fontWeight: 800, fontSize: '0.82rem', color: 'primary.main', fontVariantNumeric: 'tabular-nums' }}
                     >
                       {formatarMoeda(itemPdf.valorComissao)}
                     </Typography>
                   </TableCell>
 
-                  {/* Comissão Sistema (Filha vs Diferencial Mãe) */}
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {ic.comissaoSistema !== undefined ? (
-                      <Box>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            fontWeight: 800,
-                            fontSize: '0.82rem',
-                            color: temDifValor ? 'warning.main' : 'success.main',
-                          }}
-                        >
-                          {formatarMoeda(ic.comissaoSistema)}
-                        </Typography>
-                        {ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0 && vendaEncontrada && (
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={{ display: 'block', fontSize: '0.66rem' }}
-                          >
-                            Filha {formatarMoeda(ic.comissaoFilhaSistema || 0)} + Mãe{' '}
-                            {formatarMoeda(ic.comissaoEspelhoSistema || 0)}
-                          </Typography>
-                        )}
-                        {temDifValor && (
-                          <Typography
-                            variant="caption"
-                            sx={{ display: 'block', color: 'error.main', fontWeight: 700 }}
-                          >
-                            Dif: {difComissao > 0 ? '+' : ''}
-                            {formatarMoeda(difComissao)}
-                          </Typography>
-                        )}
-                        {ic.comissaoAjustadaPendente && (
-                          <Typography
-                            variant="caption"
-                            sx={{ display: 'block', color: 'success.main', fontWeight: 700 }}
-                          >
-                            Ajustado p/ PDF
-                          </Typography>
-                        )}
-                      </Box>
-                    ) : (
-                      <Typography variant="caption" color="text.disabled">
-                        —
-                      </Typography>
-                    )}
+                  {/* Resumo da Tabela Filha (Previsto / Realizado / Saldo Restante / Collapse) */}
+                  <TableCell align="left">
+                    <PdfPreviewFilhasCell
+                      snapshot={ic.snapshotFilha}
+                      classificacao={ic.classificacao}
+                      acaoRecomendada={ic.acaoRecomendada}
+                      parcelaLabel={ic.parcelaLabel}
+                      duplicidadeFilha={ic.duplicidadeFilha}
+                      baixaDuplicada={ic.baixaDuplicada}
+                      parcelasExistentes={ic.parcelasExistentes}
+                      valorPdf={itemPdf.valorComissao}
+                    />
                   </TableCell>
 
                   {/* Status & Ações */}
@@ -3081,6 +3210,16 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
           </Alert>
         )}
 
+        {(avisoColisaoParentId || !validacaoSelecao.valido) && (
+          <Alert
+            severity="error"
+            onClose={() => setAvisoColisaoParentId('')}
+            sx={{ borderRadius: '8px', fontWeight: 600 }}
+          >
+            {validacaoSelecao.mensagemErro || avisoColisaoParentId}
+          </Alert>
+        )}
+
         {erroLeitura && (
           <Alert severity="error" onClose={() => setErroLeitura('')} sx={{ borderRadius: '8px' }}>
             {erroLeitura}
@@ -3406,21 +3545,37 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                     severity="warning"
                     sx={{ borderRadius: '8px' }}
                     action={
-                      <Button
-                        size="small"
-                        variant="contained"
-                        color="warning"
-                        endIcon={<NavigateNextIcon />}
-                        onClick={handleIrParaProximaPendencia}
-                        sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
-                      >
-                        Ir para próxima pendência
-                      </Button>
+                      <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="warning"
+                          endIcon={<NavigateNextIcon />}
+                          onClick={handleIrParaProximaPendencia}
+                          sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
+                        >
+                          Ir para próxima pendência
+                        </Button>
+                        {resumo.qtdSelecionados > 0 && validacaoSelecao.valido && (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="success"
+                            endIcon={<ArrowForwardIcon />}
+                            onClick={() => setPassoAtivo(3)}
+                            sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
+                          >
+                            Avançar ({resumo.qtdSelecionados})
+                          </Button>
+                        )}
+                      </Stack>
                     }
                   >
-                    Faltam <strong>{resumo.totalPendencias} pendência(s)</strong> para concluir a
-                    baixa ({resumo.qtdNaoEncontrada} não encontrada(s) · {resumo.qtdDivergente}{' '}
-                    divergente(s) de valor). Diferenças de data são apenas avisos informativos.
+                    Existem <strong>{resumo.totalPendencias} pendência(s)</strong> (
+                    {resumo.qtdNaoEncontrada} sem vínculo · {resumo.qtdDivergente} divergente(s)),
+                    mas elas <strong>não bloqueiam</strong> as linhas prontas: você pode confirmar as{' '}
+                    <strong>{resumo.qtdSelecionados}</strong> selecionada(s) agora e o relatório
+                    ficará salvo como <strong>parcial</strong> até concluir as demais.
                   </Alert>
                 ) : (
                   <Alert
@@ -3860,7 +4015,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                             </Typography>
                           </Stack>
                           <Typography variant="caption" color="error.main" sx={{ fontWeight: 700 }}>
-                            Vincule cada contrato para liberar a baixa
+                            Ficarão pendentes se não vinculadas (não bloqueiam as demais)
                           </Typography>
                         </Box>
                         {renderTabelaParcelas(gruposEmpresaVendedor.naoEncontrados, false)}
@@ -4194,26 +4349,27 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
               <Stack spacing={2}>
                 {resumo.totalPendencias > 0 && !resumo.isRelatorioProcessado && (
                   <Alert
-                    severity="error"
+                    severity="warning"
                     sx={{ borderRadius: '10px' }}
                     action={
                       <Button
                         size="small"
-                        variant="contained"
-                        color="error"
+                        variant="outlined"
+                        color="warning"
                         endIcon={<NavigateNextIcon />}
                         onClick={handleIrParaProximaPendencia}
                         sx={{ borderRadius: '6px', fontWeight: 700, textTransform: 'none' }}
                       >
-                        Ir para próxima pendência
+                        Revisar pendências
                       </Button>
                     }
                   >
-                    <strong>Baixa bloqueada:</strong> ainda existem{' '}
+                    <strong>Confirmação parcial liberada:</strong> existem{' '}
                     <strong>{resumo.totalPendencias} pendência(s)</strong> ({resumo.qtdNaoEncontrada}{' '}
-                    contrato(s) não encontrado(s) e {resumo.qtdDivergente} divergência(s) de valor).
-                    Todos os contratos do relatório precisam estar 100% vinculados e validados antes
-                    de confirmar a baixa.
+                    sem vínculo e {resumo.qtdDivergente} divergente(s)) que não impedem a baixa das
+                    linhas prontas. Ao confirmar agora, apenas as{' '}
+                    <strong>{resumo.qtdSelecionados}</strong> selecionada(s) serão baixadas e o
+                    relatório ficará salvo como <strong>parcial</strong> até concluir as demais.
                   </Alert>
                 )}
 
@@ -4807,9 +4963,13 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                 arquivadas).
               </Typography>
             ) : resumo.totalPendencias > 0 ? (
-              <Typography variant="caption" sx={{ color: 'warning.main', fontWeight: 700 }}>
-                {resumo.totalPendencias} pendência(s) restante(s) — vincule 100% dos contratos para
-                liberar a baixa.
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                Pronto para confirmar <strong>{resumo.qtdSelecionados}</strong> selecionada(s) (
+                <strong style={{ color: theme.palette.success.main }}>
+                  {formatarMoeda(resumo.valorSelecionado)}
+                </strong>
+                ) · <strong style={{ color: theme.palette.warning.dark }}>{resumo.totalPendencias}</strong>{' '}
+                pendência(s) ficarão salvas como parcial.
               </Typography>
             ) : (
               <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
@@ -4851,54 +5011,73 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
               </Button>
             )}
 
-            {passoAtivo === 3 && (
-              <Tooltip
-                title={
-                  resumo.totalPendencias > 0
-                    ? `Resolva as ${resumo.totalPendencias} pendência(s) antes de concluir a baixa`
-                    : ''
-                }
-              >
-                <span>
-                  <Button
-                    variant="contained"
-                    color="success"
-                    disabled={
-                      salvando ||
-                      resumo.isRelatorioProcessado ||
-                      resumo.totalPendencias > 0 ||
-                      resumo.qtdSelecionados === 0 ||
-                      !numeroRelatorioInput.trim() ||
-                      !dataRelatorioInput
-                    }
-                    startIcon={
-                      salvando ? (
-                        <CircularProgress size={16} color="inherit" />
-                      ) : resumo.isRelatorioProcessado ? (
-                        <LockIcon />
-                      ) : (
-                        <CheckCircleIcon />
-                      )
-                    }
-                    onClick={handleConfirmarBaixaEmLote}
-                    sx={{
-                      borderRadius: '8px',
-                      textTransform: 'none',
-                      fontWeight: 800,
-                      px: 2.5,
-                    }}
-                  >
-                    {salvando
-                      ? 'Confirmando baixa...'
-                      : resumo.isRelatorioProcessado
-                      ? 'Relatório Concluído'
-                      : resumo.totalPendencias > 0
-                      ? `Bloqueado (${resumo.totalPendencias} pendência(s))`
-                      : `Confirmar Baixa & Arquivar (${resumo.qtdSelecionados})`}
-                  </Button>
-                </span>
-              </Tooltip>
-            )}
+            {passoAtivo === 3 && (() => {
+              const temItensBaixaParcialSelecionados = itensConciliados.some(
+                (ic) =>
+                  itensSelecionados.includes(ic.itemPdf.id) &&
+                  ic.classificacao === 'BAIXA_PARCIAL'
+              );
+              const ehConfirmacaoParcial =
+                resumo.totalPendencias > 0 ||
+                resumo.qtdSelecionados < Math.max(0, resumo.totalItens - resumo.qtdJaRecebido) ||
+                temItensBaixaParcialSelecionados;
+              const motivoBotaoDesabilitado = resumo.isRelatorioProcessado
+                ? 'Este relatório já foi concluído e arquivado'
+                : !validacaoSelecao.valido
+                ? validacaoSelecao.mensagemErro || 'Conflito de parent_id na seleção'
+                : resumo.qtdSelecionados === 0
+                ? 'Selecione ao menos 1 parcela elegível para confirmar'
+                : !numeroRelatorioInput.trim()
+                ? 'Informe o nº do relatório na barra de metadados'
+                : !dataRelatorioInput
+                ? 'Informe a data do relatório na barra de metadados'
+                : '';
+
+              return (
+                <Tooltip title={motivoBotaoDesabilitado}>
+                  <span>
+                    <Button
+                      variant="contained"
+                      color="success"
+                      disabled={
+                        salvando ||
+                        resumo.isRelatorioProcessado ||
+                        !validacaoSelecao.valido ||
+                        resumo.qtdSelecionados === 0 ||
+                        !numeroRelatorioInput.trim() ||
+                        !dataRelatorioInput
+                      }
+                      startIcon={
+                        salvando ? (
+                          <CircularProgress size={16} color="inherit" />
+                        ) : resumo.isRelatorioProcessado ? (
+                          <LockIcon />
+                        ) : (
+                          <CheckCircleIcon />
+                        )
+                      }
+                      onClick={handleConfirmarBaixaEmLote}
+                      sx={{
+                        borderRadius: '8px',
+                        textTransform: 'none',
+                        fontWeight: 800,
+                        px: 2.5,
+                      }}
+                    >
+                      {salvando
+                        ? 'Confirmando baixa...'
+                        : resumo.isRelatorioProcessado
+                        ? 'Relatório Concluído'
+                        : !validacaoSelecao.valido
+                        ? 'Conflito de parent_id'
+                        : ehConfirmacaoParcial
+                        ? `Registrar Baixa Parcial (${resumo.qtdSelecionados})`
+                        : `Confirmar Baixa & Arquivar (${resumo.qtdSelecionados})`}
+                    </Button>
+                  </span>
+                </Tooltip>
+              );
+            })()}
           </Stack>
         </Box>
       )}

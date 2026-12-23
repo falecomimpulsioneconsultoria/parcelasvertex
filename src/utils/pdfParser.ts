@@ -1,3 +1,5 @@
+import { parseInstallmentInfo } from './installmentParser.ts';
+
 export interface ItemRelatorioPDF {
   id: string;
   numDoc: string;
@@ -14,6 +16,17 @@ export interface ItemRelatorioPDF {
   parcela: number;
   valorBase: number;
   valorComissao: number;
+  // Campos normalizados para conciliação determinística e tabela filha
+  description: string;
+  contractRef: string;
+  contactName: string;
+  installmentCurrent?: number;
+  installmentTotal?: number;
+  installmentRaw?: string;
+  dueDate?: string;         // YYYY-MM-DD
+  paymentDate?: string;     // YYYY-MM-DD
+  amount: number;           // positivo, arredondado em 2 casas decimais
+  isPartialPayment: boolean;
 }
 
 export interface DadosRelatorioPDF {
@@ -28,14 +41,52 @@ export interface DadosRelatorioPDF {
   totalBruto?: number;
   totalLiquido?: number;
   itens: ItemRelatorioPDF[];
+  itensDescartados?: number;
   textoBruto: string;
 }
+
+const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+
+const PARTIAL_PAYMENT_RE =
+  /\b(?:baixa\s+parcial|pagamento\s+parcial|pgto\.?\s+parcial|pagto\.?\s+parcial|parcial|adiantamento|amortiza[cç][aã]o|sinal)\b/i;
+
+const GENERIC_SKIP_LINE_RE =
+  /^\s*(?:total|subtotal|resumo|saldo\s+anterior|saldo\s+atual|p[aá]gina\s+\d|relat[oó]rio\s+gerado|cnpj\b|c[óo]digo\s+do\s+pn|nome\s+do\s+pn|n[º°o]\s*documento|status\s*:|descri[cç][aã]o\b.*valor\b)/i;
+
+const DATE_KEYWORD_PREFIX_RE =
+  /(?:pago\s+em|vencimento|pagto|pgto|venc|data|dt)\b\.?\s*[:\-]?\s*$/i;
+
+const VENC_KEYWORD_PREFIX_RE = /(?:vencimento|venc)\b\.?\s*[:\-]?\s*$/i;
 
 /** Converte DD/MM/YYYY para YYYY-MM-DD */
 export const converterDataBrParaISO = (dataBr: string): string => {
   const m = dataBr.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   if (!m) return '';
+  const dia = parseInt(m[1], 10);
+  const mes = parseInt(m[2], 10);
+  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return '';
   return `${m[3]}-${m[2]}-${m[1]}`;
+};
+
+/** Converte YYYY-MM-DD para DD/MM/YYYY */
+const converterISOParaDataBr = (dataISO: string): string => {
+  const m = dataISO.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  return `${m[3]}/${m[2]}/${m[1]}`;
+};
+
+/** Normaliza data em DD/MM/YYYY ou YYYY-MM-DD para YYYY-MM-DD */
+const normalizarDataParaISO = (valor?: string | null): string => {
+  if (!valor) return '';
+  const limpo = valor.trim();
+  const mIso = limpo.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (mIso) {
+    const mes = parseInt(mIso[2], 10);
+    const dia = parseInt(mIso[3], 10);
+    if (mes >= 1 && mes <= 12 && dia >= 1 && dia <= 31) return limpo;
+    return '';
+  }
+  return converterDataBrParaISO(limpo);
 };
 
 /** Converte string monetária pt-BR (ex: "300.000,00" ou "-291,36") para number */
@@ -48,6 +99,174 @@ export const parseMoedaBr = (valorStr: string): number => {
   const num = parseFloat(limpo);
   return isNaN(num) ? 0 : num;
 };
+
+/** Converte string monetária pt-BR ou decimal (ex.: "1.234,56" ou "1234.56") para number */
+const parseMoedaFlexivel = (valorStr: string): number => {
+  if (!valorStr) return NaN;
+  const semSimbolo = valorStr.replace(/[R$\s]/g, '');
+  if (!semSimbolo) return NaN;
+
+  const temVirgula = semSimbolo.includes(',');
+  const temPonto = semSimbolo.includes('.');
+
+  if (temVirgula && temPonto) {
+    const ultimaVirgula = semSimbolo.lastIndexOf(',');
+    const ultimoPonto = semSimbolo.lastIndexOf('.');
+    if (ultimaVirgula > ultimoPonto) {
+      return parseFloat(semSimbolo.replace(/\./g, '').replace(',', '.'));
+    }
+    return parseFloat(semSimbolo.replace(/,/g, ''));
+  }
+  if (temVirgula) {
+    return parseFloat(semSimbolo.replace(',', '.'));
+  }
+  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(semSimbolo)) {
+    return parseFloat(semSimbolo.replace(/\./g, ''));
+  }
+  return parseFloat(semSimbolo);
+};
+
+const detectarPagamentoParcial = (...textos: Array<string | undefined | null>): boolean =>
+  textos.some((t) => typeof t === 'string' && PARTIAL_PAYMENT_RE.test(t));
+
+export interface RawItemRelatorioPDF extends Partial<ItemRelatorioPDF> {
+  notes?: string | null;
+}
+
+export interface ResultadoSanitizacaoPDF {
+  itens: ItemRelatorioPDF[];
+  descartados: number;
+}
+
+/**
+ * Valida e sanitiza os itens extraídos do PDF item a item:
+ * descarta linhas malformadas ou com valor <= 0 sem derrubar o restante do relatório,
+ * e enriquece os campos normalizados de parcela, datas e pagamento parcial.
+ */
+export function sanitizarItensRelatorioPDF(rawItems: RawItemRelatorioPDF[]): ResultadoSanitizacaoPDF {
+  const itens: ItemRelatorioPDF[] = [];
+  let descartados = 0;
+
+  if (!Array.isArray(rawItems)) {
+    return { itens: [], descartados: 0 };
+  }
+
+  for (const raw of rawItems) {
+    if (!raw || typeof raw !== 'object') {
+      descartados += 1;
+      continue;
+    }
+
+    const valorBruto =
+      typeof raw.amount === 'number' && Number.isFinite(raw.amount)
+        ? raw.amount
+        : typeof raw.valorComissao === 'number' && Number.isFinite(raw.valorComissao)
+          ? raw.valorComissao
+          : NaN;
+
+    if (!Number.isFinite(valorBruto)) {
+      descartados += 1;
+      continue;
+    }
+
+    const amount = round2(valorBruto);
+    if (amount <= 0) {
+      descartados += 1;
+      continue;
+    }
+
+    const descricao = String(raw.descricao ?? raw.description ?? '').trim();
+    const contrato = String(raw.contrato ?? raw.contractRef ?? '').trim();
+    const description = String(raw.description ?? descricao).trim();
+    const contractRef = String(raw.contractRef ?? contrato).trim();
+
+    if (!description && !contractRef) {
+      descartados += 1;
+      continue;
+    }
+
+    const contactName = String(raw.contactName ?? '').trim();
+    const dataRelatorioISO =
+      normalizarDataParaISO(raw.dataRelatorioISO) ||
+      normalizarDataParaISO(raw.dataRelatorioBr) ||
+      '';
+    const dataRelatorioBr =
+      (raw.dataRelatorioBr && normalizarDataParaISO(raw.dataRelatorioBr) ? raw.dataRelatorioBr.trim() : '') ||
+      (dataRelatorioISO ? converterISOParaDataBr(dataRelatorioISO) : '');
+
+    const dataVendaISO =
+      normalizarDataParaISO(raw.dataVendaISO) || normalizarDataParaISO(raw.dataVendaBr) || '';
+    const dataVendaBr =
+      (raw.dataVendaBr && normalizarDataParaISO(raw.dataVendaBr) ? raw.dataVendaBr.trim() : '') ||
+      (dataVendaISO ? converterISOParaDataBr(dataVendaISO) : '');
+
+    const dueDate = normalizarDataParaISO(raw.dueDate) || undefined;
+    const paymentDate =
+      normalizarDataParaISO(raw.paymentDate) || dataRelatorioISO || undefined;
+
+    const parcelaColuna =
+      typeof raw.installmentCurrent === 'number' && Number.isInteger(raw.installmentCurrent) && raw.installmentCurrent > 0
+        ? raw.installmentCurrent
+        : typeof raw.parcela === 'number' && Number.isInteger(raw.parcela) && raw.parcela > 0
+          ? raw.parcela
+          : undefined;
+
+    const installmentInfo = parseInstallmentInfo({
+      installmentCurrent: parcelaColuna,
+      installmentTotal: raw.installmentTotal,
+      installmentRaw: raw.installmentRaw,
+      description: description || descricao,
+      notes: raw.notes ?? contractRef,
+    });
+
+    const parcelaFinal = installmentInfo?.current ?? (typeof raw.parcela === 'number' && raw.parcela > 0 ? raw.parcela : 0);
+    const valorBaseRaw =
+      typeof raw.valorBase === 'number' && Number.isFinite(raw.valorBase) && raw.valorBase >= 0
+        ? round2(raw.valorBase)
+        : amount;
+
+    const isPartialPayment =
+      typeof raw.isPartialPayment === 'boolean'
+        ? raw.isPartialPayment
+        : detectarPagamentoParcial(description, raw.notes, raw.installmentRaw);
+
+    const safeContratoId = (contractRef || description)
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .slice(0, 32);
+
+    const index = itens.length + 1;
+
+    itens.push({
+      id: raw.id && String(raw.id).trim() ? String(raw.id).trim() : `pdf_item_${index}_${safeContratoId}_${parcelaFinal}`,
+      numDoc: String(raw.numDoc ?? '').trim(),
+      repres: String(raw.repres ?? '').trim(),
+      dataRelatorioISO,
+      dataRelatorioBr,
+      descricao: descricao || description,
+      tipo: String(raw.tipo ?? '').trim(),
+      contrato: contrato || contractRef,
+      dataVendaISO,
+      dataVendaBr,
+      grupo: String(raw.grupo ?? '').trim(),
+      cota: String(raw.cota ?? '').trim(),
+      parcela: parcelaFinal,
+      valorBase: valorBaseRaw,
+      valorComissao: amount,
+      description: description || descricao,
+      contractRef: contractRef || contrato,
+      contactName,
+      installmentCurrent: installmentInfo?.current,
+      installmentTotal: installmentInfo?.total,
+      installmentRaw: installmentInfo?.raw ?? (raw.installmentRaw ? String(raw.installmentRaw).trim() : undefined),
+      dueDate,
+      paymentDate,
+      amount,
+      isPartialPayment,
+    });
+  }
+
+  return { itens, descartados };
+}
 
 /**
  * Carrega o PDF.js dinamicamente via CDN caso ainda não esteja disponível em window.pdfjsLib
@@ -364,7 +583,167 @@ async function extrairTextoNativoFallback(buffer: ArrayBuffer): Promise<string> 
 }
 
 /**
+ * Extrai itens de relatórios financeiros/tabulares genéricos quando o layout não segue
+ * o padrão Âncora (ex.: linhas contendo "Contrato X (2/4)", cliente, data e valor R$).
+ */
+function extrairItensGenericos(
+  textoNormalizado: string,
+  meta: { numDoc: string; dataGeracaoBr: string; nomePN: string }
+): RawItemRelatorioPDF[] {
+  const linhas = textoNormalizado.split(/\n+/);
+  const rawItens: RawItemRelatorioPDF[] = [];
+
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i].trim();
+    if (!linha || linha.length < 6) continue;
+    if (GENERIC_SKIP_LINE_RE.test(linha)) continue;
+
+    // Identifica valor monetário (com R$, sinal opcional, pt-BR ou decimal)
+    // Preferimos o último valor monetário da linha (padrão em relatórios financeiros tabulares)
+    const reValor =
+      /(?:R\$\s*)?(-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}|-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?=\s*(?:\||;|$|\)|-))/g;
+    const valoresEncontrados: Array<{ match: string; num: number; index: number; end: number }> = [];
+    let mv: RegExpExecArray | null;
+    while ((mv = reValor.exec(linha)) !== null) {
+      const full = mv[0];
+      const num = parseMoedaFlexivel(mv[1]);
+      if (Number.isFinite(num)) {
+        valoresEncontrados.push({
+          match: full,
+          num,
+          index: mv.index,
+          end: mv.index + full.length,
+        });
+      }
+    }
+
+    if (valoresEncontrados.length === 0) continue;
+    const valorSelecionado = valoresEncontrados[valoresEncontrados.length - 1];
+
+    // Se há colunas delimitadas por "|" ou ";", extrai campos com maior precisão
+    const partesColuna = linha.includes('|')
+      ? linha.split('|').map((p) => p.trim()).filter(Boolean)
+      : linha.includes(';')
+        ? linha.split(';').map((p) => p.trim()).filter(Boolean)
+        : null;
+
+    // Extrai todas as datas completas (DD/MM/YYYY ou YYYY-MM-DD) preservando contexto de vencimento/pagamento
+    const reData = /(\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})/g;
+    let md: RegExpExecArray | null;
+    let dueDate: string | undefined;
+    let paymentDate: string | undefined;
+    let dataBrPrincipal = '';
+    const datasSemKeyword: string[] = [];
+
+    while ((md = reData.exec(linha)) !== null) {
+      const iso = normalizarDataParaISO(md[1]);
+      if (!iso) continue;
+      const before = linha.slice(Math.max(0, md.index - 20), md.index);
+      if (VENC_KEYWORD_PREFIX_RE.test(before)) {
+        dueDate = dueDate ?? iso;
+      } else if (DATE_KEYWORD_PREFIX_RE.test(before)) {
+        paymentDate = paymentDate ?? iso;
+        if (!dataBrPrincipal) dataBrPrincipal = converterISOParaDataBr(iso);
+      } else {
+        datasSemKeyword.push(iso);
+      }
+    }
+
+    if (datasSemKeyword.length === 1 && !paymentDate) {
+      paymentDate = datasSemKeyword[0];
+      dataBrPrincipal = converterISOParaDataBr(paymentDate);
+    } else if (datasSemKeyword.length >= 2) {
+      if (!dueDate && !paymentDate) {
+        dueDate = datasSemKeyword[0];
+        paymentDate = datasSemKeyword[datasSemKeyword.length - 1];
+        dataBrPrincipal = converterISOParaDataBr(paymentDate);
+      } else if (!paymentDate) {
+        paymentDate = datasSemKeyword[datasSemKeyword.length - 1];
+        dataBrPrincipal = converterISOParaDataBr(paymentDate);
+      } else if (!dueDate) {
+        dueDate = datasSemKeyword[0];
+      }
+    }
+
+    let description = '';
+    let contactName = meta.nomePN;
+
+    if (partesColuna && partesColuna.length >= 2) {
+      const colunasTexto = partesColuna.filter((col) => {
+        const ehSoValor = /^(?:R\$\s*)?-?[\d.,]+$/.test(col);
+        const ehSoData =
+          /^(?:(?:pago\s+em|vencimento|pagto|pgto|venc|data|dt)\b\.?\s*[:\-]?\s*)?(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})$/i.test(
+            col
+          );
+        return !ehSoValor && !ehSoData;
+      });
+      if (colunasTexto.length > 0) {
+        description = colunasTexto[0];
+        if (colunasTexto.length >= 2) {
+          contactName = colunasTexto[1];
+        }
+      }
+    } else {
+      // Linha livre: remove o trecho do valor monetário, "R$" e datas completas para obter a descrição
+      description = linha
+        .replace(valorSelecionado.match, ' ')
+        .replace(/R\$\s*/gi, ' ')
+        .replace(
+          /(?:(?:pago\s+em|vencimento|pagto|pgto|venc|data|dt)\b\.?\s*[:\-]?\s*)?(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})/gi,
+          ' '
+        )
+        .replace(/^\s*[-–—|;,:]+\s*|\s*[-–—|;,:]+\s*$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    // Linha precisa ter alguma descrição significativa (não só números ou pontuação)
+    if (!description || !/[A-Za-zÀ-ÿ]/.test(description)) continue;
+
+    // Se a linha contém valor <= 0, mantemos no array bruto para que sanitizarItensRelatorioPDF contabilize como descartado
+    const inst = parseInstallmentInfo({ description, notes: linha });
+    const dataRelBr = dataBrPrincipal || meta.dataGeracaoBr;
+    const dataRelISO = paymentDate || normalizarDataParaISO(dataRelBr);
+
+    const matchContratoNum = linha.match(/\b(\d{6,14})\b/);
+    const contractRef = matchContratoNum ? matchContratoNum[1] : description;
+
+    rawItens.push({
+      id: `pdf_gen_${i + 1}_${rawItens.length + 1}`,
+      numDoc: meta.numDoc,
+      repres: '',
+      dataRelatorioBr: dataRelBr,
+      dataRelatorioISO: dataRelISO,
+      descricao: description,
+      description,
+      tipo: 'I',
+      contrato: contractRef,
+      contractRef,
+      contactName,
+      dataVendaBr: dueDate ? converterISOParaDataBr(dueDate) : dataRelBr,
+      dataVendaISO: dueDate || dataRelISO,
+      grupo: '',
+      cota: '',
+      parcela: inst?.current ?? 0,
+      installmentCurrent: inst?.current,
+      installmentTotal: inst?.total,
+      installmentRaw: inst?.raw,
+      dueDate,
+      paymentDate: paymentDate || (dataRelISO || undefined),
+      valorBase: valorSelecionado.num > 0 ? round2(valorSelecionado.num) : 0,
+      valorComissao: round2(valorSelecionado.num),
+      amount: round2(valorSelecionado.num),
+      isPartialPayment: detectarPagamentoParcial(linha),
+      notes: linha,
+    });
+  }
+
+  return rawItens;
+}
+
+/**
  * Faz o parse do texto extraído do PDF de Relatório de Comissão (padrão Âncora / Administradoras)
+ * e também suporta relatórios financeiros/tabulares genéricos com sanitização item a item.
  */
 export function analisarTextoRelatorioPDF(texto: string): DadosRelatorioPDF {
   // Normaliza quebras de linha, datas partidas por kerning ("06/ 11 /2026" -> "06/11/2026") e espaços antes de ":"
@@ -383,8 +762,13 @@ export function analisarTextoRelatorioPDF(texto: string): DadosRelatorioPDF {
   const matchTotalLiquido = textoNormalizado.match(/TOTAL\s+L[ÍI]QUIDO:?\s*R?\$?\s*([\d.]+,\d{2})/i);
   const matchTotalBruto = textoNormalizado.match(/TOTAL\s+BRUTO:?\s*R?\$?\s*([\d.]+,\d{2})/i);
 
-  const itens: ItemRelatorioPDF[] = [];
-  const chavesVistas = new Set<string>();
+  const nomePN = matchNomePN?.[1]?.trim() || '';
+  const numDocHeader = matchNumDocHeader?.[1]?.trim() || '';
+  const dataGeracaoHeaderBr = matchDataGeracao?.[1]?.trim() || '';
+
+  const rawItens: RawItemRelatorioPDF[] = [];
+  // Evita apenas duplicação de match regex no mesmo deslocamento de texto (NUNCA mescla linhas distintas)
+  const offsetsVistos = new Set<number>();
 
   // 1. Regex completa da linha padrão do relatório de comissão:
   // Nº doc | Repres | Data | Descrição | Tipo | Contrato (permite espaço de kerning ex: "1000452 111") | Venda | Grupo | Cota | Parcela | Valor Base | Valor
@@ -393,91 +777,139 @@ export function analisarTextoRelatorioPDF(texto: string): DadosRelatorioPDF {
 
   let m: RegExpExecArray | null;
   while ((m = regexLinhaCompleta.exec(textoNormalizado)) !== null) {
+    if (offsetsVistos.has(m.index)) continue;
+    offsetsVistos.add(m.index);
+
     const numDoc = m[1].trim();
     const repres = m[2].trim();
     const dataRelBr = m[3].trim();
+    const dataRelISO = converterDataBrParaISO(dataRelBr);
     const descricao = m[4].trim();
     const tipo = m[5].trim();
     const contrato = m[6].replace(/\s+/g, '');
     const dataVendaBr = m[7].trim();
+    const dataVendaISO = converterDataBrParaISO(dataVendaBr);
     const grupo = m[8].trim();
     const cota = m[9].trim();
     const parcela = parseInt(m[10].trim(), 10);
     const valorBase = parseMoedaBr(m[11]);
     const valorComissao = parseMoedaBr(m[12]);
 
-    const chaveUnica = `${contrato}_${parcela}_${valorComissao}`;
-    if (!chavesVistas.has(chaveUnica)) {
-      chavesVistas.add(chaveUnica);
-      itens.push({
-        id: `pdf_item_${itens.length + 1}_${contrato}_${parcela}`,
-        numDoc,
-        repres,
-        dataRelatorioBr: dataRelBr,
-        dataRelatorioISO: converterDataBrParaISO(dataRelBr),
-        descricao,
-        tipo,
-        contrato,
-        dataVendaBr,
-        dataVendaISO: converterDataBrParaISO(dataVendaBr),
-        grupo,
-        cota,
-        parcela,
-        valorBase,
-        valorComissao,
-      });
-    }
+    const inst = parseInstallmentInfo({
+      installmentCurrent: parcela,
+      description: descricao,
+      notes: m[0],
+    });
+
+    rawItens.push({
+      id: `pdf_item_${rawItens.length + 1}_${contrato}_${parcela}`,
+      numDoc,
+      repres,
+      dataRelatorioBr: dataRelBr,
+      dataRelatorioISO: dataRelISO,
+      descricao,
+      description: descricao,
+      tipo,
+      contrato,
+      contractRef: contrato,
+      contactName: nomePN,
+      dataVendaBr,
+      dataVendaISO,
+      grupo,
+      cota,
+      parcela: inst?.current ?? parcela,
+      installmentCurrent: inst?.current,
+      installmentTotal: inst?.total,
+      installmentRaw: inst?.raw,
+      paymentDate: dataRelISO || undefined,
+      valorBase,
+      valorComissao,
+      amount: round2(valorComissao),
+      isPartialPayment: detectarPagamentoParcial(descricao, m[0]),
+      notes: m[0],
+    });
   }
 
-  // 2. Fallback: caso o PDF tenha quebrado a parte inicial da linha ou não tenha coluna "Tipo" de 1 letra
-  if (itens.length === 0) {
+  // 2. Fallback Âncora: caso o PDF tenha quebrado a parte inicial da linha ou não tenha coluna "Tipo" de 1 letra
+  if (rawItens.length === 0) {
     const regexFallback =
       /(?:(\d{3,10})\s+(?:\d{3,10}\s+)?(\d{2}\/\d{2}\/\d{4})\s+[^\d\n]+?\s+)?(\d[\d\s]{5,16}\d)\s+(\d{2}\/\d{2}\/\d{4})\s+(\d{2,6})\s+(\d{1,6})\s+(\d{1,3})\s+([\d.]+,\d{2})\s+(-?[\d.]+,\d{2})/g;
 
     while ((m = regexFallback.exec(textoNormalizado)) !== null) {
-      const numDoc = (m[1] || matchNumDocHeader?.[1] || '').trim();
-      const dataRelBr = (m[2] || matchDataGeracao?.[1] || '').trim();
+      if (offsetsVistos.has(m.index)) continue;
+      offsetsVistos.add(m.index);
+
+      const numDoc = (m[1] || numDocHeader).trim();
+      const dataRelBr = (m[2] || dataGeracaoHeaderBr).trim();
+      const dataRelISO = converterDataBrParaISO(dataRelBr);
       const contrato = m[3].replace(/\s+/g, '');
       const dataVendaBr = m[4].trim();
+      const dataVendaISO = converterDataBrParaISO(dataVendaBr);
       const grupo = m[5].trim();
       const cota = m[6].trim();
       const parcela = parseInt(m[7].trim(), 10);
       const valorBase = parseMoedaBr(m[8]);
       const valorComissao = parseMoedaBr(m[9]);
 
-      const chaveUnica = `${contrato}_${parcela}_${valorComissao}`;
-      if (!chavesVistas.has(chaveUnica)) {
-        chavesVistas.add(chaveUnica);
-        itens.push({
-          id: `pdf_item_${itens.length + 1}_${contrato}_${parcela}`,
-          numDoc,
-          repres: '',
-          dataRelatorioBr: dataRelBr,
-          dataRelatorioISO: converterDataBrParaISO(dataRelBr),
-          descricao: 'COMISSÃO S/ VENDAS',
-          tipo: 'I',
-          contrato,
-          dataVendaBr,
-          dataVendaISO: converterDataBrParaISO(dataVendaBr),
-          grupo,
-          cota,
-          parcela,
-          valorBase,
-          valorComissao,
-        });
-      }
+      const descricao = 'COMISSÃO S/ VENDAS';
+      const inst = parseInstallmentInfo({
+        installmentCurrent: parcela,
+        description: descricao,
+        notes: m[0],
+      });
+
+      rawItens.push({
+        id: `pdf_item_${rawItens.length + 1}_${contrato}_${parcela}`,
+        numDoc,
+        repres: '',
+        dataRelatorioBr: dataRelBr,
+        dataRelatorioISO: dataRelISO,
+        descricao,
+        description: descricao,
+        tipo: 'I',
+        contrato,
+        contractRef: contrato,
+        contactName: nomePN,
+        dataVendaBr,
+        dataVendaISO,
+        grupo,
+        cota,
+        parcela: inst?.current ?? parcela,
+        installmentCurrent: inst?.current,
+        installmentTotal: inst?.total,
+        installmentRaw: inst?.raw,
+        paymentDate: dataRelISO || undefined,
+        valorBase,
+        valorComissao,
+        amount: round2(valorComissao),
+        isPartialPayment: detectarPagamentoParcial(m[0]),
+        notes: m[0],
+      });
     }
   }
 
-  const somaBase = itens.reduce((acc, item) => acc + item.valorBase, 0);
-  const somaComissao = itens.reduce((acc, item) => acc + item.valorComissao, 0);
+  // 3. Fallback genérico: relatórios financeiros/tabulares descritivos (ex.: "Contrato X (2/4) | Cliente | Data | R$ 600,00")
+  if (rawItens.length === 0) {
+    rawItens.push(
+      ...extrairItensGenericos(textoNormalizado, {
+        numDoc: numDocHeader,
+        dataGeracaoBr: dataGeracaoHeaderBr,
+        nomePN,
+      })
+    );
+  }
 
-  const numDocInferido = matchNumDocHeader?.[1] || itens[0]?.numDoc || '';
-  const dataGeracaoBr = matchDataGeracao?.[1] || itens[0]?.dataRelatorioBr || '';
+  const { itens, descartados } = sanitizarItensRelatorioPDF(rawItens);
+
+  const somaBase = round2(itens.reduce((acc, item) => acc + item.valorBase, 0));
+  const somaComissao = round2(itens.reduce((acc, item) => acc + item.valorComissao, 0));
+
+  const numDocInferido = numDocHeader || itens[0]?.numDoc || '';
+  const dataGeracaoBr = dataGeracaoHeaderBr || itens[0]?.dataRelatorioBr || '';
 
   return {
     codigoPN: matchCodPN?.[1]?.trim(),
-    nomePN: matchNomePN?.[1]?.trim(),
+    nomePN: nomePN || undefined,
     cnpj: matchCnpj?.[1]?.trim(),
     numeroDocumento: numDocInferido,
     status: matchStatus?.[1]?.trim(),
@@ -487,6 +919,7 @@ export function analisarTextoRelatorioPDF(texto: string): DadosRelatorioPDF {
     totalBruto: matchTotalBruto ? parseMoedaBr(matchTotalBruto[1]) : somaComissao,
     totalLiquido: matchTotalLiquido ? parseMoedaBr(matchTotalLiquido[1]) : somaComissao,
     itens,
+    itensDescartados: descartados,
     textoBruto: textoNormalizado,
   };
 }

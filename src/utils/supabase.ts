@@ -9,6 +9,7 @@ import type {
   Administradora,
   RelatorioComissaoSalvo,
   RelatorioComissaoPdfRegistro,
+  BaixaParcialParcela,
 } from '../types';
 export type { RelatorioComissaoPdfRegistro };
 import { INITIAL_ADMINISTRADORAS } from '../data/initialData';
@@ -1788,5 +1789,199 @@ export const excluirRelatorioPdfSupabase = async (id: string): Promise<Relatorio
     // Mantém removido no localStorage
   }
   return listaAtualizada;
+};
+
+// ==========================================
+// BAIXAS PARCIAIS DE PARCELAS (TABELA FILHA)
+// ==========================================
+
+const STORAGE_KEY_BAIXAS_PARCIAIS = 'apex_parcela_baixas_parciais';
+
+const normalizarBaixaParcial = (baixa: BaixaParcialParcela): BaixaParcialParcela => ({
+  ...baixa,
+  parentId: baixa.parentId || `${baixa.vendaId}::${baixa.mesChave}`,
+  valor: Math.round(Number(baixa.valor || 0) * 100) / 100,
+  dataPagamento: String(baixa.dataPagamento || '').slice(0, 10),
+  efetivado: baixa.efetivado !== false,
+  status: baixa.status || 'Paga',
+  origem: baixa.origem || 'pdf_import',
+  createdAt: baixa.createdAt || new Date().toISOString(),
+});
+
+const ordenarBaixasParciais = (lista: BaixaParcialParcela[]): BaixaParcialParcela[] =>
+  [...lista].sort((a, b) => {
+    const cmpData = (a.dataPagamento || '').localeCompare(b.dataPagamento || '');
+    if (cmpData !== 0) return cmpData;
+    const cmpCreated = (a.createdAt || '').localeCompare(b.createdAt || '');
+    if (cmpCreated !== 0) return cmpCreated;
+    return a.id.localeCompare(b.id);
+  });
+
+const lerBaixasParciaisLocais = (): BaixaParcialParcela[] => {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_BAIXAS_PARCIAIS);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return [];
+    return ordenarBaixasParciais(parsed.map((item) => normalizarBaixaParcial(item as BaixaParcialParcela)));
+  } catch {
+    return [];
+  }
+};
+
+const salvarBaixasParciaisLocais = (baixas: BaixaParcialParcela[]): void => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const mapa = new Map<string, BaixaParcialParcela>();
+    for (const existente of lerBaixasParciaisLocais()) {
+      mapa.set(existente.id, existente);
+    }
+    for (const nova of baixas) {
+      const normalizada = normalizarBaixaParcial(nova);
+      mapa.set(normalizada.id, normalizada);
+    }
+    localStorage.setItem(
+      STORAGE_KEY_BAIXAS_PARCIAIS,
+      JSON.stringify(ordenarBaixasParciais(Array.from(mapa.values())))
+    );
+  } catch {
+    // Ignora falha de quota do localStorage
+  }
+};
+
+const mapearBaixaParcialRow = (r: any): BaixaParcialParcela => ({
+  id: r.id,
+  parentId: r.parent_id || `${r.venda_id}::${r.mes_chave}`,
+  vendaId: r.venda_id,
+  mesChave: r.mes_chave,
+  empresaId: r.empresa_id || undefined,
+  valor: Math.round(Number(r.valor || 0) * 100) / 100,
+  dataPagamento: String(r.data_pagamento || '').slice(0, 10),
+  efetivado: r.efetivado !== false,
+  status: (r.status as BaixaParcialParcela['status']) || 'Paga',
+  numeroRelatorio: r.numero_relatorio || undefined,
+  notaFiscal: r.nota_fiscal || undefined,
+  observacao: r.observacao || undefined,
+  origem: (r.origem as BaixaParcialParcela['origem']) || 'pdf_import',
+  createdAt: r.created_at || undefined,
+});
+
+const montarPayloadBaixaParcial = (baixa: BaixaParcialParcela): Record<string, unknown> => {
+  const n = normalizarBaixaParcial(baixa);
+  return {
+    id: n.id,
+    parent_id: n.parentId,
+    venda_id: n.vendaId,
+    mes_chave: n.mesChave,
+    empresa_id: n.empresaId || null,
+    valor: n.valor,
+    data_pagamento: n.dataPagamento,
+    efetivado: n.efetivado,
+    status: n.status || 'Paga',
+    numero_relatorio: n.numeroRelatorio || null,
+    nota_fiscal: n.notaFiscal || null,
+    observacao: n.observacao || null,
+    origem: n.origem || 'pdf_import',
+    created_at: n.createdAt || new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+};
+
+export const obterBaixasParciaisSupabase = async (empresaId?: string): Promise<BaixaParcialParcela[]> => {
+  const locais = lerBaixasParciaisLocais();
+  const filtrar = (lista: BaixaParcialParcela[]) =>
+    empresaId ? lista.filter((b) => b.empresaId === empresaId) : lista;
+
+  try {
+    let query = supabase
+      .from('parcela_baixas_parciais')
+      .select('*')
+      .order('data_pagamento', { ascending: true })
+      .order('created_at', { ascending: true });
+
+    if (empresaId) {
+      query = query.eq('empresa_id', empresaId);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) {
+      if (error) {
+        console.warn('Tabela parcela_baixas_parciais indisponível no Supabase, usando localStorage:', error.message);
+      }
+      return filtrar(locais);
+    }
+
+    const remotas = data.map(mapearBaixaParcialRow);
+    const mapa = new Map<string, BaixaParcialParcela>();
+    for (const loc of locais) {
+      mapa.set(loc.id, loc);
+    }
+    for (const rem of remotas) {
+      mapa.set(rem.id, rem);
+    }
+
+    const unificadas = ordenarBaixasParciais(Array.from(mapa.values()));
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY_BAIXAS_PARCIAIS, JSON.stringify(unificadas));
+      } catch {
+        // Ignora falha de quota do localStorage
+      }
+    }
+
+    return filtrar(unificadas);
+  } catch (err) {
+    console.warn('Erro ao buscar baixas parciais do Supabase, usando localStorage:', err);
+    return filtrar(locais);
+  }
+};
+
+export const salvarBaixaParcialSupabase = async (
+  baixa: BaixaParcialParcela
+): Promise<{ ok: boolean; persistedRemote: boolean }> => {
+  const normalizada = normalizarBaixaParcial(baixa);
+  salvarBaixasParciaisLocais([normalizada]);
+
+  try {
+    const { error } = await supabase
+      .from('parcela_baixas_parciais')
+      .upsert(montarPayloadBaixaParcial(normalizada));
+
+    if (error) {
+      console.warn('Baixa parcial salva apenas localmente (Supabase indisponível):', error.message);
+      return { ok: true, persistedRemote: false };
+    }
+    return { ok: true, persistedRemote: true };
+  } catch (err) {
+    console.warn('Erro ao persistir baixa parcial no Supabase (salva localmente):', err);
+    return { ok: true, persistedRemote: false };
+  }
+};
+
+export const salvarBaixasParciaisLoteSupabase = async (
+  baixas: BaixaParcialParcela[]
+): Promise<{ ok: boolean; persistedRemote: boolean }> => {
+  if (baixas.length === 0) {
+    return { ok: true, persistedRemote: true };
+  }
+
+  const normalizadas = baixas.map(normalizarBaixaParcial);
+  salvarBaixasParciaisLocais(normalizadas);
+
+  try {
+    const { error } = await supabase
+      .from('parcela_baixas_parciais')
+      .upsert(normalizadas.map(montarPayloadBaixaParcial));
+
+    if (error) {
+      console.warn('Lote de baixas parciais salvo apenas localmente (Supabase indisponível):', error.message);
+      return { ok: true, persistedRemote: false };
+    }
+    return { ok: true, persistedRemote: true };
+  } catch (err) {
+    console.warn('Erro ao persistir lote de baixas parciais no Supabase (salvo localmente):', err);
+    return { ok: true, persistedRemote: false };
+  }
 };
 
