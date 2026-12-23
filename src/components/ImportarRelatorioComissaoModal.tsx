@@ -1157,6 +1157,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   const itensFiltrados = useMemo(() => {
     const termoNorm = normalizarTextoBusca(buscaDentroPdf);
     const termoDigitos = buscaDentroPdf.replace(/\D/g, '').replace(/^0+/, '');
+    const termoEhApenasCodigo = /^[\d.\-/\s]+$/.test(buscaDentroPdf.trim());
 
     return itensConciliados.filter((i) => {
       if (filtroBadge !== 'TODOS' && i.badgeStatus !== filtroBadge) return false;
@@ -1166,18 +1167,18 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         if (empId !== filtroEmpresa) return false;
       }
       if (termoNorm) {
-        const vendaRef = i.vendaEncontrada || i.vendaSugerida;
+        const vendaVinculada = i.vendaEncontrada;
         const contratoNorm = normalizarCodigoContrato(i.itemPdf.contrato);
-        const pacVendaNorm = normalizarCodigoContrato(vendaRef?.pac);
+        const pacVendaNorm = normalizarCodigoContrato(vendaVinculada?.pac);
 
         const camposTexto = normalizarTextoBusca(
           [
             i.itemPdf.contrato,
-            vendaRef?.pac,
-            vendaRef?.cliente,
-            vendaRef?.vendedorNome,
-            vendaRef?.tabela,
-            vendaRef?.administradoraNome,
+            vendaVinculada?.pac,
+            vendaVinculada?.cliente,
+            vendaVinculada?.vendedorNome,
+            vendaVinculada?.tabela,
+            vendaVinculada?.administradoraNome,
             i.itemPdf.grupo,
             i.itemPdf.cota,
             i.itemPdf.grupo && i.itemPdf.cota ? `${i.itemPdf.grupo}/${i.itemPdf.cota}` : '',
@@ -1191,6 +1192,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
 
         const bateTexto = camposTexto.includes(termoNorm);
         const bateDigitos =
+          termoEhApenasCodigo &&
           termoDigitos.length >= 3 &&
           (contratoNorm.includes(termoDigitos) || pacVendaNorm.includes(termoDigitos));
         if (!bateTexto && !bateDigitos) return false;
