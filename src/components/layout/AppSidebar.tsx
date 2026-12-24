@@ -303,6 +303,40 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             </List>
           );
         })}
+
+        {!isCollapsed && (
+          <Box sx={{ px: 2.25, pt: 1.5, pb: 0.5 }}>
+            <Tooltip
+              title={
+                [
+                  `Versão: ${__APP_VERSION__}`,
+                  __GIT_BRANCH__ ? `Branch: ${__GIT_BRANCH__}` : null,
+                  `Build: ${__APP_BUILD_DATE__}`,
+                ]
+                  .filter(Boolean)
+                  .join(' • ')
+              }
+              placement="right"
+              arrow
+            >
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{
+                  display: 'inline-block',
+                  color: 'text.disabled',
+                  fontSize: '0.7rem',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                  letterSpacing: '0.01em',
+                  cursor: 'default',
+                  userSelect: 'text',
+                }}
+              >
+                {__APP_VERSION__}
+              </Typography>
+            </Tooltip>
+          </Box>
+        )}
       </Box>
 
       {/* Rodapé enxuto apenas para expandir quando contraída */}
