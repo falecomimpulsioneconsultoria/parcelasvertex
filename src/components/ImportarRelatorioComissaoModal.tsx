@@ -113,6 +113,10 @@ import {
   PdfAcaoConfirmacaoLabel,
   PdfStatusRelatorioChip,
 } from './PdfPreviewFilhasCell';
+import {
+  exportarRelatorioPagamentoEmpresaPDF,
+  type ItemRelatorioPagamentoEmpresa,
+} from '../utils/relatorioPagamentoEmpresaPdf';
 
 // ──────────────────────────────────────────────────────────
 // Helpers utilitários
@@ -2217,6 +2221,85 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     setAnchorOpcoesAvancadas(null);
   };
 
+  const handleExportarRelatorioPagamentoEmpresaPDF = (
+    emp: (typeof gruposEmpresaVendedor.empresasList)[number]
+  ) => {
+    const itensEmpresa: ItemRelatorioPagamentoEmpresa[] = emp.vendedores.flatMap((vend) =>
+      vend.itens.map((ic: ItemConciliacao): ItemRelatorioPagamentoEmpresa => {
+        const parcelaProjecao =
+          ic.vendaEncontrada && ic.mesChaveParcela
+            ? ic.vendaEncontrada.projecaoMensal?.[ic.mesChaveParcela]
+            : undefined;
+        const difMae =
+          ic.temEspelhoMae && (ic.comissaoEspelhoSistema || 0) > 0
+            ? ic.comissaoEspelhoSistema || 0
+            : 0;
+        const valorComissaoEmpresa = Number(
+          Math.max(0, (ic.itemPdf.valorComissao || 0) - difMae).toFixed(2)
+        );
+
+        return {
+          vendedorNome: ic.vendaEncontrada?.vendedorNome || vend.vendedorNome || '—',
+          cliente: ic.vendaEncontrada?.cliente || ic.itemPdf.descricao || 'Não identificado',
+          pac: ic.vendaEncontrada?.pac || undefined,
+          contrato:
+            ic.itemPdf.contrato ||
+            (ic.itemPdf.grupo && ic.itemPdf.cota
+              ? `${ic.itemPdf.grupo}/${ic.itemPdf.cota}`
+              : undefined),
+          dataVenda:
+            ic.vendaEncontrada?.dataVenda ||
+            ic.dataVendaSistema ||
+            ic.itemPdf.dataVendaISO ||
+            ic.itemPdf.dataVendaBr ||
+            undefined,
+          dataVencimento:
+            parcelaProjecao?.dataVencimento ||
+            ic.itemPdf.paymentDate ||
+            ic.itemPdf.dataRelatorioISO ||
+            ic.itemPdf.dataRelatorioBr ||
+            undefined,
+          valorCota: ic.vendaEncontrada?.valorVenda ?? ic.valorBaseSistema ?? ic.itemPdf.valorBase ?? 0,
+          valorParcela:
+            parcelaProjecao?.valorParcela ??
+            ic.vendaEncontrada?.valorParcela ??
+            ic.itemPdf.valorBase ??
+            0,
+          tabela: ic.vendaEncontrada?.tabela || '—',
+          statusVenda: ic.vendaEncontrada?.statusCliente || '—',
+          parcelaLabel: ic.parcelaLabel || (ic.itemPdf.parcela ? String(ic.itemPdf.parcela) : '—'),
+          valorComissaoEmpresa,
+          statusComissao:
+            parcelaProjecao?.statusComissao ||
+            (ic.jaRecebidaSistema ? 'Recebida' : ic.statusParcelaSistema || 'A Pagar'),
+        };
+      })
+    );
+
+    const compBase =
+      competenciaInput.trim() ||
+      (dataRelatorioInput ? dataRelatorioInput.slice(0, 7) : '') ||
+      obterMesAtualYM();
+    const periodoReferencia = formatarCompetencia(compBase);
+
+    const admNomeResolvido = administradoraIdInput
+      ? obterNomeAdministradora(administradoraIdInput, dadosPdf?.nomePN)
+      : undefined;
+    const administradoraNome =
+      admNomeResolvido && admNomeResolvido !== 'Não informada'
+        ? admNomeResolvido
+        : dadosPdf?.nomePN || undefined;
+
+    exportarRelatorioPagamentoEmpresaPDF(itensEmpresa, {
+      empresaNome: emp.empresaNome,
+      periodoReferencia,
+      administradoraNome,
+      numeroRelatorio: numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento || undefined,
+      notaFiscal: notaFiscalInput.trim() || undefined,
+      isEmpresaFilha: emp.diferencialMae > 0,
+    });
+  };
+
   // Relatórios filtrados na Aba 2 (PDFs Arquivados)
   const relatoriosArquivadosFiltrados = useMemo(() => {
     const termoNorm = normalizarTextoBusca(buscaArquivados);
@@ -4068,6 +4151,35 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
                                   {formatarMoeda(emp.totalPdf)}
                                 </Typography>
                               </Box>
+                              <Tooltip title="Gerar PDF do Relatório de Pagamento desta empresa">
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<PictureAsPdfIcon sx={{ fontSize: '16px !important' }} />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleExportarRelatorioPagamentoEmpresaPDF(emp);
+                                  }}
+                                  sx={{
+                                    borderRadius: '8px',
+                                    textTransform: 'none',
+                                    fontWeight: 700,
+                                    fontSize: '0.75rem',
+                                    minWidth: 'auto',
+                                    px: 1.25,
+                                    py: 0.4,
+                                    color: theme.palette.mode === 'dark' ? '#fbbf24' : '#b45309',
+                                    borderColor: alpha('#f59e0b', 0.45),
+                                    bgcolor: alpha('#f59e0b', 0.08),
+                                    '&:hover': {
+                                      borderColor: '#f59e0b',
+                                      bgcolor: alpha('#f59e0b', 0.16),
+                                    },
+                                  }}
+                                >
+                                  PDF
+                                </Button>
+                              </Tooltip>
                             </Stack>
                           </Box>
 
