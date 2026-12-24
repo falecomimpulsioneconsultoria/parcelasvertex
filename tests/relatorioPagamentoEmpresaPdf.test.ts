@@ -7,191 +7,228 @@ import {
   type ItemRelatorioPagamentoEmpresa,
 } from '../src/utils/relatorioPagamentoEmpresaPdf.ts';
 
-describe('montarDadosRelatorioPagamentoEmpresa', () => {
-  it('calcula totais, cabeçalhos, percentual de comissão e valores monetários corretamente', () => {
+describe('montarDadosRelatorioPagamentoEmpresa (layout APEX Recebimentos)', () => {
+  it('monta as 13 colunas, período por extenso, Venda vs Recorrência e Relatório (Nº / Data)', () => {
     const itens: ItemRelatorioPagamentoEmpresa[] = [
       {
         vendedorNome: 'Carlos Silva',
         cliente: 'Empresa Alpha Ltda',
         pac: '1000452111',
-        dataVenda: '2026-01-05',
-        dataVencimento: '2026-03-15',
+        administradoraNome: 'Âncora',
+        dataVenda: '2026-12-05',
+        dataVencimento: '2026-12-15',
         valorCota: 100000,
         valorParcela: 2500,
         tabela: 'Linear',
-        statusVenda: 'Ativo',
-        parcelaLabel: '2/4',
+        percentualEfetivo: 1.25,
+        statusParcela: 'Paga',
+        situacaoRecebimento: 'Recebida',
+        numeroRelatorio: 'REL-001',
+        dataRelatorio: '2026-12-20',
+        parcelaLabel: '1/4',
+        parcelaIndex: 1,
         valorComissaoEmpresa: 1250,
-        statusComissao: 'Recebida',
       },
       {
         vendedorNome: 'Maria Souza',
         cliente: 'Cliente Beta',
-        pac: '2000889900',
-        dataVenda: '2026-02-10',
-        dataVencimento: '2026-03-20',
+        administradoraNome: 'Embracon',
+        dataVenda: '2026-10-10',
+        dataVencimento: '2026-12-20',
         valorCota: 200000,
         valorParcela: 5000,
         tabela: 'Escalonada',
-        statusVenda: 'Contemplado',
-        parcelaLabel: '1/5',
+        percentualEfetivo: 1.5,
+        statusParcela: 'A vencer',
+        situacaoRecebimento: 'A receber',
+        numeroRelatorio: 'REL-002',
+        parcelaLabel: '3/5',
         valorComissaoEmpresa: 3000,
-        statusComissao: 'A Pagar',
+      },
+      {
+        vendedorNome: 'João Lima',
+        cliente: 'Cliente Gama',
+        pac: '3000112233',
+        dataVenda: '10/12/2026',
+        dataVencimento: '22/12/2026',
+        valorCota: 80000,
+        valorParcela: 1600,
+        tabela: 'Padrão',
+        statusParcela: 'Paga',
+        situacaoRecebimento: 'Recebida',
+        dataRelatorio: '2026-12-24',
+        parcelaLabel: '1/10',
+        valorComissaoEmpresa: 800,
       },
     ];
 
-    const dados = montarDadosRelatorioPagamentoEmpresa(itens, {
-      empresaNome: 'Empresa Matriz',
-      periodoReferencia: '03/2026',
-    });
+    const dados = montarDadosRelatorioPagamentoEmpresa(
+      itens,
+      {
+        empresaNome: 'Auralyx',
+        competencia: '2026-12',
+      },
+      new Date(2026, 11, 24)
+    );
 
-    assert.equal(dados.totalParcelas, 2);
-    assert.equal(dados.totalCredito, 300000);
-    assert.equal(dados.totalComissao, 4250);
-    assert.equal(dados.titulo, 'Empresa Matriz - Relatório de Pagamento');
-    assert.equal(dados.subtitulo, 'Período de Referência: 03/2026');
-    assert.equal(dados.headers.length, 12);
+    assert.equal(dados.titulo, 'APEX · Auralyx');
+    assert.equal(dados.mesAnoFormatado, 'Dezembro/2026');
+    assert.equal(dados.competenciaISO, '2026-12');
+    assert.equal(
+      dados.subtitulo,
+      'Relatório de Previsão de Recebimentos  |  Período: Dezembro/2026'
+    );
+    assert.equal(dados.nomeArquivo, 'Auralyx_recebimentos_Dez26_24-12.pdf');
+
+    assert.equal(dados.totalParcelas, 3);
+    assert.equal(dados.totalCredito, 380000);
+    assert.equal(dados.totalComissoes, 5050);
+    assert.equal(dados.temImposto, false);
+    assert.equal(dados.totalImposto, 0);
+    assert.equal(dados.totalComissaoLiquida, 5050);
+
+    assert.equal(dados.headers.length, 13);
     assert.deepEqual(dados.headers, [
-      'Vendedor',
       'Cliente / PAC',
-      'Data Venda',
+      'Administradora',
+      'Vendedor',
+      'Data\nVenda',
       'Vencimento',
-      'Valor da Cota',
+      'Valor da\nCota',
       'Parcela',
       'Tabela',
-      'Status Venda',
-      'Parcela Nº',
-      '% Comissão',
-      'Valor Comissão',
-      'Status',
+      'Status\nParcela',
+      'Recebimento',
+      'Relatório\n(Nº / Data)',
+      'Parcela\nNº',
+      'Comissão',
     ]);
 
-    assert.equal(dados.rows.length, 2);
     assert.deepEqual(dados.rows[0], [
+      'Empresa Alpha Ltda\nPAC: 1000452111\n(Venda)',
+      'Âncora',
       'Carlos Silva',
-      'Empresa Alpha Ltda\nPAC: 1000452111',
-      '05/01/2026',
-      '15/03/2026',
+      '05/12/2026',
+      '15/12/2026',
       formatarMoeda(100000),
       formatarMoeda(2500),
-      'Linear',
-      'Ativo',
-      '2/4',
-      '1,25%',
-      formatarMoeda(1250),
+      'Linear\n1,25%',
+      'Paga',
       'Recebida',
+      'Nº REL-001\n20/12/2026',
+      '1/4',
+      formatarMoeda(1250),
     ]);
-    assert.equal(dados.rows[1][9], '1,50%');
+
+    assert.deepEqual(dados.rows[1], [
+      'Cliente Beta\n(Recorrência)',
+      'Embracon',
+      'Maria Souza',
+      '10/10/2026',
+      '20/12/2026',
+      formatarMoeda(200000),
+      formatarMoeda(5000),
+      'Escalonada\n1,50%',
+      'A vencer',
+      'A receber',
+      'Nº REL-002',
+      '3/5',
+      formatarMoeda(3000),
+    ]);
+
+    // Data de venda DD/MM/YYYY no mês da competência com parcela 1/10 também é Venda
+    assert.equal(dados.rows[2][0], 'Cliente Gama\nPAC: 3000112233\n(Venda)');
+    assert.equal(dados.rows[2][1], '—');
+    assert.equal(dados.rows[2][7], 'Padrão');
+    assert.equal(dados.rows[2][10], '24/12/2026');
   });
 
-  it('usa fallback de Contrato quando não houver PAC e trata valorCota <= 0 no percentual', () => {
+  it('calcula imposto e líquido a receber quando percentualImposto > 0', () => {
+    const itens: ItemRelatorioPagamentoEmpresa[] = [
+      {
+        vendedorNome: 'Ana Lima',
+        cliente: 'Cliente Imposto',
+        administradoraNome: 'Porto',
+        dataVenda: '2026-08-01',
+        dataVencimento: '2026-12-10',
+        valorCota: 150000,
+        valorParcela: 3000,
+        tabela: 'Normal',
+        statusParcela: 'Paga',
+        situacaoRecebimento: 'Recebida',
+        parcelaLabel: '5/10',
+        valorComissaoEmpresa: 1500,
+      },
+      {
+        vendedorNome: 'Bruno',
+        cliente: 'Cliente 2',
+        dataVenda: '2026-09-01',
+        dataVencimento: '2026-12-15',
+        valorCota: 50000,
+        valorParcela: 1000,
+        tabela: 'Normal',
+        statusParcela: 'Paga',
+        situacaoRecebimento: 'Recebida',
+        parcelaLabel: '4/10',
+        valorComissaoEmpresa: 500,
+      },
+    ];
+
+    const dados = montarDadosRelatorioPagamentoEmpresa(
+      itens,
+      {
+        empresaNome: 'Filial Sul',
+        periodoReferencia: '12/2026',
+        percentualImposto: 15,
+      },
+      new Date(2026, 11, 24)
+    );
+
+    assert.equal(dados.mesAnoFormatado, 'Dezembro/2026');
+    assert.equal(dados.competenciaISO, '2026-12');
+    assert.equal(dados.totalComissoes, 2000);
+    assert.equal(dados.aliquotaImposto, 15);
+    assert.equal(dados.totalImposto, 300);
+    assert.equal(dados.temImposto, true);
+    assert.equal(dados.totalComissaoLiquida, 1700);
+    assert.equal(dados.nomeArquivo, 'Filial_Sul_recebimentos_Dez26_24-12.pdf');
+  });
+
+  it('trata fallback de período, datas vazias/ISO com hora, relatório ausente e filtros no nome do arquivo', () => {
     const itens: ItemRelatorioPagamentoEmpresa[] = [
       {
         vendedorNome: '',
-        cliente: 'Cliente Sem PAC',
-        contrato: 'CTR-9876',
-        dataVenda: '2026-03-01',
-        dataVencimento: '2026-03-25',
-        valorCota: 0,
-        valorParcela: 1000,
-        tabela: '',
-        statusVenda: '',
-        parcelaLabel: '',
-        valorComissaoEmpresa: 500,
-        statusComissao: '',
-      },
-      {
-        vendedorNome: 'Ana Lima',
-        cliente: 'Cliente Sem Ref',
-        valorCota: 50000,
-        valorParcela: 1200,
-        tabela: 'Padrão',
-        statusVenda: 'Ativo',
-        parcelaLabel: '3/10',
-        valorComissaoEmpresa: 625,
-        statusComissao: 'A Pagar',
-      },
-    ];
-
-    const dados = montarDadosRelatorioPagamentoEmpresa(itens, {
-      empresaNome: 'Filial Sul',
-      periodoReferencia: '03/2026',
-    });
-
-    assert.equal(dados.rows[0][0], '—');
-    assert.equal(dados.rows[0][1], 'Cliente Sem PAC\nContrato: CTR-9876');
-    assert.equal(dados.rows[0][6], '—');
-    assert.equal(dados.rows[0][7], '—');
-    assert.equal(dados.rows[0][8], '—');
-    assert.equal(dados.rows[0][9], '—');
-    assert.equal(dados.rows[0][11], '—');
-
-    assert.equal(dados.rows[1][1], 'Cliente Sem Ref');
-    assert.equal(dados.rows[1][9], '1,25%');
-  });
-
-  it('trata datas defensivamente (DD/MM/YYYY, YYYY-MM-DD, ISO com hora e vazio)', () => {
-    const itens: ItemRelatorioPagamentoEmpresa[] = [
-      {
-        vendedorNome: 'João',
-        cliente: 'Cliente Datas',
-        pac: '123',
-        dataVenda: '12/03/2026',
-        dataVencimento: '2026-04-18T00:00:00.000Z',
-        valorCota: 80000,
-        valorParcela: 1600,
-        tabela: 'Normal',
-        statusVenda: 'Ativo',
-        parcelaLabel: '1/2',
-        valorComissaoEmpresa: 800,
-        statusComissao: 'Paga',
-      },
-      {
-        vendedorNome: 'Pedro',
-        cliente: 'Cliente Sem Datas',
+        cliente: 'Cliente Sem Extras',
         dataVenda: '',
-        dataVencimento: undefined,
-        valorCota: 40000,
-        valorParcela: 800,
-        tabela: 'Normal',
-        statusVenda: 'Ativo',
+        dataVencimento: '2026-03-09T12:00:00.000Z',
+        valorCota: 60000,
+        valorParcela: 1200,
+        tabela: '',
+        percentualEfetivo: 0,
+        statusParcela: 'Paga',
+        situacaoRecebimento: 'Recebida',
         parcelaLabel: '1/1',
-        valorComissaoEmpresa: 400,
-        statusComissao: 'A Pagar',
+        valorComissaoEmpresa: 600,
       },
     ];
 
-    const dados = montarDadosRelatorioPagamentoEmpresa(itens, {
-      empresaNome: 'Matriz',
-      periodoReferencia: '04/2026',
-    });
-
-    assert.equal(dados.rows[0][2], '12/03/2026');
-    assert.equal(dados.rows[0][3], '18/04/2026');
-    assert.equal(dados.rows[1][2], '—');
-    assert.equal(dados.rows[1][3], '—');
-  });
-
-  it('sanitiza nome do arquivo com slug da empresa e período e monta subtítulo completo', () => {
-    const dados = montarDadosRelatorioPagamentoEmpresa([], {
-      empresaNome: 'São José & Associados S/A!',
-      periodoReferencia: 'Março/2026',
-      administradoraNome: 'Âncora Consórcios',
-      numeroRelatorio: 'REL-2026-009',
-      notaFiscal: 'NF-1234',
-      isEmpresaFilha: true,
-    });
-
-    assert.equal(
-      dados.nomeArquivo,
-      'sao_jose_associados_s_a_relatorio_pagamento_marco_2026.pdf'
+    const dados = montarDadosRelatorioPagamentoEmpresa(
+      itens,
+      {
+        empresaNome: 'São José & Cia!',
+        periodoReferencia: '03/2026',
+        filtrosStr: 'Administradora: Âncora',
+      },
+      new Date(2026, 2, 5)
     );
-    assert.equal(
-      dados.subtitulo,
-      'Período de Referência: Março/2026 | Administradora: Âncora Consórcios | Relatório: REL-2026-009 | NF: NF-1234'
-    );
-    assert.equal(dados.totalParcelas, 0);
-    assert.equal(dados.totalCredito, 0);
-    assert.equal(dados.totalComissao, 0);
+
+    assert.equal(dados.mesAnoFormatado, 'Março/2026');
+    assert.equal(dados.nomeArquivo, 'Sao_Jose_Cia_recebimentos_Mar26_05-03_administradora_ancora.pdf');
+    assert.equal(dados.rows[0][0], 'Cliente Sem Extras\n(Recorrência)');
+    assert.equal(dados.rows[0][2], '—');
+    assert.equal(dados.rows[0][3], '—');
+    assert.equal(dados.rows[0][4], '09/03/2026');
+    assert.equal(dados.rows[0][7], '—');
+    assert.equal(dados.rows[0][10], '—');
   });
 });

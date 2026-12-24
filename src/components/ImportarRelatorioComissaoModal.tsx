@@ -2224,6 +2224,26 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   const handleExportarRelatorioPagamentoEmpresaPDF = (
     emp: (typeof gruposEmpresaVendedor.empresasList)[number]
   ) => {
+    const empObj = empresas.find((e) => e.id === emp.empresaId);
+    const percentualImposto =
+      empObj && empObj.empresaMaeId && Number(empObj.percentualImposto || 0) > 0
+        ? Number(empObj.percentualImposto)
+        : 0;
+
+    const admNomeResolvido = administradoraIdInput
+      ? obterNomeAdministradora(administradoraIdInput, dadosPdf?.nomePN)
+      : undefined;
+    const administradoraNome =
+      admNomeResolvido && admNomeResolvido !== 'Não informada'
+        ? admNomeResolvido
+        : dadosPdf?.nomePN && dadosPdf.nomePN !== 'Não informada'
+          ? dadosPdf.nomePN
+          : undefined;
+
+    const numeroRelatorioPadrao =
+      numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento?.trim() || undefined;
+    const dataRelatorioPadrao = dataRelatorioInput.trim() || undefined;
+
     const itensEmpresa: ItemRelatorioPagamentoEmpresa[] = emp.vendedores.flatMap((vend) =>
       vend.itens.map((ic: ItemConciliacao): ItemRelatorioPagamentoEmpresa => {
         const parcelaProjecao =
@@ -2237,16 +2257,26 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         const valorComissaoEmpresa = Number(
           Math.max(0, (ic.itemPdf.valorComissao || 0) - difMae).toFixed(2)
         );
+        const valorCota =
+          ic.vendaEncontrada?.valorVenda ?? ic.valorBaseSistema ?? ic.itemPdf.valorBase ?? 0;
+        const percentualEfetivo =
+          valorCota > 0 && valorComissaoEmpresa > 0
+            ? Number(((valorComissaoEmpresa / valorCota) * 100).toFixed(4))
+            : undefined;
+        const parcelaLabel =
+          ic.parcelaLabel || (ic.itemPdf.parcela ? String(ic.itemPdf.parcela) : '—');
+        const parcelaIndexParsed = parseInt(parcelaLabel.split('/')[0], 10);
+        const parcelaIndex =
+          ic.itemPdf.installmentCurrent ??
+          (Number.isFinite(parcelaIndexParsed) && parcelaIndexParsed > 0
+            ? parcelaIndexParsed
+            : ic.itemPdf.parcela || undefined);
 
         return {
           vendedorNome: ic.vendaEncontrada?.vendedorNome || vend.vendedorNome || '—',
           cliente: ic.vendaEncontrada?.cliente || ic.itemPdf.descricao || 'Não identificado',
           pac: ic.vendaEncontrada?.pac || undefined,
-          contrato:
-            ic.itemPdf.contrato ||
-            (ic.itemPdf.grupo && ic.itemPdf.cota
-              ? `${ic.itemPdf.grupo}/${ic.itemPdf.cota}`
-              : undefined),
+          administradoraNome: ic.vendaEncontrada?.administradoraNome || administradoraNome || '—',
           dataVenda:
             ic.vendaEncontrada?.dataVenda ||
             ic.dataVendaSistema ||
@@ -2259,44 +2289,44 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             ic.itemPdf.dataRelatorioISO ||
             ic.itemPdf.dataRelatorioBr ||
             undefined,
-          valorCota: ic.vendaEncontrada?.valorVenda ?? ic.valorBaseSistema ?? ic.itemPdf.valorBase ?? 0,
+          valorCota,
           valorParcela:
             parcelaProjecao?.valorParcela ??
             ic.vendaEncontrada?.valorParcela ??
             ic.itemPdf.valorBase ??
             0,
           tabela: ic.vendaEncontrada?.tabela || '—',
-          statusVenda: ic.vendaEncontrada?.statusCliente || '—',
-          parcelaLabel: ic.parcelaLabel || (ic.itemPdf.parcela ? String(ic.itemPdf.parcela) : '—'),
+          percentualEfetivo,
+          statusParcela: parcelaProjecao?.status || ic.statusParcelaSistema || 'Paga',
+          situacaoRecebimento:
+            parcelaProjecao?.status === 'Estornada' || ic.statusParcelaSistema === 'Estornada'
+              ? 'Estornada'
+              : 'Recebida',
+          numeroRelatorio: numeroRelatorioPadrao || ic.itemPdf.numDoc || undefined,
+          dataRelatorio:
+            dataRelatorioPadrao ||
+            ic.itemPdf.dataRelatorioISO ||
+            ic.itemPdf.dataRelatorioBr ||
+            undefined,
+          parcelaLabel,
+          parcelaIndex,
           valorComissaoEmpresa,
-          statusComissao:
-            parcelaProjecao?.statusComissao ||
-            (ic.jaRecebidaSistema ? 'Recebida' : ic.statusParcelaSistema || 'A Pagar'),
         };
       })
     );
 
+    const competenciaLimpa = competenciaInput.trim();
     const compBase =
-      competenciaInput.trim() ||
-      (dataRelatorioInput ? dataRelatorioInput.slice(0, 7) : '') ||
+      competenciaLimpa ||
+      (dataRelatorioPadrao ? dataRelatorioPadrao.slice(0, 7) : '') ||
       obterMesAtualYM();
     const periodoReferencia = formatarCompetencia(compBase);
 
-    const admNomeResolvido = administradoraIdInput
-      ? obterNomeAdministradora(administradoraIdInput, dadosPdf?.nomePN)
-      : undefined;
-    const administradoraNome =
-      admNomeResolvido && admNomeResolvido !== 'Não informada'
-        ? admNomeResolvido
-        : dadosPdf?.nomePN || undefined;
-
     exportarRelatorioPagamentoEmpresaPDF(itensEmpresa, {
       empresaNome: emp.empresaNome,
+      competencia: competenciaLimpa || undefined,
       periodoReferencia,
-      administradoraNome,
-      numeroRelatorio: numeroRelatorioInput.trim() || dadosPdf?.numeroDocumento || undefined,
-      notaFiscal: notaFiscalInput.trim() || undefined,
-      isEmpresaFilha: emp.diferencialMae > 0,
+      percentualImposto,
     });
   };
 
