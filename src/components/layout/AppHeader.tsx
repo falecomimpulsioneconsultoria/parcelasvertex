@@ -21,7 +21,6 @@ import {
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import SearchIcon from '@mui/icons-material/Search';
-import AddIcon from '@mui/icons-material/Add';
 import CloudDoneIcon from '@mui/icons-material/CloudDone';
 import CloudQueueIcon from '@mui/icons-material/CloudQueue';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
@@ -56,11 +55,7 @@ interface AppHeaderProps {
   empresaFiltroMaster: string;
   onChangeEmpresaFiltro: (empresaId: string) => void;
   statusSincronizacao: 'sincronizando' | 'sincronizado' | 'erro';
-  podeEditarVendas: boolean;
-  podeEditarClientes?: boolean;
   podeUsarMcp?: boolean;
-  onNovaVenda: () => void;
-  onNovoCliente: () => void;
   onNovaOportunidade?: () => void;
   onNovaTarefa?: () => void;
   onOpenConectarIA: () => void;
@@ -86,11 +81,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   empresaFiltroMaster,
   onChangeEmpresaFiltro,
   statusSincronizacao,
-  podeEditarVendas,
-  podeEditarClientes,
   podeUsarMcp,
-  onNovaVenda,
-  onNovoCliente,
   onOpenConectarIA,
   onLogout,
 }) => {
@@ -115,36 +106,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       : statusSincronizacao === 'sincronizando'
         ? 'Sincronizando dados...'
         : 'Modo offline — verifique a conexão';
-
-  const primaryAction = (() => {
-    if (activeView === 'vendas' && podeEditarVendas) {
-      return (
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<AddIcon />}
-          onClick={onNovaVenda}
-          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
-        >
-          Nova Venda
-        </Button>
-      );
-    }
-    if (activeView === 'clientes' && Boolean(podeEditarClientes)) {
-      return (
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<AddIcon />}
-          onClick={onNovoCliente}
-          sx={{ borderRadius: 1, px: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
-        >
-          Novo Cliente
-        </Button>
-      );
-    }
-    return null;
-  })();
 
   return (
     <AppBar
@@ -441,8 +402,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               )}
             </Box>
           </Tooltip>
-
-          {primaryAction}
 
           <Tooltip title="Conta e preferências">
             <IconButton

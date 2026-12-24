@@ -49,7 +49,6 @@ import ReceiptIcon from '@mui/icons-material/Receipt';
 import RemoveCircleOutlinedIcon from '@mui/icons-material/RemoveCircleOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import BlockIcon from '@mui/icons-material/Block';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
 import SyncIcon from '@mui/icons-material/Sync';
 import Snackbar from '@mui/material/Snackbar';
 import type { LancamentoVenda, Vendedor, RegraMaster, RegraFilha, Empresa, UserPermissions, StatusParcela, Administradora } from '../types';
@@ -2033,7 +2032,6 @@ interface RelatorioRecebimentosProps {
   onAtualizarVenda?: (venda: LancamentoVenda) => void;
   onAdicionarVenda?: (venda: LancamentoVenda) => void;
   onRecalcularComissaoVenda?: (vendaId: string, mesChave: string, escopo: EscopoRecalculo) => Promise<boolean>;
-  onAbrirConciliacaoPdf?: () => void;
   administradoras?: Administradora[];
   permissoes?: UserPermissions;
   isMaster?: boolean;
@@ -2059,7 +2057,6 @@ export const RelatorioRecebimentos = ({
   onAtualizarVenda,
   onAdicionarVenda,
   onRecalcularComissaoVenda,
-  onAbrirConciliacaoPdf,
   administradoras = [],
   permissoes,
   isMaster = false,
@@ -2959,31 +2956,6 @@ export const RelatorioRecebimentos = ({
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-          {podeEditarFinanceiro && Boolean(onAbrirConciliacaoPdf) && (
-            <Button
-              variant="contained"
-              size="small"
-              startIcon={<UploadFileIcon />}
-              onClick={() => onAbrirConciliacaoPdf?.()}
-              sx={{
-                borderRadius: 2,
-                fontWeight: 700,
-                fontFamily: 'Outfit, sans-serif',
-                textTransform: 'none',
-                fontSize: '0.85rem',
-                py: 0.8,
-                px: 2,
-                background: 'linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%)',
-                boxShadow: '0 4px 12px rgba(14, 165, 233, 0.3)',
-                '&:hover': {
-                  background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                  boxShadow: '0 6px 16px rgba(14, 165, 233, 0.4)',
-                }
-              }}
-            >
-              Importar / Conciliar PDF
-            </Button>
-          )}
           {onAdicionarVenda && (
             <Button
               variant="contained"

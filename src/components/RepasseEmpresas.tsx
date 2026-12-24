@@ -798,11 +798,6 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
     return grupos;
   }, [parcelasFiltradas, criterioData, modoAgrupamento]);
 
-  const parcelasProntasFiltradas = useMemo(
-    () => parcelasFiltradas.filter(i => i.statusRepasse === 'Pronto p/ Repasse'),
-    [parcelasFiltradas]
-  );
-
   const parcelasRepassadasFiltradas = useMemo(
     () => parcelasFiltradas.filter(i => i.repassePago),
     [parcelasFiltradas]
@@ -1032,20 +1027,6 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, flexWrap: 'wrap' }}>
           {podeGerenciar && (
             <>
-              <Button
-                variant="contained"
-                color="success"
-                size="small"
-                startIcon={<DoneAllIcon />}
-                disabled={parcelasProntasFiltradas.length === 0}
-                onClick={() => abrirModalRepasse(parcelasProntasFiltradas)}
-                sx={{
-                  borderRadius: 2,
-                  fontWeight: 700,
-                }}
-              >
-                Marcar Todas como Repassadas ({parcelasProntasFiltradas.length})
-              </Button>
               {parcelasRepassadasFiltradas.length > 0 && (
                 <Button
                   variant="outlined"

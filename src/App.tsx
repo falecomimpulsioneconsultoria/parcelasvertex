@@ -2955,20 +2955,7 @@ function App() {
               }
             }}
             statusSincronizacao={statusSincronizacao}
-            podeEditarVendas={podeEditarVendas}
-            podeEditarClientes={podeEditarClientes}
             podeUsarMcp={podeUsarMcp}
-            onNovaVenda={() => {
-              if (!podeEditarVendas) return;
-              setClientePreSelecionadoVenda(null);
-              setDadosPrePreenchidosVenda(null);
-              setModalNovaVendaGlobal(true);
-            }}
-            onNovoCliente={() => {
-              if (!podeEditarClientes) return;
-              navegarPara('clientes');
-              setAbrirModalNovoClienteSignal((s) => s + 1);
-            }}
             onNovaOportunidade={() => {
               if (isVendedor || !podeEditarClientes) return;
               setClienteNovaOpId(null);
@@ -3290,7 +3277,6 @@ function App() {
                   ciclos={ciclos}
                   onAtualizarVenda={handleAtualizarVenda}
                   onRecalcularComissaoVenda={podeEditarFinanceiro ? handleRecalcularComissaoVenda : undefined}
-                  onAbrirConciliacaoPdf={podeVerConciliacaoPdf ? () => navegarPara('conciliacao_pdf') : undefined}
                   administradoras={administradorasFiltradas}
                   permissoes={{
                     ...(usuarioLogado?.permissoes || {
