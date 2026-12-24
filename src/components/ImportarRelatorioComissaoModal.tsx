@@ -352,6 +352,41 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     [administradoras]
   );
 
+  // Isolamento multi-tenant dos PDFs arquivados: apenas empresas master (e super_master) acessam,
+  // e cada matriz enxerga apenas relatórios do próprio escopo (matriz + suas filhas).
+  const relatoriosSalvosVisiveis = useMemo(() => {
+    const isSuperMaster = usuarioLogado?.role === 'super_master';
+    const empEscopoId = empresaAtivaId || usuarioLogado?.empresaId;
+    if (isSuperMaster && !empEscopoId) {
+      return relatoriosSalvos;
+    }
+
+    const empObj = empEscopoId ? empresas.find((e) => e.id === empEscopoId) : undefined;
+    if (empObj?.empresaMaeId) {
+      // Empresas filhas não possuem acesso à conciliação/PDFs arquivados
+      return [];
+    }
+
+    if (!empEscopoId) {
+      return isSuperMaster ? relatoriosSalvos : [];
+    }
+
+    const idsPermitidos = new Set<string>([empEscopoId]);
+    empresas.forEach((e) => {
+      if (e.empresaMaeId === empEscopoId) {
+        idsPermitidos.add(e.id);
+      }
+    });
+
+    return relatoriosSalvos.filter((rel) => {
+      if (rel.empresaId) {
+        return idsPermitidos.has(rel.empresaId);
+      }
+      // Registros legados sem empresaId ficam restritos ao usuário que importou
+      return Boolean(usuarioLogado?.id && rel.usuarioId === usuarioLogado.id);
+    });
+  }, [relatoriosSalvos, empresas, empresaAtivaId, usuarioLogado]);
+
   const obterNomeEmpresa = useCallback(
     (empresaId?: string): string => {
       const id = empresaId || 'emp_vertex';
@@ -1386,7 +1421,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       : new Date().toISOString().split('T')[0];
     const compDetectada = dataRec.slice(0, 7) || obterMesAtualYM();
 
-    const existente = relatoriosSalvos.find(
+    const existente = relatoriosSalvosVisiveis.find(
       (r) =>
         (arquivoMeta?.hash && r.arquivoHash === arquivoMeta.hash) ||
         (numDoc !== 'S/N' && r.numeroDocumento === numDoc) ||
@@ -1482,7 +1517,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
     try {
       // 1. Calcula SHA-256 e alerta se já existe relatório com o mesmo hash
       const hash = await calcularHashArquivoPdf(file);
-      const duplicado = relatoriosSalvos.find((r) => r.arquivoHash && r.arquivoHash === hash);
+      const duplicado = relatoriosSalvosVisiveis.find((r) => r.arquivoHash && r.arquivoHash === hash);
       if (duplicado) {
         setAlertaDuplicado(duplicado);
       }
@@ -2347,7 +2382,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
   // Relatórios filtrados na Aba 2 (PDFs Arquivados)
   const relatoriosArquivadosFiltrados = useMemo(() => {
     const termoNorm = normalizarTextoBusca(buscaArquivados);
-    return relatoriosSalvos.filter((rel) => {
+    return relatoriosSalvosVisiveis.filter((rel) => {
       const statusInfo = obterStatusRelatorioSalvo(rel);
       if (filtroStatusArquivados === 'CONCLUIDO' && !statusInfo.isProcessado) return false;
       if (filtroStatusArquivados === 'PARCIAL' && !statusInfo.isParcial) return false;
@@ -2385,7 +2420,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
       return itens.some((it) => normalizarTextoBusca(it.contrato).includes(termoNorm));
     });
   }, [
-    relatoriosSalvos,
+    relatoriosSalvosVisiveis,
     buscaArquivados,
     filtroStatusArquivados,
     filtroAdmArquivados,
@@ -3236,7 +3271,7 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
             value="arquivados"
             icon={<FolderOpenIcon sx={{ fontSize: 18 }} />}
             iconPosition="start"
-            label={`PDFs Arquivados (${relatoriosSalvos.length})`}
+            label={`PDFs Arquivados (${relatoriosSalvosVisiveis.length})`}
           />
         </Tabs>
       </Box>
