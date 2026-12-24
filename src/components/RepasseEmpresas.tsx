@@ -798,8 +798,8 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
     return grupos;
   }, [parcelasFiltradas, criterioData, modoAgrupamento]);
 
-  const parcelasNaoRepassadasFiltradas = useMemo(
-    () => parcelasFiltradas.filter(i => !i.repassePago),
+  const parcelasProntasFiltradas = useMemo(
+    () => parcelasFiltradas.filter(i => i.statusRepasse === 'Pronto p/ Repasse'),
     [parcelasFiltradas]
   );
 
@@ -1037,14 +1037,14 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                 color="success"
                 size="small"
                 startIcon={<DoneAllIcon />}
-                disabled={parcelasNaoRepassadasFiltradas.length === 0}
-                onClick={() => abrirModalRepasse(parcelasNaoRepassadasFiltradas)}
+                disabled={parcelasProntasFiltradas.length === 0}
+                onClick={() => abrirModalRepasse(parcelasProntasFiltradas)}
                 sx={{
                   borderRadius: 2,
                   fontWeight: 700,
                 }}
               >
-                Marcar Todas como Repassadas ({parcelasNaoRepassadasFiltradas.length})
+                Marcar Todas como Repassadas ({parcelasProntasFiltradas.length})
               </Button>
               {parcelasRepassadasFiltradas.length > 0 && (
                 <Button
@@ -1673,18 +1673,22 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                       </Typography>
                     </Box>
 
-                    {podeGerenciar && (grupo.qtdNaoRepassadas > 0 || grupo.qtdRepassadas > 0) && (
+                    {podeGerenciar && (grupo.qtdProntas > 0 || grupo.qtdRepassadas > 0) && (
                       <Box
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {grupo.qtdNaoRepassadas > 0 && (
+                        {grupo.qtdProntas > 0 && (
                           <Button
                             size="small"
                             variant="contained"
                             color="success"
                             startIcon={<DoneAllIcon sx={{ fontSize: 14 }} />}
-                            onClick={() => abrirModalRepasse(grupo.itens)}
+                            onClick={() =>
+                              abrirModalRepasse(
+                                grupo.itens.filter(i => i.statusRepasse === 'Pronto p/ Repasse')
+                              )
+                            }
                             sx={{
                               borderRadius: 1.8,
                               fontWeight: 700,
@@ -1693,7 +1697,7 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                               px: 1.1,
                             }}
                           >
-                            Repassar Todas ({grupo.qtdNaoRepassadas})
+                            Repassar Todas ({grupo.qtdProntas})
                           </Button>
                         )}
                         {grupo.qtdRepassadas > 0 && (
