@@ -2259,18 +2259,32 @@ export const ImportarRelatorioComissaoModal: React.FC<ImportarRelatorioComissaoM
         );
         const valorCota =
           ic.vendaEncontrada?.valorVenda ?? ic.valorBaseSistema ?? ic.itemPdf.valorBase ?? 0;
-        const percentualEfetivo =
-          valorCota > 0 && valorComissaoEmpresa > 0
-            ? Number(((valorComissaoEmpresa / valorCota) * 100).toFixed(4))
-            : undefined;
-        const parcelaLabel =
-          ic.parcelaLabel || (ic.itemPdf.parcela ? String(ic.itemPdf.parcela) : '—');
-        const parcelaIndexParsed = parseInt(parcelaLabel.split('/')[0], 10);
+        const pctTotalVenda = Number(ic.vendaEncontrada?.percentualComissao || 0);
+        const totalComissoesVenda = Number(ic.vendaEncontrada?.totalComissoes || 0);
+        const valorBaseVenda = Number(ic.vendaEncontrada?.valorVenda || valorCota || 0);
+        const percentualEfetivo = !ic.vendaEncontrada
+          ? undefined
+          : pctTotalVenda > 0
+            ? Number(pctTotalVenda.toFixed(4))
+            : totalComissoesVenda > 0 && valorBaseVenda > 0
+              ? Number(((totalComissoesVenda / valorBaseVenda) * 100).toFixed(4))
+              : undefined;
+        const parcelaMatch = ic.parcelaLabel?.match(/\d+/);
+        const parcelaIndexParsed = parcelaMatch ? parseInt(parcelaMatch[0], 10) : NaN;
         const parcelaIndex =
-          ic.itemPdf.installmentCurrent ??
-          (Number.isFinite(parcelaIndexParsed) && parcelaIndexParsed > 0
-            ? parcelaIndexParsed
-            : ic.itemPdf.parcela || undefined);
+          ic.itemPdf.installmentCurrent && ic.itemPdf.installmentCurrent > 0
+            ? ic.itemPdf.installmentCurrent
+            : ic.itemPdf.parcela && ic.itemPdf.parcela > 0
+              ? ic.itemPdf.parcela
+              : Number.isFinite(parcelaIndexParsed) && parcelaIndexParsed > 0
+                ? parcelaIndexParsed
+                : undefined;
+        const qtdParcelas =
+          ic.vendaEncontrada?.qtdParcelas || ic.itemPdf.installmentTotal || 0;
+        const parcelaLabel =
+          parcelaIndex && parcelaIndex > 0 && qtdParcelas > 0
+            ? `${parcelaIndex}/${qtdParcelas}`
+            : ic.parcelaLabel || (ic.itemPdf.parcela ? String(ic.itemPdf.parcela) : '—');
 
         return {
           vendedorNome: ic.vendaEncontrada?.vendedorNome || vend.vendedorNome || '—',

@@ -1,6 +1,14 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { formatarData, formatarMoeda } from './formatters.ts';
+import { formatarData } from './formatters.ts';
+
+const formatarMoeda = (v: number): string =>
+  new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(v);
 
 export interface ItemRelatorioPagamentoEmpresa {
   vendedorNome: string;
@@ -30,6 +38,11 @@ export interface OpcoesRelatorioPagamentoEmpresaPDF {
   filtrosStr?: string;
 }
 
+export interface KpiRelatorioPagamentoEmpresa {
+  label: string;
+  valor: string;
+}
+
 export interface DadosRelatorioPagamentoEmpresa {
   empresaNome: string;
   mesAnoFormatado: string;
@@ -45,6 +58,7 @@ export interface DadosRelatorioPagamentoEmpresa {
   totalImposto: number;
   temImposto: boolean;
   totalComissaoLiquida: number;
+  kpis: KpiRelatorioPagamentoEmpresa[];
   headers: string[];
   rows: string[][];
 }
@@ -167,12 +181,8 @@ function formatarDataDefensiva(valor?: string): string {
   return limpa;
 }
 
-function formatarPercentualEfetivo(percentual: number): string {
-  return `${percentual.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-  })}%`;
-}
+const formatarPercentualCurto = (v: number): string =>
+  `${v.toFixed(2).replace('.', ',')}%`;
 
 function extrairParcelaIndex(item: ItemRelatorioPagamentoEmpresa, parcelaLabel: string): number {
   if (typeof item.parcelaIndex === 'number' && Number.isFinite(item.parcelaIndex)) {
@@ -308,7 +318,7 @@ export function montarDadosRelatorioPagamentoEmpresa(
       formatarMoeda(valorCota),
       formatarMoeda(valorParcela),
       temPercentualEfetivo
-        ? `${tabela}\n${formatarPercentualEfetivo(item.percentualEfetivo as number)}`
+        ? `${tabela}\n${formatarPercentualCurto(item.percentualEfetivo as number)}`
         : tabela,
       item.statusParcela?.trim() || '—',
       item.situacaoRecebimento?.trim() || '—',
@@ -317,6 +327,20 @@ export function montarDadosRelatorioPagamentoEmpresa(
       formatarMoeda(valorComissaoEmpresa),
     ];
   });
+
+  const kpis: KpiRelatorioPagamentoEmpresa[] = temImposto
+    ? [
+        { label: 'PARCELAS', valor: String(totalParcelas) },
+        { label: 'CRÉDITO TOTAL', valor: formatarMoeda(totalCredito) },
+        { label: 'COMISSÃO BRUTA', valor: formatarMoeda(totalComissoes) },
+        { label: `IMPOSTO (${aliquotaImposto}%)`, valor: `- ${formatarMoeda(totalImposto)}` },
+        { label: 'LÍQUIDO A RECEBER', valor: formatarMoeda(totalComissaoLiquida) },
+      ]
+    : [
+        { label: 'TOTAL DE PARCELAS', valor: String(totalParcelas) },
+        { label: 'VALOR TOTAL DO CRÉDITO', valor: formatarMoeda(totalCredito) },
+        { label: 'COMISSÕES A RECEBER', valor: formatarMoeda(totalComissoes) },
+      ];
 
   return {
     empresaNome,
@@ -333,6 +357,7 @@ export function montarDadosRelatorioPagamentoEmpresa(
     totalImposto,
     temImposto,
     totalComissaoLiquida,
+    kpis,
     headers: [...HEADERS_RELATORIO_PAGAMENTO],
     rows,
   };
@@ -432,26 +457,20 @@ export function exportarRelatorioPagamentoEmpresaPDF(
     const w5 = 58; // Líquido a Receber (soma = 30+57+57+55+58 + 12 = 269mm)
 
     let cx = 14;
-    desenharKpiCard(cx, w1, 'PARCELAS', String(dados.totalParcelas));
+    desenharKpiCard(cx, w1, dados.kpis[0].label, dados.kpis[0].valor);
     cx += w1 + gap;
-    desenharKpiCard(cx, w2, 'CRÉDITO TOTAL', formatarMoeda(dados.totalCredito));
+    desenharKpiCard(cx, w2, dados.kpis[1].label, dados.kpis[1].valor);
     cx += w2 + gap;
-    desenharKpiCard(cx, w3, 'COMISSÃO BRUTA', formatarMoeda(dados.totalComissoes));
+    desenharKpiCard(cx, w3, dados.kpis[2].label, dados.kpis[2].valor);
     cx += w3 + gap;
-    desenharKpiCard(
-      cx,
-      w4,
-      `IMPOSTO (${dados.aliquotaImposto}%)`,
-      `- ${formatarMoeda(dados.totalImposto)}`,
-      {
-        bg: [254, 242, 242],
-        border: [252, 165, 165],
-        labelColor: [185, 28, 28],
-        valueColor: [220, 38, 38],
-      }
-    );
+    desenharKpiCard(cx, w4, dados.kpis[3].label, dados.kpis[3].valor, {
+      bg: [254, 242, 242],
+      border: [252, 165, 165],
+      labelColor: [185, 28, 28],
+      valueColor: [220, 38, 38],
+    });
     cx += w4 + gap;
-    desenharKpiCard(cx, w5, 'LÍQUIDO A RECEBER', formatarMoeda(dados.totalComissaoLiquida), {
+    desenharKpiCard(cx, w5, dados.kpis[4].label, dados.kpis[4].valor, {
       bg: [236, 253, 245],
       border: [110, 231, 183],
       labelColor: [4, 120, 87],
@@ -464,13 +483,13 @@ export function exportarRelatorioPagamentoEmpresaPDF(
     const w2 = 100;
     const w3 = 101; // soma = 60+100+101 + 8 = 269mm
 
-    desenharKpiCard(14, w1, 'TOTAL DE PARCELAS', String(dados.totalParcelas));
-    desenharKpiCard(14 + w1 + gap, w2, 'VALOR TOTAL DO CRÉDITO', formatarMoeda(dados.totalCredito));
+    desenharKpiCard(14, w1, dados.kpis[0].label, dados.kpis[0].valor);
+    desenharKpiCard(14 + w1 + gap, w2, dados.kpis[1].label, dados.kpis[1].valor);
     desenharKpiCard(
       14 + w1 + gap + w2 + gap,
       w3,
-      'COMISSÕES A RECEBER',
-      formatarMoeda(dados.totalComissoes),
+      dados.kpis[2].label,
+      dados.kpis[2].valor,
       {
         bg: [236, 253, 245],
         border: [110, 231, 183],
