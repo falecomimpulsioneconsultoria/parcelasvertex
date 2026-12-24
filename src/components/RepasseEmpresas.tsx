@@ -102,6 +102,7 @@ export type StatusRepasseParcela =
   | 'Aguardando Cliente';
 
 type CriterioDataFiltro = 'vencimento' | 'recebimento_adm' | 'repasse';
+type ModoAgrupamento = 'mes' | 'relatorio';
 
 interface ParcelaRepasseItem {
   id: string; // `${vendaId}__${mesChave}`
@@ -150,8 +151,11 @@ interface ResumoEmpresaFilha {
   valorBaseTotal: number;
 }
 
-interface GrupoMesRepasse {
-  mesChave: string;
+interface GrupoRepasse {
+  chave: string;
+  titulo: string;
+  subtitulo?: string;
+  ehSemRelatorio?: boolean;
   itens: ParcelaRepasseItem[];
   totalBase: number;
   totalDiferencaMaster: number;
@@ -160,6 +164,7 @@ interface GrupoMesRepasse {
   totalRepassado: number;
   qtdProntas: number;
   qtdRepassadas: number;
+  qtdNaoRepassadas: number;
 }
 
 export interface RepasseEmpresasProps {
@@ -404,13 +409,14 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
   const [empresaFiltroLocal, setEmpresaFiltroLocal] = useState<string>('');
   const [statusFiltro, setStatusFiltro] = useState<'TODOS' | StatusRepasseParcela>('TODOS');
   const [criterioData, setCriterioData] = useState<CriterioDataFiltro>('vencimento');
+  const [modoAgrupamento, setModoAgrupamento] = useState<ModoAgrupamento>('mes');
   const [buscaTexto, setBuscaTexto] = useState<string>('');
 
   // Seleção para baixa em lote
   const [selecionadas, setSelecionadas] = useState<string[]>([]);
 
-  // Grupos mensais expandidos (por padrão expande todos os meses visíveis)
-  const [mesesRecolhidos, setMesesRecolhidos] = useState<Record<string, boolean>>({});
+  // Grupos expandidos (por padrão expande todos os grupos visíveis)
+  const [gruposRecolhidos, setGruposRecolhidos] = useState<Record<string, boolean>>({});
 
   // Modal de confirmação de repasse (individual ou em lote)
   const [modalRepasseAberto, setModalRepasseAberto] = useState(false);
@@ -535,6 +541,22 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
           if (dataRef < dataInicio || dataRef > dataFim) return;
         }
 
+        const numRelBaixa = parcela.baixasParciais
+          ?.find(
+            (b) =>
+              b.efetivado !== false &&
+              b.status !== 'Estornada' &&
+              b.status !== 'Cancelada' &&
+              Boolean(b.numeroRelatorio?.trim())
+          )
+          ?.numeroRelatorio?.trim();
+
+        const numeroRelatorioAdmFinal =
+          parcela.numeroRelatorioRecebimento?.trim() ||
+          numRelBaixa ||
+          venda.numeroRelatorio?.trim() ||
+          undefined;
+
         lista.push({
           id: `${venda.id}__${mesChave}`,
           vendaId: venda.id,
@@ -554,7 +576,7 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
           dataVenda: venda.dataVenda || '',
           dataVencimento: parcela.dataVencimento || '',
           dataRecebimentoAdm: parcela.dataRelatorioRecebimento || parcela.dataRecebimento,
-          numeroRelatorioAdm: parcela.numeroRelatorioRecebimento || venda.numeroRelatorio,
+          numeroRelatorioAdm: numeroRelatorioAdmFinal,
           statusParcela: statusEfetivo,
           recebidaAdm,
           comissaoBase,
@@ -678,21 +700,40 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
     };
   }, [parcelasFiltradas]);
 
-  // 7. Agrupamento por mês
-  const gruposPorMes = useMemo<GrupoMesRepasse[]>(() => {
-    const mapa = new Map<string, GrupoMesRepasse>();
+  // 7. Agrupamento por mês ou por nº do relatório (PDF)
+  const gruposRepasse = useMemo<GrupoRepasse[]>(() => {
+    const mapa = new Map<string, GrupoRepasse>();
 
     parcelasFiltradas.forEach(item => {
-      const chaveMes =
-        criterioData === 'recebimento_adm' && item.dataRecebimentoAdm
-          ? item.dataRecebimentoAdm.substring(0, 7)
-          : criterioData === 'repasse' && item.dataRepasse
-            ? item.dataRepasse.substring(0, 7)
-            : (item.dataVencimento ? item.dataVencimento.substring(0, 7) : item.mesChave);
+      let chave: string;
+      let titulo: string;
+      let ehSemRelatorio = false;
 
-      if (!mapa.has(chaveMes)) {
-        mapa.set(chaveMes, {
-          mesChave: chaveMes,
+      if (modoAgrupamento === 'relatorio') {
+        const numRel = item.numeroRelatorioAdm?.trim();
+        if (numRel) {
+          chave = numRel;
+          titulo = `Relatório (PDF) nº ${numRel}`;
+        } else {
+          chave = '__SEM_RELATORIO__';
+          titulo = 'Sem Nº de Relatório (PDF)';
+          ehSemRelatorio = true;
+        }
+      } else {
+        chave =
+          criterioData === 'recebimento_adm' && item.dataRecebimentoAdm
+            ? item.dataRecebimentoAdm.substring(0, 7)
+            : criterioData === 'repasse' && item.dataRepasse
+              ? item.dataRepasse.substring(0, 7)
+              : (item.dataVencimento ? item.dataVencimento.substring(0, 7) : item.mesChave);
+        titulo = formatarMesAno(chave);
+      }
+
+      if (!mapa.has(chave)) {
+        mapa.set(chave, {
+          chave,
+          titulo,
+          ehSemRelatorio,
           itens: [],
           totalBase: 0,
           totalDiferencaMaster: 0,
@@ -701,9 +742,10 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
           totalRepassado: 0,
           qtdProntas: 0,
           qtdRepassadas: 0,
+          qtdNaoRepassadas: 0,
         });
       }
-      const g = mapa.get(chaveMes)!;
+      const g = mapa.get(chave)!;
       g.itens.push(item);
       g.totalBase += item.comissaoBase;
       g.totalDiferencaMaster += item.diferencaMaster;
@@ -715,10 +757,37 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
         g.totalRepassado += item.comissaoFilha;
         g.qtdRepassadas += 1;
       }
+      if (!item.repassePago) {
+        g.qtdNaoRepassadas += 1;
+      }
     });
 
-    // Ordena itens dentro de cada mês por empresa -> data de vencimento -> cliente
-    const grupos = Array.from(mapa.values()).sort((a, b) => a.mesChave.localeCompare(b.mesChave));
+    const grupos = Array.from(mapa.values());
+
+    if (modoAgrupamento === 'relatorio') {
+      grupos.forEach(g => {
+        if (!g.ehSemRelatorio) {
+          const datasUnicas = Array.from(
+            new Set(g.itens.map(i => i.dataRecebimentoAdm).filter((d): d is string => Boolean(d)))
+          ).sort();
+          if (datasUnicas.length === 1) {
+            g.subtitulo = `Rec. ADM em ${formatarData(datasUnicas[0])}`;
+          } else if (datasUnicas.length > 1) {
+            g.subtitulo = `Rec. ADM: ${formatarData(datasUnicas[0])} a ${formatarData(datasUnicas[datasUnicas.length - 1])}`;
+          }
+        }
+      });
+
+      grupos.sort((a, b) => {
+        if (a.ehSemRelatorio && !b.ehSemRelatorio) return 1;
+        if (!a.ehSemRelatorio && b.ehSemRelatorio) return -1;
+        return b.chave.localeCompare(a.chave, 'pt-BR', { numeric: true });
+      });
+    } else {
+      grupos.sort((a, b) => a.chave.localeCompare(b.chave));
+    }
+
+    // Ordena itens dentro de cada grupo por empresa -> data de vencimento -> cliente
     grupos.forEach(g => {
       g.itens.sort((a, b) =>
         a.empresaNome.localeCompare(b.empresaNome) ||
@@ -727,7 +796,17 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
       );
     });
     return grupos;
-  }, [parcelasFiltradas, criterioData]);
+  }, [parcelasFiltradas, criterioData, modoAgrupamento]);
+
+  const parcelasNaoRepassadasFiltradas = useMemo(
+    () => parcelasFiltradas.filter(i => !i.repassePago),
+    [parcelasFiltradas]
+  );
+
+  const parcelasRepassadasFiltradas = useMemo(
+    () => parcelasFiltradas.filter(i => i.repassePago),
+    [parcelasFiltradas]
+  );
 
   // 8. Itens atualmente selecionados (interseção com parcelasFiltradas)
   const itensSelecionadosObj = useMemo(() => {
@@ -952,24 +1031,55 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, flexWrap: 'wrap' }}>
           {podeGerenciar && (
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<DoneAllIcon />}
-              onClick={handleSelecionarProntas}
-              sx={{
-                borderRadius: 2,
-                fontWeight: 700,
-                borderColor: 'rgba(245, 158, 11, 0.5)',
-                color: '#f59e0b',
-                '&:hover': {
-                  borderColor: '#f59e0b',
-                  bgcolor: 'rgba(245, 158, 11, 0.08)',
-                },
-              }}
-            >
-              Selecionar Prontas ({kpis.qtdProntas})
-            </Button>
+            <>
+              <Button
+                variant="contained"
+                color="success"
+                size="small"
+                startIcon={<DoneAllIcon />}
+                disabled={parcelasNaoRepassadasFiltradas.length === 0}
+                onClick={() => abrirModalRepasse(parcelasNaoRepassadasFiltradas)}
+                sx={{
+                  borderRadius: 2,
+                  fontWeight: 700,
+                }}
+              >
+                Marcar Todas como Repassadas ({parcelasNaoRepassadasFiltradas.length})
+              </Button>
+              {parcelasRepassadasFiltradas.length > 0 && (
+                <Button
+                  variant="outlined"
+                  color="warning"
+                  size="small"
+                  startIcon={<UndoIcon />}
+                  onClick={() => setItensParaDesfazer(parcelasRepassadasFiltradas)}
+                  sx={{
+                    borderRadius: 2,
+                    fontWeight: 700,
+                  }}
+                >
+                  Desfazer Repasses ({parcelasRepassadasFiltradas.length})
+                </Button>
+              )}
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<DoneAllIcon />}
+                onClick={handleSelecionarProntas}
+                sx={{
+                  borderRadius: 2,
+                  fontWeight: 700,
+                  borderColor: 'rgba(245, 158, 11, 0.5)',
+                  color: '#f59e0b',
+                  '&:hover': {
+                    borderColor: '#f59e0b',
+                    bgcolor: 'rgba(245, 158, 11, 0.08)',
+                  },
+                }}
+              >
+                Selecionar Prontas ({kpis.qtdProntas})
+              </Button>
+            </>
           )}
 
           {podeGerenciar ? (
@@ -1310,6 +1420,25 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
             <ToggleButton value="recebimento_adm">Por Rec. ADM</ToggleButton>
             <ToggleButton value="repasse">Por Dt. Repasse</ToggleButton>
           </ToggleButtonGroup>
+
+          {/* Modo de Agrupamento */}
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={modoAgrupamento}
+            onChange={(_, val) => val && setModoAgrupamento(val)}
+            sx={{
+              '& .MuiToggleButton-root': {
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                px: 1.3,
+              },
+            }}
+          >
+            <ToggleButton value="mes">Por Mês</ToggleButton>
+            <ToggleButton value="relatorio">Por Nº Relatório (PDF)</ToggleButton>
+          </ToggleButtonGroup>
         </Box>
 
         {/* Busca Textual */}
@@ -1415,8 +1544,8 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
         </Paper>
       )}
 
-      {/* Listagem Agrupada por Mês */}
-      {gruposPorMes.length === 0 ? (
+      {/* Listagem Agrupada por Mês ou Nº do Relatório (PDF) */}
+      {gruposRepasse.length === 0 ? (
         <Paper
           elevation={0}
           sx={{
@@ -1437,15 +1566,16 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
         </Paper>
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-          {gruposPorMes.map(grupo => {
-            const aberto = !mesesRecolhidos[grupo.mesChave];
+          {gruposRepasse.map(grupo => {
+            const chaveRecolhimento = `${modoAgrupamento}::${grupo.chave}`;
+            const aberto = !gruposRecolhidos[chaveRecolhimento];
             const idsGrupo = grupo.itens.map(i => i.id);
             const todosSelecionados = idsGrupo.length > 0 && idsGrupo.every(id => selecionadas.includes(id));
             const algunsSelecionados = idsGrupo.some(id => selecionadas.includes(id)) && !todosSelecionados;
 
             return (
               <Paper
-                key={grupo.mesChave}
+                key={chaveRecolhimento}
                 elevation={0}
                 sx={{
                   borderRadius: 3,
@@ -1454,10 +1584,13 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                   overflow: 'hidden',
                 }}
               >
-                {/* Cabeçalho do Mês */}
+                {/* Cabeçalho do Grupo */}
                 <Box
                   onClick={() =>
-                    setMesesRecolhidos(prev => ({ ...prev, [grupo.mesChave]: !prev[grupo.mesChave] }))
+                    setGruposRecolhidos(prev => ({
+                      ...prev,
+                      [chaveRecolhimento]: !prev[chaveRecolhimento],
+                    }))
                   }
                   sx={{
                     px: 2.5,
@@ -1473,13 +1606,28 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                     '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.02)' },
                   }}
                 >
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, flexWrap: 'wrap' }}>
                     <IconButton size="small" sx={{ p: 0.3 }}>
                       {aberto ? <KeyboardArrowDownIcon fontSize="small" /> : <KeyboardArrowRightIcon fontSize="small" />}
                     </IconButton>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif' }}>
-                      {formatarMesAno(grupo.mesChave)}
-                    </Typography>
+                    {modoAgrupamento === 'relatorio' && (
+                      <PictureAsPdfIcon
+                        sx={{
+                          fontSize: 18,
+                          color: grupo.ehSemRelatorio ? 'text.disabled' : '#6366f1',
+                        }}
+                      />
+                    )}
+                    <Box>
+                      <Typography variant="subtitle1" sx={{ fontWeight: 800, fontFamily: 'Outfit, sans-serif', lineHeight: 1.2 }}>
+                        {grupo.titulo}
+                      </Typography>
+                      {grupo.subtitulo && (
+                        <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: '0.68rem', display: 'block' }}>
+                          {grupo.subtitulo}
+                        </Typography>
+                      )}
+                    </Box>
                     <Chip
                       label={`${grupo.itens.length} parcela(s)`}
                       size="small"
@@ -1524,6 +1672,52 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                         {formatarMoeda(grupo.totalRepassado)}
                       </Typography>
                     </Box>
+
+                    {podeGerenciar && (grupo.qtdNaoRepassadas > 0 || grupo.qtdRepassadas > 0) && (
+                      <Box
+                        sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {grupo.qtdNaoRepassadas > 0 && (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="success"
+                            startIcon={<DoneAllIcon sx={{ fontSize: 14 }} />}
+                            onClick={() => abrirModalRepasse(grupo.itens)}
+                            sx={{
+                              borderRadius: 1.8,
+                              fontWeight: 700,
+                              fontSize: '0.7rem',
+                              py: 0.35,
+                              px: 1.1,
+                            }}
+                          >
+                            Repassar Todas ({grupo.qtdNaoRepassadas})
+                          </Button>
+                        )}
+                        {grupo.qtdRepassadas > 0 && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            startIcon={<UndoIcon sx={{ fontSize: 14 }} />}
+                            onClick={() =>
+                              setItensParaDesfazer(grupo.itens.filter(i => i.repassePago))
+                            }
+                            sx={{
+                              borderRadius: 1.8,
+                              fontWeight: 700,
+                              fontSize: '0.7rem',
+                              py: 0.3,
+                              px: 1.1,
+                            }}
+                          >
+                            Desfazer ({grupo.qtdRepassadas})
+                          </Button>
+                        )}
+                      </Box>
+                    )}
                   </Box>
                 </Box>
 
@@ -1652,26 +1846,36 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
 
                               {/* Recebimento ADM */}
                               <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                                {item.recebidaAdm ? (
-                                  <Tooltip title={item.numeroRelatorioAdm ? `Relatório ADM: ${item.numeroRelatorioAdm}` : 'Comissão recebida da administradora'}>
-                                    <Chip
-                                      icon={<CheckCircleIcon sx={{ fontSize: 12 }} />}
-                                      label={item.dataRecebimentoAdm ? formatarData(item.dataRecebimentoAdm) : 'Recebida'}
-                                      size="small"
-                                      sx={{
-                                        height: 20,
-                                        fontSize: '0.66rem',
-                                        fontWeight: 700,
-                                        bgcolor: 'rgba(14, 165, 233, 0.12)',
-                                        color: '#0ea5e9',
-                                      }}
-                                    />
-                                  </Tooltip>
-                                ) : (
-                                  <Typography variant="caption" sx={{ color: 'text.disabled', fontSize: '0.72rem' }}>
-                                    Pendente
-                                  </Typography>
-                                )}
+                                <Box sx={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.25 }}>
+                                  {item.recebidaAdm ? (
+                                    <Tooltip title={item.numeroRelatorioAdm ? `Relatório ADM: ${item.numeroRelatorioAdm}` : 'Comissão recebida da administradora'}>
+                                      <Chip
+                                        icon={<CheckCircleIcon sx={{ fontSize: 12 }} />}
+                                        label={item.dataRecebimentoAdm ? formatarData(item.dataRecebimentoAdm) : 'Recebida'}
+                                        size="small"
+                                        sx={{
+                                          height: 20,
+                                          fontSize: '0.66rem',
+                                          fontWeight: 700,
+                                          bgcolor: 'rgba(14, 165, 233, 0.12)',
+                                          color: '#0ea5e9',
+                                        }}
+                                      />
+                                    </Tooltip>
+                                  ) : (
+                                    <Typography variant="caption" sx={{ color: 'text.disabled', fontSize: '0.72rem' }}>
+                                      Pendente
+                                    </Typography>
+                                  )}
+                                  {item.numeroRelatorioAdm && (
+                                    <Typography
+                                      variant="caption"
+                                      sx={{ fontSize: '0.62rem', color: 'text.secondary', fontWeight: 600, fontFamily: 'monospace' }}
+                                    >
+                                      Rel. PDF: {item.numeroRelatorioAdm}
+                                    </Typography>
+                                  )}
+                                </Box>
                               </TableCell>
 
                               {/* Comissão Base + Diferença Master (Exclusivo Master) */}
@@ -1747,15 +1951,40 @@ export const RepasseEmpresas: React.FC<RepasseEmpresasProps> = ({
                                       </Button>
                                     </Tooltip>
                                   ) : (
-                                    <Tooltip title="Desfazer repasse">
-                                      <IconButton
+                                    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                                      <Chip
+                                        icon={<CheckCircleIcon sx={{ fontSize: 13 }} />}
+                                        label="Repassado"
                                         size="small"
-                                        color="warning"
-                                        onClick={() => setItensParaDesfazer([item])}
-                                      >
-                                        <UndoIcon sx={{ fontSize: 16 }} />
-                                      </IconButton>
-                                    </Tooltip>
+                                        sx={{
+                                          height: 24,
+                                          fontSize: '0.7rem',
+                                          fontWeight: 700,
+                                          bgcolor: 'rgba(16, 185, 129, 0.14)',
+                                          color: '#10b981',
+                                          border: '1px solid rgba(16, 185, 129, 0.35)',
+                                        }}
+                                      />
+                                      <Tooltip title="Desfazer repasse desta parcela">
+                                        <Button
+                                          size="small"
+                                          variant="outlined"
+                                          color="warning"
+                                          startIcon={<UndoIcon sx={{ fontSize: 14 }} />}
+                                          onClick={() => setItensParaDesfazer([item])}
+                                          sx={{
+                                            minWidth: 0,
+                                            px: 1,
+                                            py: 0.25,
+                                            fontSize: '0.68rem',
+                                            fontWeight: 700,
+                                            borderRadius: 1.5,
+                                          }}
+                                        >
+                                          Desfazer
+                                        </Button>
+                                      </Tooltip>
+                                    </Box>
                                   )}
                                 </TableCell>
                               )}
